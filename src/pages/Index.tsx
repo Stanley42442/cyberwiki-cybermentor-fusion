@@ -19,7 +19,7 @@ const Index = () => {
       {/* Hero */}
       <section 
         className="relative py-20 md:py-32 text-center px-4 bg-cover bg-center scanlines border-b border-border"
-        style={{ backgroundImage: 'linear-gradient(to bottom, rgba(8, 20, 40, 0.8), rgba(8, 20, 40, 0.95)), url("/herosection.png")' }}
+        style={{ backgroundImage: 'linear-gradient(to bottom, rgba(8, 20, 40, 0.8), rgba(8, 20, 40, 0.95)), url("/herosection.webp")' }}
       >
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }} className="relative z-10 pointer-events-auto">
           <div className="mb-6 inline-flex items-center gap-2 px-4 py-2 rounded-full border border-border bg-card font-mono text-xs text-muted-foreground">
