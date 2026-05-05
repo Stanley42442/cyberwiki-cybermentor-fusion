@@ -73,12 +73,10 @@ const DEFAULT_CONFIG: LoggerConfig = {
   enableDomClickTracking: true,
   enablePerformanceSnapshots: true,
   performanceSnapshotInterval: 60_000,
-  remoteFlushUrl: "https://xuxsihcgzvysnngmvyzy.supabase.co/functions/v1/ingest-logs",
+  remoteFlushUrl: "https://edksbqtouccmbvlrtnsw.supabase.co/functions/v1/ingest-logs",
   remoteFlushInterval: 30_000,
   remoteFlushBatchSize: 50,
 };
-
-// ── Helpers ─────────────────────────────────────────────────
 const isBrowser = typeof window !== 'undefined';
 const IS_DEV = isBrowser && (
   window.location.hostname === 'localhost' ||
