@@ -24,6 +24,7 @@ import TutorPage from "./pages/TutorPage";
 import CourseTutorPage from "./pages/CourseTutorPage";
 import PastQuestionsPage from "./pages/PastQuestionsPage";
 import DeptLandingPage from "./pages/DeptLandingPage";
+import IssuesPage from "./pages/IssuesPage";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -53,6 +54,7 @@ const App = () => (
                   <Route path="/login" element={<Login />} />
                   <Route path="/signup" element={<Signup />} />
                   <Route path="/admin" element={<AdminDashboard />} />
+                  <Route path="/issues" element={<IssuesPage />} />
                   <Route path="/tutor" element={<TutorPage />} />
                   <Route path="/tutor/:courseId" element={<TutorPage />} />
                   <Route path="/dept/:deptId" element={<DeptLandingPage />} />

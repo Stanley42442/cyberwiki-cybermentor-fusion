@@ -3,9 +3,7 @@ const Footer = () => {
     <footer className="border-t border-border mt-auto py-8">
       <div className="container mx-auto px-4 text-center">
         <div className="flex items-center justify-center gap-2 mb-3">
-          <div className="h-5 w-5 rounded-full border-2 border-muted-foreground flex items-center justify-center">
-            <div className="h-1.5 w-1.5 rounded-full bg-muted-foreground" />
-          </div>
+          <img src="/favicon.png" alt="CyberWiki" className="h-6 w-6 rounded-md" />
           <span className="font-mono text-sm text-muted-foreground">CyberWiki</span>
         </div>
         <p className="text-xs text-muted-foreground max-w-md mx-auto mb-2">

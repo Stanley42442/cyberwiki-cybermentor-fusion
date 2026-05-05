@@ -37,6 +37,7 @@ const Header = () => {
     { to: "/browse", label: "Browse" },
     { to: "/search", label: "Search", icon: <Search className="h-3.5 w-3.5" /> },
     { to: "/tutor", label: "AI Tutor", icon: <Brain className="h-3.5 w-3.5" />, highlight: true },
+    { to: "/issues", label: "Issues" },
     { to: "/leaderboard", label: "Leaderboard" },
   ];
 
@@ -45,9 +46,7 @@ const Header = () => {
       <div className="container mx-auto flex h-14 items-center justify-between px-4">
         {/* Logo */}
         <Link to="/" className="flex items-center gap-2 flex-shrink-0">
-          <div className="h-6 w-6 rounded-full border-2 border-primary flex items-center justify-center">
-            <div className="h-2 w-2 rounded-full bg-primary" />
-          </div>
+          <img src="/favicon.png" alt="CyberWiki" className="h-7 w-7 rounded-md" />
           <span className="font-semibold text-foreground">
             Cyber<span className="text-primary font-bold">Wiki</span>
           </span>
