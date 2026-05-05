@@ -43,6 +43,23 @@ const Index = () => {
               <Brain className="h-4 w-4" /> Try AI Tutor
             </Link>
           </div>
+
+          {/* Hero Image */}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.7, delay: 0.3 }}
+            className="mt-10 flex justify-center"
+          >
+            <div className="relative">
+              <div className="absolute inset-0 rounded-2xl bg-primary/20 blur-3xl" />
+              <img
+                src="/herosection.png"
+                alt="CyberWiki Shield"
+                className="relative w-full max-w-xl rounded-2xl border border-border/50 shadow-2xl"
+              />
+            </div>
+          </motion.div>
         </motion.div>
       </section>
 

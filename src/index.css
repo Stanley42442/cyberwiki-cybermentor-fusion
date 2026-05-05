@@ -5,71 +5,71 @@
 @tailwind utilities;
 
 @layer base {
-  /* Force dark mode — this is a cybersecurity platform */
+  /* Force dark mode — cybersecurity platform, cyan/navy palette */
   :root {
-    --background: 220 50% 5%;
-    --foreground: 210 20% 90%;
-    --card: 220 45% 9%;
-    --card-foreground: 210 20% 90%;
-    --popover: 220 45% 9%;
-    --popover-foreground: 210 20% 90%;
-    --primary: 145 80% 44%;
-    --primary-foreground: 220 50% 5%;
-    --secondary: 220 40% 14%;
+    --background: 217 62% 8%;
+    --foreground: 210 25% 90%;
+    --card: 217 55% 11%;
+    --card-foreground: 210 25% 90%;
+    --popover: 217 55% 11%;
+    --popover-foreground: 210 25% 90%;
+    --primary: 192 100% 50%;
+    --primary-foreground: 217 62% 6%;
+    --secondary: 217 50% 15%;
     --secondary-foreground: 210 20% 80%;
-    --muted: 220 40% 12%;
-    --muted-foreground: 215 15% 50%;
-    --accent: 145 80% 44%;
-    --accent-foreground: 220 50% 5%;
+    --muted: 217 50% 13%;
+    --muted-foreground: 215 20% 50%;
+    --accent: 192 100% 50%;
+    --accent-foreground: 217 62% 6%;
     --destructive: 0 84% 60%;
     --destructive-foreground: 210 40% 98%;
-    --border: 220 40% 15%;
-    --input: 220 40% 15%;
-    --ring: 145 80% 44%;
+    --border: 217 45% 18%;
+    --input: 217 45% 18%;
+    --ring: 192 100% 50%;
     --radius: 0.75rem;
-    --cyber-glow: 145 80% 44%;
-    --cyan: 180 100% 44%;
+    --cyber-glow: 192 100% 50%;
+    --cyan: 192 100% 50%;
 
     /* Sidebar */
-    --sidebar-background: 220 50% 4%;
-    --sidebar-foreground: 210 20% 90%;
-    --sidebar-primary: 145 80% 44%;
-    --sidebar-primary-foreground: 220 50% 5%;
-    --sidebar-accent: 220 40% 12%;
-    --sidebar-accent-foreground: 210 20% 90%;
-    --sidebar-border: 220 40% 14%;
-    --sidebar-ring: 145 80% 44%;
+    --sidebar-background: 217 62% 6%;
+    --sidebar-foreground: 210 25% 90%;
+    --sidebar-primary: 192 100% 50%;
+    --sidebar-primary-foreground: 217 62% 6%;
+    --sidebar-accent: 217 50% 13%;
+    --sidebar-accent-foreground: 210 25% 90%;
+    --sidebar-border: 217 50% 15%;
+    --sidebar-ring: 192 100% 50%;
   }
 
-  /* Light mode kept as a subtle variant — primary stays green */
+  /* Light mode variant — primary stays cyan */
   .light {
-    --background: 220 20% 97%;
-    --foreground: 220 50% 10%;
-    --card: 220 20% 94%;
-    --card-foreground: 220 50% 10%;
-    --popover: 220 20% 94%;
-    --popover-foreground: 220 50% 10%;
-    --primary: 145 80% 36%;
+    --background: 210 30% 97%;
+    --foreground: 217 55% 10%;
+    --card: 210 30% 94%;
+    --card-foreground: 217 55% 10%;
+    --popover: 210 30% 94%;
+    --popover-foreground: 217 55% 10%;
+    --primary: 192 90% 42%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 220 15% 88%;
-    --secondary-foreground: 220 20% 30%;
-    --muted: 220 15% 90%;
+    --secondary: 210 20% 88%;
+    --secondary-foreground: 217 30% 30%;
+    --muted: 210 20% 90%;
     --muted-foreground: 215 15% 45%;
-    --accent: 145 80% 36%;
+    --accent: 192 90% 42%;
     --accent-foreground: 0 0% 100%;
     --destructive: 0 84% 60%;
     --destructive-foreground: 210 40% 98%;
-    --border: 220 15% 82%;
-    --input: 220 15% 82%;
-    --ring: 145 80% 36%;
-    --sidebar-background: 220 20% 94%;
-    --sidebar-foreground: 220 50% 10%;
-    --sidebar-primary: 145 80% 36%;
+    --border: 210 20% 82%;
+    --input: 210 20% 82%;
+    --ring: 192 90% 42%;
+    --sidebar-background: 210 30% 94%;
+    --sidebar-foreground: 217 55% 10%;
+    --sidebar-primary: 192 90% 42%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 220 15% 88%;
-    --sidebar-accent-foreground: 220 50% 10%;
-    --sidebar-border: 220 15% 82%;
-    --sidebar-ring: 145 80% 36%;
+    --sidebar-accent: 210 20% 88%;
+    --sidebar-accent-foreground: 217 55% 10%;
+    --sidebar-border: 210 20% 82%;
+    --sidebar-ring: 192 90% 42%;
   }
 }
 
@@ -86,40 +86,40 @@
     font-family: 'Share Tech Mono', monospace;
   }
 
-  .text-gradient-green {
-    @apply bg-clip-text text-transparent;
-    background-image: linear-gradient(135deg, hsl(145 80% 50%), hsl(145 80% 70%));
-  }
   .text-gradient-cyan {
     @apply bg-clip-text text-transparent;
-    background-image: linear-gradient(135deg, hsl(180 100% 50%), hsl(180 100% 70%));
+    background-image: linear-gradient(135deg, hsl(192 100% 55%), hsl(192 100% 75%));
+  }
+  .text-gradient-green {
+    @apply bg-clip-text text-transparent;
+    background-image: linear-gradient(135deg, hsl(192 100% 55%), hsl(200 100% 70%));
   }
 
   .text-glow {
-    text-shadow: 0 0 10px hsl(145 80% 50% / 0.6), 0 0 30px hsl(145 80% 50% / 0.3);
+    text-shadow: 0 0 10px hsl(192 100% 50% / 0.6), 0 0 30px hsl(192 100% 50% / 0.3);
   }
   .text-glow-cyan {
-    text-shadow: 0 0 10px hsl(180 100% 50% / 0.5), 0 0 20px hsl(180 100% 50% / 0.2);
+    text-shadow: 0 0 10px hsl(192 100% 50% / 0.5), 0 0 20px hsl(192 100% 50% / 0.2);
   }
 
   .border-glow {
-    box-shadow: 0 0 10px hsl(145 80% 44% / 0.25), 0 0 30px hsl(145 80% 44% / 0.1);
+    box-shadow: 0 0 10px hsl(192 100% 50% / 0.25), 0 0 30px hsl(192 100% 50% / 0.1);
   }
   .glow-green {
-    box-shadow: 0 0 20px hsl(145 80% 44% / 0.2), 0 0 60px hsl(145 80% 44% / 0.06);
+    box-shadow: 0 0 20px hsl(192 100% 50% / 0.2), 0 0 60px hsl(192 100% 50% / 0.06);
   }
 
   .cyber-grid-bg {
     background-image:
-      linear-gradient(hsl(145 80% 44% / 0.04) 1px, transparent 1px),
-      linear-gradient(90deg, hsl(145 80% 44% / 0.04) 1px, transparent 1px);
+      linear-gradient(hsl(192 100% 50% / 0.04) 1px, transparent 1px),
+      linear-gradient(90deg, hsl(192 100% 50% / 0.04) 1px, transparent 1px);
     background-size: 40px 40px;
   }
 
   .scanlines {
     background-image: repeating-linear-gradient(
       0deg, transparent, transparent 2px,
-      hsl(145 80% 44% / 0.015) 2px, hsl(145 80% 44% / 0.015) 4px
+      hsl(192 100% 50% / 0.015) 2px, hsl(192 100% 50% / 0.015) 4px
     );
     pointer-events: none;
   }
@@ -129,14 +129,14 @@
   }
   .card-cyber:hover {
     @apply border-primary/40;
-    box-shadow: 0 0 16px hsl(145 80% 44% / 0.1);
+    box-shadow: 0 0 16px hsl(192 100% 50% / 0.1);
   }
 
   .badge-code {
     @apply inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-mono font-medium;
-    background: hsl(145 80% 44% / 0.12);
-    border: 1px solid hsl(145 80% 44% / 0.3);
-    color: hsl(145 80% 60%);
+    background: hsl(192 100% 50% / 0.12);
+    border: 1px solid hsl(192 100% 50% / 0.3);
+    color: hsl(192 100% 65%);
   }
   .badge-semester {
     @apply inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-medium bg-secondary text-secondary-foreground border border-border;
@@ -149,9 +149,9 @@
   }
   .tutor-bubble-user {
     @apply rounded-xl rounded-tr-sm p-4 text-sm leading-7;
-    background: hsl(145 80% 44% / 0.07);
-    border: 1px solid hsl(145 80% 44% / 0.2);
-    color: hsl(145 80% 78%);
+    background: hsl(192 100% 50% / 0.07);
+    border: 1px solid hsl(192 100% 50% / 0.2);
+    color: hsl(192 100% 78%);
   }
 
   .dot-pulse {
