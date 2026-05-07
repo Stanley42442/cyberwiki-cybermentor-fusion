@@ -1,7 +1,8 @@
 // supabase/functions/gemini-proxy/index.ts
 // AI proxy: JWT validation + rate limiting + dual-model routing
-//   CHAT        → gemini-3.0-flash-live  (Unlimited RPD, Text-out, no reasoning leakage)
-//   SUMMARIZE   → gemini-3.1-flash-lite  (500 RPD, Text-out, accurate compression)
+//   CHAT        → gemma-4-31b-it (primary, long context)
+//   SUMMARIZE   → gemini-flash-latest (fast, 500 RPD)
+//   FALLBACKS   → gemini-flash-latest → Groq → OpenRouter
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -143,21 +144,21 @@ Deno.serve(async (req) => {
     if (JSON.stringify(body).length > 200_000) return errRes('Payload too large', 413);
 
     // 4. Dual-model routing
-    //    SUMMARIZE path  → gemini-3.1-flash-lite (Text-out, 500 RPD, accurate compression)
-    //    CHAT path       → gemini-3.0-flash-live (Unlimited RPD, no reasoning leakage) with fallbacks
+    //    SUMMARIZE path  → gemini-flash-latest (fast, 500 RPD)
+    //    CHAT path       → gemma-4-31b-it → gemini-flash-latest → Groq → OpenRouter
     let text: string | null = null;
     const errs: string[] = [];
 
     if (body.task === 'summarize') {
       // Summarization: Flash Lite first, Groq as fallback
-      try { text = await callGoogle('gemini-3.1-flash-lite', body, 'FlashLite'); console.log('[proxy] summarize: flash-lite ok'); } catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
+      try { text = await callGoogle('gemini-flash-latest', body, 'FlashLite'); console.log('[proxy] summarize: flash-lite ok'); } catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
       if (!text) { try { text = await groq(body); console.log('[proxy] summarize: groq ok'); } catch (e) { errs.push(`groq: ${(e as Error).message}`); } }
     } else {
       // Chat: use the model requested by the frontend (e.g. 'gemma-4-31b-it').
       // Falls back through Gemini Flash Lite → Groq → OpenRouter if primary fails.
       const requestedModel = body.model ?? 'gemma-4-31b-it';
       try { text = await callGoogle(requestedModel, body, requestedModel); console.log(`[proxy] chat: ${requestedModel} ok`); } catch (e) { errs.push(`${requestedModel}: ${(e as Error).message}`); }
-      if (!text && requestedModel !== 'gemini-3.1-flash-lite') { try { text = await callGoogle('gemini-3.1-flash-lite', body, 'FlashLite'); console.log('[proxy] chat: flash-lite fallback ok'); } catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); } }
+      if (!text && requestedModel !== 'gemini-flash-latest') { try { text = await callGoogle('gemini-flash-latest', body, 'FlashLite'); console.log('[proxy] chat: flash-lite fallback ok'); } catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); } }
       if (!text) { try { text = await groq(body); console.log('[proxy] chat: groq ok'); } catch (e) { errs.push(`groq: ${(e as Error).message}`); } }
       if (!text) { try { text = await openRouter(body); console.log('[proxy] chat: openrouter ok'); } catch (e) { errs.push(`openrouter: ${(e as Error).message}`); console.error('[proxy] all failed:', errs); } }
     }
