@@ -252,9 +252,8 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
         ...c, status: (isValid ? 'ai_accepted' : 'ai_rejected') as Contribution['status'],
         aiRejectionReason: isValid ? undefined : 'Content too short or low quality',
       } : c);
-      // In fallback, update DB via service-role-capable upsert is not possible from client.
-      // Update local state and log — admin can manually approve if needed.
-      setContributions(updated);
+      // Persist the fallback status to DB so it survives a page refresh
+      await persist(updated, newContrib.id);
       addNotification({ userId: newContrib.authorMatNumber, type: isValid ? 'ai_accepted' : 'ai_rejected', message: isValid ? `Your contribution "${newContrib.title}" passed review.` : `Your contribution "${newContrib.title}" was rejected: Content too short.`, contributionId: newContrib.id, read: false });
     }
     setIsAIProcessing(false);
@@ -348,11 +347,14 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
     setIsAutoGenerating(false);
   };
 
+  // Contributions awaiting admin review = real unread count for the bell badge
+  const unreadCount = contributions.filter(c => c.status === 'ai_accepted').length;
+
   return (
     <ContributionsContext.Provider value={{
       contributions, studyNotes, submitContribution, editContribution,
       adminApprove, adminReject, adminDelete, forceRegenerateStudyNote,
-      isAIProcessing, isAutoGenerating, unreadCount: 0,
+      isAIProcessing, isAutoGenerating, unreadCount,
     }}>
       {children}
     </ContributionsContext.Provider>

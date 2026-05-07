@@ -1,7 +1,7 @@
 // src/pages/AdminDashboard.tsx
 import { useState, useEffect } from 'react';
 import { Navigate } from 'react-router-dom';
-import { Download, AlertCircle, RefreshCw, Plus, Edit2, Check, X, ArchiveRestore, Archive, Eye, EyeOff, Flag, Calendar, Trash2, ExternalLink, ChevronDown, ChevronUp } from 'lucide-react';
+import { Download, AlertCircle, RefreshCw, Plus, Edit2, Check, X, ArchiveRestore, Archive, Eye, EyeOff, Flag, Calendar, Trash2, ExternalLink, ChevronDown, ChevronUp, MessageSquare, CheckCircle2, Clock } from 'lucide-react';
 import Layout from '@/components/Layout';
 import { useAuth } from '@/lib/auth-context';
 import { useCourses } from '@/lib/courses-context';
@@ -12,7 +12,7 @@ import LogViewerPanel from '@/components/LogViewerPanel';
 import { toast } from 'sonner';
 import type { Course } from '@/lib/placeholder-data';
 
-type Tab = 'pending-users' | 'all-users' | 'contributions' | 'courses' | 'study-notes' | 'topic-flags' | 'exam-dates' | 'diagnostics';
+type Tab = 'pending-users' | 'all-users' | 'contributions' | 'courses' | 'study-notes' | 'topic-flags' | 'exam-dates' | 'feedback' | 'diagnostics';
 
 const LEVEL_COLORS: Record<string, string> = {
   error: 'text-red-400', warn: 'text-orange-400',
@@ -58,6 +58,11 @@ const AdminDashboard = () => {
   const [examForm, setExamForm] = useState({ courseId: '', examDate: '', examType: 'main', label: '' });
   const [examLoading, setExamLoading] = useState(false);
 
+  // Feedback
+  const [feedbackItems, setFeedbackItems] = useState<{ id: string; category: string; title: string; description: string; status: string; page_url?: string; created_at: string; contact_email?: string; group_key?: string }[]>([]);
+  const [feedbackLoading, setFeedbackLoading] = useState(false);
+  const [feedbackFilter, setFeedbackFilter] = useState('open');
+
   // Load topic flags when tab opens
   useEffect(() => {
     if (tab !== 'topic-flags') return;
@@ -98,6 +103,33 @@ const AdminDashboard = () => {
     });
   }, [tab]);
 
+  // Load feedback when tab opens
+  useEffect(() => {
+    if (tab !== 'feedback') return;
+    setFeedbackLoading(true);
+    supabase.from('feedback').select('*').order('created_at', { ascending: false }).then(({ data }) => {
+      if (data) setFeedbackItems(data as any);
+      setFeedbackLoading(false);
+    });
+  }, [tab]);
+
+  const updateFeedbackStatus = async (id: string, status: string) => {
+    const { error } = await supabase.from('feedback').update({
+      status,
+      resolved_at: status === 'fixed' ? new Date().toISOString() : null,
+    }).eq('id', id);
+    if (error) { toast.error('Failed to update'); return; }
+    setFeedbackItems(prev => prev.map(f => f.id === id ? { ...f, status } : f));
+    toast.success(status === 'fixed' ? 'Marked as fixed' : 'Acknowledged');
+  };
+
+  const deleteFeedback = async (id: string) => {
+    if (!confirm('Delete this feedback? This cannot be undone.')) return;
+    await supabase.from('feedback').delete().eq('id', id);
+    setFeedbackItems(prev => prev.filter(f => f.id !== id));
+    toast.success('Deleted');
+  };
+
   if (!user || user.tier !== 'admin') return <Navigate to="/" />;
 
   const pendingUsers = allUsers.filter(u => u.status === 'pending');
@@ -121,6 +153,7 @@ const AdminDashboard = () => {
     { key: 'study-notes', label: 'Study Notes' },
     { key: 'topic-flags', label: 'Topic Flags' },
     { key: 'exam-dates', label: 'Exam Dates' },
+    { key: 'feedback', label: 'Feedback', count: feedbackItems.filter(f => f.status === 'open').length || undefined },
     { key: 'diagnostics', label: 'Diagnostics', dot: log.errorCount > 0 },
   ];
 
@@ -659,6 +692,84 @@ const AdminDashboard = () => {
                 )}
           </div>
         )}
+
+        {/* ── Feedback ─────────────────────────────────────────────────────────── */}
+        {tab === 'feedback' && (() => {
+          const STATUS_LABELS: Record<string, string> = { open: 'Open', acknowledged: 'In Progress', fixed: 'Fixed' };
+          const STATUS_COLORS: Record<string, string> = {
+            open: 'text-amber-400 border-amber-400/30 bg-amber-400/10',
+            acknowledged: 'text-blue-400 border-blue-400/30 bg-blue-400/10',
+            fixed: 'text-emerald-400 border-emerald-400/30 bg-emerald-400/10',
+          };
+          const CATEGORY_LABELS: Record<string, string> = {
+            bug: '🐛 Bug', feature: '💡 Feature', ui: '🎨 UI/UX',
+            performance: '⚡ Performance', content: '📝 Content', other: '📌 Other',
+          };
+          const filtered = feedbackFilter === 'all' ? feedbackItems : feedbackItems.filter(f => f.status === feedbackFilter);
+
+          return (
+            <div className="space-y-4">
+              {/* Filter row */}
+              <div className="flex gap-1.5 flex-wrap">
+                {['all', 'open', 'acknowledged', 'fixed'].map(f => (
+                  <button key={f} onClick={() => setFeedbackFilter(f)}
+                    className={`px-3 py-1.5 rounded-lg text-xs transition-colors min-h-[34px] capitalize ${feedbackFilter === f ? 'bg-primary text-primary-foreground' : 'bg-secondary text-muted-foreground hover:text-foreground'}`}>
+                    {f === 'all' ? `All (${feedbackItems.length})` : `${STATUS_LABELS[f]} (${feedbackItems.filter(x => x.status === f).length})`}
+                  </button>
+                ))}
+              </div>
+
+              {feedbackLoading ? (
+                <p className="text-muted-foreground text-sm py-4 animate-pulse">Loading feedback…</p>
+              ) : filtered.length === 0 ? (
+                <p className="text-muted-foreground text-sm py-4">No feedback in this category.</p>
+              ) : filtered.map(fb => (
+                <div key={fb.id} className="card-cyber p-4">
+                  <div className="flex items-start justify-between gap-2 mb-2">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap mb-1">
+                        <span className={`text-xs px-2 py-0.5 rounded border ${STATUS_COLORS[fb.status] ?? ''}`}>
+                          {STATUS_LABELS[fb.status] ?? fb.status}
+                        </span>
+                        <span className="text-xs text-muted-foreground font-mono">
+                          {CATEGORY_LABELS[fb.category] ?? fb.category}
+                        </span>
+                        {fb.page_url && (
+                          <span className="text-xs text-muted-foreground font-mono">{fb.page_url}</span>
+                        )}
+                      </div>
+                      <h4 className="font-semibold text-foreground text-sm">{fb.title}</h4>
+                      <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{fb.description}</p>
+                      <div className="flex items-center gap-3 mt-1.5 text-xs text-muted-foreground">
+                        <span>{new Date(fb.created_at).toLocaleDateString()}</span>
+                        {fb.contact_email && <span>Contact: {fb.contact_email}</span>}
+                      </div>
+                    </div>
+                  </div>
+                  {/* Actions */}
+                  <div className="flex gap-2 flex-wrap mt-3 pt-3 border-t border-border/50">
+                    {fb.status === 'open' && (
+                      <button onClick={() => updateFeedbackStatus(fb.id, 'acknowledged')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs hover:bg-blue-500/20 transition-colors min-h-[34px]">
+                        <Clock className="w-3.5 h-3.5" /> Acknowledge
+                      </button>
+                    )}
+                    {fb.status !== 'fixed' && (
+                      <button onClick={() => updateFeedbackStatus(fb.id, 'fixed')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs hover:bg-emerald-500/20 transition-colors min-h-[34px]">
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Mark Fixed
+                      </button>
+                    )}
+                    <button onClick={() => deleteFeedback(fb.id)}
+                      className="ml-auto p-1.5 rounded-lg text-muted-foreground hover:text-destructive transition-colors min-h-[34px]" title="Delete">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          );
+        })()}
 
         {/* ── Diagnostics ─────────────────────────────────────────────────────── */}
         {tab === 'diagnostics' && (
