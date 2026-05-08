@@ -10,7 +10,7 @@ interface AuthContextType {
   unreadCount: number;
   loading: boolean;
   login: (matNumber: string, password: string) => Promise<void>;
-  signup: (matNumber: string, displayName: string, yearLevel: number, password: string) => Promise<void>;
+  signup: (matNumber: string, displayName: string, yearLevel: number, password: string, realEmail: string) => Promise<void>;
   logout: () => Promise<void>;
   verifyUser: (userId: string) => void;
   rejectUser: (userId: string, note: string) => void;
@@ -48,6 +48,10 @@ function rowToUser(row: Record<string, unknown>): UserProfile {
     total_contributions: (row.total_contributions as number) ?? 0,
     rejection_note: row.rejection_note as string | undefined,
     created_at: (row.created_at as string) ?? new Date().toISOString(),
+    // Tutor personalisation fields — present on full select(*), null on fallback
+    career_path: (row.career_path as string | null) ?? null,
+    tutor_level: (row.tutor_level as number) ?? 1,
+    weak_areas: (row.weak_areas as string[]) ?? [],
   };
 }
 
@@ -211,7 +215,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // login() ONLY does signInWithPassword — no blocking profile fetch
   // onAuthStateChange above handles the profile in background
   const login = async (matNumber: string, password: string) => {
-    const email = matToEmail(matNumber);
+    // Look up the real email stored at signup. Fall back to the generated email
+    // for legacy accounts created before the real-email requirement.
+    const { data: profileRow } = await supabase
+      .from('profiles').select('email').eq('mat_number', matNumber).maybeSingle();
+    const email = (profileRow?.email && !profileRow.email.endsWith('@student.uniport.edu.ng'))
+      ? profileRow.email
+      : matToEmail(matNumber);
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) {
       if (error.message.includes('Email not confirmed'))
@@ -225,10 +235,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // login() returns here immediately after successful auth.
   };
 
-  const signup = async (matNumber: string, displayName: string, yearLevel: number, password: string) => {
-    const email = matToEmail(matNumber);
+  const signup = async (matNumber: string, displayName: string, yearLevel: number, password: string, realEmail: string) => {
     const { data, error } = await supabase.auth.signUp({
-      email, password,
+      email: realEmail, password,
       options: { data: { mat_number: matNumber, display_name: displayName, year_level: String(yearLevel) } },
     });
     if (error) throw new Error(error.message);
@@ -241,7 +250,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           id: data.user.id,
           mat_number: matNumber,
           display_name: displayName,
-          email,
+          email: realEmail,
           year_level: yearLevel,
           tier: 'verified_student',
           status: 'verified',
