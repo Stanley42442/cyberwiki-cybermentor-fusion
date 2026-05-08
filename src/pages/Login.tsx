@@ -5,10 +5,6 @@ import { useAuth } from "@/lib/auth-context";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 
-function matToEmail(mat: string) {
-  return `${mat.toLowerCase().replace(/\//g, '')}@student.uniport.edu.ng`;
-}
-
 const Login = () => {
   const [matric, setMatric] = useState("");
   const [password, setPassword] = useState("");
@@ -57,12 +53,20 @@ const Login = () => {
     if (!resetMatric.trim()) { toast.error('Enter your matriculation number'); return; }
     setResetLoading(true);
     try {
-      const email = matToEmail(resetMatric.trim());
+      // Look up the real email stored in profiles for this mat number
+      const { data: profile } = await supabase
+        .from('profiles').select('email').eq('mat_number', resetMatric.trim()).maybeSingle();
+      const email = profile?.email;
+      if (!email || email.endsWith('@student.uniport.edu.ng')) {
+        toast.error('No email on file. Log in and visit your Profile page to add one first.');
+        setResetLoading(false);
+        return;
+      }
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo: `${window.location.origin}/login`,
       });
       if (error) throw new Error(error.message);
-      toast.success('Password reset email sent! Check your inbox.');
+      toast.success('Password reset link sent! Check your inbox.');
       setShowReset(false);
       setResetMatric('');
     } catch (err: any) {
