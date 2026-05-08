@@ -7,6 +7,7 @@ import { toast } from "sonner";
 const Signup = () => {
   const [name, setName] = useState("");
   const [matric, setMatric] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [year, setYear] = useState("");
   const [loading, setLoading] = useState(false);
@@ -15,11 +16,12 @@ const Signup = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !matric || !password || !year) { toast.error('Please fill in all fields'); return; }
+    if (!name || !matric || !email || !password || !year) { toast.error('Please fill in all fields'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast.error('Enter a valid email address'); return; }
     if (password.length < 6) { toast.error('Password must be at least 6 characters'); return; }
     setLoading(true);
     try {
-      await signup(matric, name, Number(year), password);
+      await signup(matric, name, Number(year), password, email.toLowerCase().trim());
       toast.success('Account created! Welcome to CyberWiki.');
       navigate('/');
     } catch (err: any) {
@@ -59,6 +61,19 @@ const Signup = () => {
                 value={matric}
                 onChange={e => setMatric(e.target.value)}
                 className="w-full px-4 py-3 rounded-xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors font-mono text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-sm font-medium text-foreground block mb-1.5">
+                Email Address
+                <span className="text-muted-foreground font-normal ml-1 text-xs">(used for password recovery)</span>
+              </label>
+              <input
+                type="email"
+                placeholder="e.g. chidi@gmail.com"
+                value={email}
+                onChange={e => setEmail(e.target.value)}
+                className="w-full px-4 py-3 rounded-xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors"
               />
             </div>
             <div>
