@@ -217,6 +217,9 @@ export default function TutorPage() {
 
   const msgsEnd = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  // ── In-memory conversation cache — keyed by "topicId:mode" ──
+  // Survives topic switches within a session; cleared on page reload.
+  const convCache = useRef<Map<string, Msg[]>>(new Map());
 
   const career = CAREERS.find(c => c.id === (tutorProfile?.career_path ?? ''));
   const level = tutorProfile?.tutor_level ?? 1;
@@ -226,25 +229,21 @@ export default function TutorPage() {
     if (!authLoading && !user) navigate('/login');
   }, [user, authLoading, navigate]);
 
+  // Seed tutorProfile from the already-loaded user object — no extra DB fetch.
+  // auth-context loads profiles with select(*) which includes career_path,
+  // tutor_level, and weak_areas, so they're available immediately.
   useEffect(() => {
     if (!user) return;
-    (async () => {
-      const { data } = await supabase
-        .from('profiles')
-        .select('career_path, tutor_level, weak_areas')
-        .eq('id', user.id)
-        .maybeSingle();
-      const p: TutorProfile = {
-        career_path: data?.career_path ?? null,
-        tutor_level: data?.tutor_level ?? 1,
-        weak_areas: data?.weak_areas ?? [],
-      };
-      setTutorProfile(p);
-      setProfileLoading(false);
-      if (!p.career_path && !courseId) setScreen('onboard');
-      else if (!data?.tutor_level && !courseId) setScreen('assess');
-      else setScreen('app');
-    })();
+    const p: TutorProfile = {
+      career_path: user.career_path ?? null,
+      tutor_level: user.tutor_level ?? 1,
+      weak_areas: user.weak_areas ?? [],
+    };
+    setTutorProfile(p);
+    setProfileLoading(false);
+    if (!p.career_path && !courseId) setScreen('onboard');
+    else if (!p.tutor_level && !courseId) setScreen('assess');
+    else setScreen('app');
   }, [user]);
 
   useEffect(() => {
@@ -270,6 +269,8 @@ export default function TutorPage() {
 
   const saveConversation = useCallback(async (msgs: Msg[]) => {
     if (!user || !topic) return;
+    // Keep cache in sync so the next topic switch reads fresh data instantly
+    convCache.current.set(`${topic.id}:${mode}`, msgs);
     await supabase.from('conversations').upsert(
       { user_id: user.id, topic_id: topic.id, mode, messages: msgs as unknown as Record<string, unknown>[], updated_at: new Date().toISOString() },
       { onConflict: 'user_id,topic_id,mode' }
@@ -286,25 +287,49 @@ export default function TutorPage() {
     return condensed;
   }, []);
 
-  const loadConversation = useCallback(async (topicId: string, m: Mode) => {
+  const loadConversation = useCallback(async (topicId: string, m: Mode): Promise<Msg[]> => {
     if (!user) return [];
+    const key = `${topicId}:${m}`;
+    // Return from cache instantly if available
+    if (convCache.current.has(key)) return convCache.current.get(key)!;
     const { data } = await supabase
       .from('conversations').select('messages')
       .eq('user_id', user.id).eq('topic_id', topicId).eq('mode', m)
       .maybeSingle();
-    return (data?.messages as unknown as Msg[]) ?? [];
+    const msgs = (data?.messages as unknown as Msg[]) ?? [];
+    convCache.current.set(key, msgs);
+    return msgs;
   }, [user]);
 
   const selectTopic = async (t: TopicItem) => {
     setTopic(t);
-    setStarted(false);
     setSidebarOpen(false);
-    setMessages([]);
     setQuizPhase('idle'); setQuizQs([]); setQuizAns({}); setQuizResult(null);
     setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null);
     setTimerOn(false); setExamTimer(2700); setExamQIdx(0);
+
+    const key = `${t.id}:${mode}`;
+
+    // If cache hit — show messages instantly, no loading state
+    if (convCache.current.has(key)) {
+      const cached = convCache.current.get(key)!;
+      setMessages(cached);
+      setStarted(cached.length > 0);
+      return;
+    }
+
+    // Cache miss — show UI immediately with empty state, load in background
+    setMessages([]);
+    setStarted(false);
+
     const saved = await loadConversation(t.id, mode);
-    if (saved.length) { setMessages(saved); setStarted(true); }
+    // Only apply if the user hasn't switched to another topic while we were loading
+    setTopic(prev => {
+      if (prev?.id === t.id) {
+        if (saved.length) { setMessages(saved); setStarted(true); }
+      }
+      return prev;
+    });
   };
 
   const startSession = async () => {
@@ -380,15 +405,23 @@ export default function TutorPage() {
   };
 
   const switchMode = async (m: Mode) => {
-    setMode(m); setStarted(false);
+    setMode(m);
     setQuizPhase('idle'); setQuizQs([]); setQuizAns({}); setQuizResult(null);
     setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null);
     setTimerOn(false); setExamTimer(2700);
-    if (topic) {
-      const saved = await loadConversation(topic.id, m);
-      if (saved.length) { setMessages(saved); setStarted(true); }
-      else setMessages([]);
+    if (!topic) return;
+
+    const key = `${topic.id}:${m}`;
+    if (convCache.current.has(key)) {
+      const cached = convCache.current.get(key)!;
+      setMessages(cached);
+      setStarted(cached.length > 0);
+      return;
     }
+    // Not cached yet — show empty UI instantly, load in background
+    setMessages([]); setStarted(false);
+    const saved = await loadConversation(topic.id, m);
+    if (saved.length) { setMessages(saved); setStarted(true); }
   };
 
   const submitQuiz = async () => {

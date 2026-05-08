@@ -59,6 +59,10 @@ export interface UserProfile {
   total_contributions: number;
   rejection_note?: string;
   created_at: string;
+  // Tutor personalisation — loaded once with the profile, eliminating a separate fetch
+  career_path?: string | null;
+  tutor_level?: number;
+  weak_areas?: string[];
 }
 
 export interface Notification {
