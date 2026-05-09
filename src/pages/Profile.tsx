@@ -1,4 +1,5 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useCallback } from "react";
+import AvatarCropModal from "@/components/AvatarCropModal";
 import Layout from "@/components/Layout";
 import { useAuth } from "@/lib/auth-context";
 import { useContributions } from "@/lib/contributions-context";
@@ -21,6 +22,7 @@ const Profile = () => {
 
   // Avatar state
   const [avatarLoading, setAvatarLoading] = useState(false);
+  const [cropSrc, setCropSrc] = useState<string | null>(null);   // object URL shown in modal
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (!user) return <Navigate to="/login" />;
@@ -77,51 +79,56 @@ const Profile = () => {
     setNameLoading(false);
   };
 
-  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Step 1: file selected → open crop modal
+  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
-    if (file.size > 2 * 1024 * 1024) {
-      toast.error('Image must be under 2 MB');
-      return;
-    }
     if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
       toast.error('Only JPEG, PNG, WebP, or GIF images are allowed');
       return;
     }
+    // Revoke any previous object URL to avoid memory leaks
+    if (cropSrc) URL.revokeObjectURL(cropSrc);
+    setCropSrc(URL.createObjectURL(file));
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
 
+  // Step 2: user confirmed crop → upload the blob
+  const handleCropConfirm = useCallback(async (blob: Blob) => {
+    if (blob.size > 2 * 1024 * 1024) {
+      toast.error('Cropped image exceeds 2 MB — try a smaller source image');
+      setCropSrc(null);
+      return;
+    }
+    setCropSrc(null);
     setAvatarLoading(true);
     try {
-      const ext = file.name.split('.').pop() ?? 'jpg';
-      const path = `${user.id}/avatar.${ext}`;
-
-      // Upsert — if they already have an avatar, this replaces it
+      const path = `${user.id}/avatar.webp`;
       const { error: uploadErr } = await supabase.storage
         .from('avatars')
-        .upload(path, file, { upsert: true, contentType: file.type });
+        .upload(path, blob, { upsert: true, contentType: 'image/webp' });
       if (uploadErr) throw new Error(uploadErr.message);
 
-      // Get the public URL
       const { data: urlData } = supabase.storage.from('avatars').getPublicUrl(path);
-      // Bust cache by appending a timestamp
       const publicUrl = `${urlData.publicUrl}?t=${Date.now()}`;
 
-      // Save to profiles table
       const { error: dbErr } = await supabase
         .from('profiles')
         .update({ avatar_url: publicUrl })
         .eq('id', user.id);
       if (dbErr) throw new Error(dbErr.message);
 
-      // Update in-memory user
       updateUserStats(user.mat_number, { avatar_url: publicUrl });
       toast.success('Profile picture updated!');
     } catch (err: any) {
       toast.error(err.message || 'Failed to upload image');
     }
     setAvatarLoading(false);
-    // Reset file input so the same file can be re-selected if needed
-    if (fileInputRef.current) fileInputRef.current.value = '';
+  }, [user.id, user.mat_number]);
+
+  const handleCropCancel = () => {
+    if (cropSrc) URL.revokeObjectURL(cropSrc);
+    setCropSrc(null);
   };
 
   // ── Stats ──────────────────────────────────────────────────────────────
@@ -201,7 +208,7 @@ const Profile = () => {
                 type="file"
                 accept="image/jpeg,image/png,image/webp,image/gif"
                 className="hidden"
-                onChange={handleAvatarChange}
+                onChange={handleFileSelected}
               />
             </div>
 
@@ -332,6 +339,14 @@ const Profile = () => {
           </div>
         )}
       </div>
+      {/* ── Avatar crop modal ── */}
+      {cropSrc && (
+        <AvatarCropModal
+          imageSrc={cropSrc}
+          onConfirm={handleCropConfirm}
+          onCancel={handleCropCancel}
+        />
+      )}
     </Layout>
   );
 };
