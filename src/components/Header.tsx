@@ -118,9 +118,13 @@ const Header = () => {
             <div className="relative hidden md:block" ref={userMenuRef}>
               <button
                 onClick={() => setShowUserMenu(!showUserMenu)}
-                className="h-8 w-8 rounded-full bg-primary/20 border border-primary/30 flex items-center justify-center text-primary text-xs font-bold hover:bg-primary/30 transition-colors"
+                className="h-8 w-8 rounded-full bg-primary/20 border border-primary/30 overflow-hidden flex items-center justify-center text-primary text-xs font-bold hover:bg-primary/30 transition-colors"
               >
-                {user.display_name.charAt(0).toUpperCase()}
+                {user.avatar_url ? (
+                  <img src={user.avatar_url} alt={user.display_name} className="h-full w-full object-cover" />
+                ) : (
+                  user.display_name.charAt(0).toUpperCase()
+                )}
               </button>
               {showUserMenu && (
                 <div className="absolute right-0 top-full mt-2 w-48 bg-card border border-border rounded-xl shadow-xl overflow-hidden z-50">
