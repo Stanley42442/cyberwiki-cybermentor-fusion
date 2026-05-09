@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import Layout from "@/components/Layout";
 import { useAuth } from "@/lib/auth-context";
 import { useContributions } from "@/lib/contributions-context";
@@ -7,14 +7,27 @@ import { Link, Navigate } from "react-router-dom";
 import { toast } from "sonner";
 
 const Profile = () => {
-  const { user } = useAuth();
+  const { user, updateUserStats } = useAuth();
   const { contributions } = useContributions();
+
+  // Email state
   const [newEmail, setNewEmail] = useState("");
   const [emailLoading, setEmailLoading] = useState(false);
+
+  // Display name state
+  const [editingName, setEditingName] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [nameLoading, setNameLoading] = useState(false);
+
+  // Avatar state
+  const [avatarLoading, setAvatarLoading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (!user) return <Navigate to="/login" />;
 
   const hasRealEmail = user.email && !user.email.endsWith('@student.uniport.edu.ng');
+
+  // ── Handlers ──────────────────────────────────────────────────────────
 
   const handleEmailUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -24,10 +37,8 @@ const Profile = () => {
     }
     setEmailLoading(true);
     try {
-      // Update Supabase auth email (sends confirmation if enabled)
       const { error: authErr } = await supabase.auth.updateUser({ email: newEmail.trim().toLowerCase() });
       if (authErr) throw new Error(authErr.message);
-      // Update profiles table
       await supabase.from('profiles').update({ email: newEmail.trim().toLowerCase() }).eq('id', user.id);
       toast.success('Email updated! Use this email for future password resets.');
       setNewEmail('');
@@ -36,6 +47,84 @@ const Profile = () => {
     }
     setEmailLoading(false);
   };
+
+  const handleNameUpdate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newName.trim();
+    if (!trimmed || trimmed.length < 2) {
+      toast.error('Name must be at least 2 characters');
+      return;
+    }
+    if (trimmed.length > 50) {
+      toast.error('Name must be 50 characters or less');
+      return;
+    }
+    setNameLoading(true);
+    try {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ display_name: trimmed })
+        .eq('id', user.id);
+      if (error) throw new Error(error.message);
+      // Update the in-memory user so the UI reflects the change immediately
+      updateUserStats(user.mat_number, { display_name: trimmed });
+      toast.success('Name updated!');
+      setEditingName(false);
+      setNewName('');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update name');
+    }
+    setNameLoading(false);
+  };
+
+  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.size > 2 * 1024 * 1024) {
+      toast.error('Image must be under 2 MB');
+      return;
+    }
+    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+      toast.error('Only JPEG, PNG, WebP, or GIF images are allowed');
+      return;
+    }
+
+    setAvatarLoading(true);
+    try {
+      const ext = file.name.split('.').pop() ?? 'jpg';
+      const path = `${user.id}/avatar.${ext}`;
+
+      // Upsert — if they already have an avatar, this replaces it
+      const { error: uploadErr } = await supabase.storage
+        .from('avatars')
+        .upload(path, file, { upsert: true, contentType: file.type });
+      if (uploadErr) throw new Error(uploadErr.message);
+
+      // Get the public URL
+      const { data: urlData } = supabase.storage.from('avatars').getPublicUrl(path);
+      // Bust cache by appending a timestamp
+      const publicUrl = `${urlData.publicUrl}?t=${Date.now()}`;
+
+      // Save to profiles table
+      const { error: dbErr } = await supabase
+        .from('profiles')
+        .update({ avatar_url: publicUrl })
+        .eq('id', user.id);
+      if (dbErr) throw new Error(dbErr.message);
+
+      // Update in-memory user
+      updateUserStats(user.mat_number, { avatar_url: publicUrl });
+      toast.success('Profile picture updated!');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to upload image');
+    }
+    setAvatarLoading(false);
+    // Reset file input so the same file can be re-selected if needed
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  // ── Stats ──────────────────────────────────────────────────────────────
 
   const userContribs = contributions.filter(c => c.authorMatNumber === user.mat_number);
   const approved = userContribs.filter(c => c.status === 'admin_approved');
@@ -74,16 +163,95 @@ const Profile = () => {
         {/* ── Profile card ── */}
         <div className="card-cyber p-6 mb-6">
           <div className="flex items-center gap-4 mb-4">
-            <div className="h-16 w-16 rounded-full bg-primary/20 border border-primary/30 flex items-center justify-center text-primary text-2xl font-bold">
-              {user.display_name.charAt(0).toUpperCase()}
+
+            {/* Avatar with upload button */}
+            <div className="relative flex-shrink-0">
+              <div className="h-16 w-16 rounded-full bg-primary/20 border border-primary/30 overflow-hidden flex items-center justify-center">
+                {user.avatar_url ? (
+                  <img
+                    src={user.avatar_url}
+                    alt={user.display_name}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <span className="text-primary text-2xl font-bold">
+                    {user.display_name.charAt(0).toUpperCase()}
+                  </span>
+                )}
+              </div>
+              {/* Upload overlay */}
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                disabled={avatarLoading}
+                className="absolute inset-0 rounded-full bg-black/50 flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity disabled:opacity-50 cursor-pointer"
+                title="Change profile picture"
+              >
+                {avatarLoading ? (
+                  <span className="text-white text-xs">…</span>
+                ) : (
+                  <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                      d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                  </svg>
+                )}
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                className="hidden"
+                onChange={handleAvatarChange}
+              />
             </div>
-            <div>
-              <h2 className="text-xl font-bold text-foreground">{user.display_name}</h2>
+
+            {/* Name + mat number */}
+            <div className="flex-1 min-w-0">
+              {editingName ? (
+                <form onSubmit={handleNameUpdate} className="flex gap-2 mb-1">
+                  <input
+                    type="text"
+                    value={newName}
+                    onChange={e => setNewName(e.target.value)}
+                    placeholder={user.display_name}
+                    autoFocus
+                    className="flex-1 px-3 py-1.5 rounded-lg bg-background border border-primary text-foreground text-sm focus:outline-none min-w-0"
+                  />
+                  <button
+                    type="submit"
+                    disabled={nameLoading}
+                    className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold disabled:opacity-50 flex-shrink-0"
+                  >
+                    {nameLoading ? '…' : 'Save'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setEditingName(false); setNewName(''); }}
+                    className="px-3 py-1.5 rounded-lg bg-secondary text-muted-foreground text-xs flex-shrink-0"
+                  >
+                    Cancel
+                  </button>
+                </form>
+              ) : (
+                <div className="flex items-center gap-2 mb-0.5">
+                  <h2 className="text-xl font-bold text-foreground truncate">{user.display_name}</h2>
+                  <button
+                    onClick={() => { setEditingName(true); setNewName(user.display_name); }}
+                    className="text-muted-foreground hover:text-primary transition-colors flex-shrink-0"
+                    title="Edit name"
+                  >
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                        d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                    </svg>
+                  </button>
+                </div>
+              )}
               <p className="text-sm text-muted-foreground">{user.mat_number}</p>
               {hasRealEmail && (
-                <p className="text-xs text-muted-foreground font-mono mt-0.5">{user.email}</p>
+                <p className="text-xs text-muted-foreground font-mono mt-0.5 truncate">{user.email}</p>
               )}
-              <div className="flex items-center gap-2 mt-1">
+              <div className="flex items-center gap-2 mt-1 flex-wrap">
                 <span className="badge-code">{tierBadge[user.tier]}</span>
                 <span className={`badge-semester ${user.status === 'verified' ? 'text-primary' : user.status === 'rejected' ? 'text-destructive' : ''}`}>
                   {user.status}
@@ -92,6 +260,7 @@ const Profile = () => {
             </div>
           </div>
 
+          {/* Stats */}
           <div className="grid grid-cols-3 gap-4 text-center border-t border-border pt-4">
             <div>
               <p className="text-2xl font-bold text-foreground">{userContribs.length}</p>
@@ -140,7 +309,8 @@ const Profile = () => {
         <h2 className="text-lg font-bold text-foreground mb-3">Your Contributions</h2>
         {userContribs.length === 0 ? (
           <div className="card-cyber p-8 text-center text-muted-foreground text-sm">
-            No contributions yet. <Link to="/contribute" className="text-primary hover:underline">Start contributing</Link>
+            No contributions yet.{' '}
+            <Link to="/contribute" className="text-primary hover:underline">Start contributing</Link>
           </div>
         ) : (
           <div className="space-y-3">

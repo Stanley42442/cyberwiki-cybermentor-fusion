@@ -52,6 +52,7 @@ function rowToUser(row: Record<string, unknown>): UserProfile {
     career_path: (row.career_path as string | null) ?? null,
     tutor_level: (row.tutor_level as number) ?? 1,
     weak_areas: (row.weak_areas as string[]) ?? [],
+    avatar_url: (row.avatar_url as string | null) ?? null,
   };
 }
 
