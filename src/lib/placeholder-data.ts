@@ -63,6 +63,7 @@ export interface UserProfile {
   career_path?: string | null;
   tutor_level?: number;
   weak_areas?: string[];
+  avatar_url?: string | null;
 }
 
 export interface Notification {
