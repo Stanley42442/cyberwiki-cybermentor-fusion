@@ -16,6 +16,7 @@ import StudyNotePage from "./pages/StudyNotePage";
 import Search from "./pages/Search";
 import Contribute from "./pages/Contribute";
 import Leaderboard from "./pages/Leaderboard";
+import ResetPassword from '@/pages/ResetPassword';
 import Profile from "./pages/Profile";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
@@ -53,6 +54,7 @@ const App = () => (
                   <Route path="/profile" element={<Profile />} />
                   <Route path="/login" element={<Login />} />
                   <Route path="/signup" element={<Signup />} />
+                  <Route path="/reset-password" element={<ResetPassword />} />
                   <Route path="/admin" element={<AdminDashboard />} />
                   <Route path="/issues" element={<IssuesPage />} />
                   <Route path="/tutor" element={<TutorPage />} />
