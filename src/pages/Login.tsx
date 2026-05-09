@@ -63,7 +63,7 @@ const Login = () => {
         return;
       }
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/login`,
+        redirectTo: `${window.location.origin}/reset-password`,
       });
       if (error) throw new Error(error.message);
       toast.success('Password reset link sent! Check your inbox.');
