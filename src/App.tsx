@@ -16,12 +16,12 @@ import StudyNotePage from "./pages/StudyNotePage";
 import Search from "./pages/Search";
 import Contribute from "./pages/Contribute";
 import Leaderboard from "./pages/Leaderboard";
-import ResetPassword from '@/pages/ResetPassword';
 import Profile from "./pages/Profile";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import AdminDashboard from "./pages/AdminDashboard";
 import TutorPage from "./pages/TutorPage";
+import TutorSelectPage from "./pages/TutorSelectPage";
 import CourseTutorPage from "./pages/CourseTutorPage";
 import PastQuestionsPage from "./pages/PastQuestionsPage";
 import DeptLandingPage from "./pages/DeptLandingPage";
@@ -54,11 +54,10 @@ const App = () => (
                   <Route path="/profile" element={<Profile />} />
                   <Route path="/login" element={<Login />} />
                   <Route path="/signup" element={<Signup />} />
-                  <Route path="/reset-password" element={<ResetPassword />} />
                   <Route path="/admin" element={<AdminDashboard />} />
                   <Route path="/issues" element={<IssuesPage />} />
-                  <Route path="/tutor" element={<TutorPage />} />
-                  <Route path="/tutor/:courseId" element={<TutorPage />} />
+                  <Route path="/tutor" element={<TutorSelectPage />} />
+                  <Route path="/tutor/career" element={<TutorPage />} />
                   <Route path="/dept/:deptId" element={<DeptLandingPage />} />
                   <Route path="*" element={<NotFound />} />
                 </Routes>
