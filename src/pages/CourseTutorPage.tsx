@@ -1,12 +1,14 @@
-// src/pages/CourseTutorPage.tsx — see full version in this session's output files
-// Sidebar: all courses grouped by year → click to expand → topic list
-// Each topic has its own isolated conversation history (session key: course-{id}-{slug})
-// Context rot handled: summarisation at 20 msgs, hard cap at 24
-// Learner profile injected into every system prompt
+// src/pages/CourseTutorPage.tsx
+// Full mode system: learn, quiz, exam, lab, scenario
+// Auto-expands the course from URL param (:id) on first load
+// Conversations keyed by topic_id + mode (course-learn, course-quiz, etc.)
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
-import { Menu, X, Send, RotateCcw, BookOpen, ChevronRight, Brain, Loader2 } from 'lucide-react';
+import { useNavigate, useParams, Link } from 'react-router-dom';
+import {
+  Menu, X, Send, RotateCcw, BookOpen,
+  ChevronRight, Brain, Loader2,
+} from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { useCourses } from '@/lib/courses-context';
 import { supabase } from '@/integrations/supabase/client';
@@ -14,27 +16,57 @@ import Header from '@/components/Header';
 import SafeMarkdown from '@/components/SafeMarkdown';
 import { useLearnerProfile } from '@/lib/learner-profile';
 
-const PROXY = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/gemini-proxy`;
+// ─── AI config ────────────────────────────────────────────────────────────────
+const PROXY   = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/gemini-proxy`;
 const ANON_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string;
-const HISTORY_LIMIT = 24;
+const HISTORY_LIMIT   = 24;
 const SUMMARY_TRIGGER = 20;
 
+// ─── Types ────────────────────────────────────────────────────────────────────
+type Mode = 'learn' | 'quiz' | 'exam' | 'lab' | 'scenario';
+type QuizPhase  = 'idle' | 'loading' | 'form' | 'grading' | 'done';
+type ExamPhase  = 'idle' | 'loading' | 'form' | 'grading' | 'done';
+interface Msg       { role: 'user' | 'assistant'; content: string; isSummary?: boolean }
+interface CourseTopic { id: string; name: string; slug: string; description: string | null; topic_order: number }
+interface QuizQ     { q: string; opts: string[]; a: number }
+interface QuizResult {
+  score: number;
+  results: { q: string; chosen: string; correct: string; is_correct: boolean; explanation: string }[];
+  weak_areas: string[];
+  overall_feedback: string;
+}
+interface ExamSection { name: string; total_marks: number; questions: { q: string; marks: number }[] }
+interface ExamResult  {
+  score: number; grade: string; overall_feedback: string;
+  sections: { name: string; marks_awarded: number; marks_total: number; feedback: string }[];
+  improvement: string[];
+}
+
+const MODES: { id: Mode; label: string; emoji: string }[] = [
+  { id: 'learn',    label: 'Learn',    emoji: '📖' },
+  { id: 'quiz',     label: 'Quiz',     emoji: '❓' },
+  { id: 'exam',     label: 'Exam',     emoji: '📝' },
+  { id: 'lab',      label: 'Lab',      emoji: '🧪' },
+  { id: 'scenario', label: 'Scenario', emoji: '🏢' },
+];
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
 async function getToken() {
   const { data } = await supabase.auth.getSession();
   return data.session?.access_token ?? '';
 }
 
 async function callAI(sys: string, history: Msg[]): Promise<string> {
-  const tok = await getToken();
+  const tok  = await getToken();
   const safe = history.length > HISTORY_LIMIT ? history.slice(-HISTORY_LIMIT) : history;
-  const res = await fetch(PROXY, {
-    method: 'POST',
+  const res  = await fetch(PROXY, {
+    method : 'POST',
     headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${tok}` },
-    body: JSON.stringify({
-      model: 'gemma-4-31b-it',
+    body   : JSON.stringify({
+      model             : 'gemma-4-31b-it',
       system_instruction: { parts: [{ text: sys }] },
-      contents: safe.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-      generationConfig: { maxOutputTokens: 8192, temperature: 0.7, topP: 0.95 },
+      contents          : safe.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+      generationConfig  : { maxOutputTokens: 8192, temperature: 0.7, topP: 0.95 },
     }),
   });
   if (!res.ok) throw new Error(`Proxy ${res.status}`);
@@ -49,16 +81,16 @@ async function summarise(msgs: Msg[], tok: string): Promise<Msg[]> {
     .map(m => `${m.role === 'user' ? 'Student' : 'Tutor'}: ${m.content}`).join('\n');
   try {
     const res = await fetch(PROXY, {
-      method: 'POST',
+      method : 'POST',
       headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${tok}` },
-      body: JSON.stringify({
-        model: 'gemma-4-31b-it',
+      body   : JSON.stringify({
+        model             : 'gemma-4-31b-it',
         system_instruction: { parts: [{ text: 'Summarise tutoring conversations. Preserve: topics covered, understanding gaps, corrections, where session ended.' }] },
-        contents: [{ role: 'user', parts: [{ text: `Summarise in max 200 words:\n${text}` }] }],
-        generationConfig: { maxOutputTokens: 350, temperature: 0.3 },
+        contents          : [{ role: 'user', parts: [{ text: `Summarise in max 200 words:\n${text}` }] }],
+        generationConfig  : { maxOutputTokens: 350, temperature: 0.3 },
       }),
     });
-    const d = await res.json();
+    const d       = await res.json();
     const summary = d.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '';
     if (!summary) return msgs;
     return [
@@ -68,55 +100,130 @@ async function summarise(msgs: Msg[], tok: string): Promise<Msg[]> {
   } catch { return msgs; }
 }
 
-function buildPrompt(code: string, title: string, topicName: string, topicDesc: string, studyNote: string, profileCtx: string) {
+function buildPrompt(
+  code: string, title: string,
+  topicName: string, topicDesc: string,
+  studyNote: string, profileCtx: string,
+  mode: Mode,
+): string {
   const noteSection = studyNote ? `\n\nCOURSE STUDY MATERIAL:\n${studyNote.slice(0, 6000)}` : '';
-  return `You are an academic lecturer teaching the topic "${topicName}" within ${code} — ${title} at UNIPORT Nigeria.
+  const base = `You are an academic lecturer teaching the topic "${topicName}" within ${code} — ${title} at UNIPORT Nigeria.
+${topicDesc ? `It covers: ${topicDesc}` : ''}
+${profileCtx ? `\nStudent context: ${profileCtx}` : ''}${noteSection}
 
-FOCUS: Teach ONLY "${topicName}". ${topicDesc ? `It covers: ${topicDesc}` : ''} Do not drift to other topics.
+CRITICAL: Output ONLY your spoken reply — no meta-text, no step lists, no internal reasoning, no headers like "Step N:". Start speaking as the lecturer immediately.`;
 
-TEACHING STYLE: Teach with the depth of a UNIPORT lecturer preparing students for 70-mark exams. ALWAYS define all terms clearly. ALWAYS use Nigerian examples. ALWAYS do a comprehension check every 2-3 concepts. Use ✅ correct, 💡 hint, ⚠️ mistake, 📝 exam tip. When a topic is fully covered, tell the student to type "quiz me" to test themselves.
+  const modeDirectives: Record<Mode, string> = {
+    learn:
+      `LEARN MODE: Teach "${topicName}" with the depth of a UNIPORT lecturer preparing students for 70-mark exams. Define all terms clearly. Use Nigerian examples. Do a comprehension check every 2-3 concepts. Use ✅ correct, 💡 hint, ⚠️ mistake, 📝 exam tip. Flag each concept: Section A definition (40%), Section B application (40%), or Section C essay (20%). When the topic basics are covered, tell the student to type "quiz me" to test themselves.`,
+    quiz:
+      `QUIZ MODE: Generate exactly 10 MCQs on "${topicName}" in UNIPORT exam style. Return ONLY a raw JSON array — no markdown fences, no preamble: [{"q":"...","opts":["A","B","C","D"],"a":0}] where "a" is the 0-based index of the correct answer.`,
+    exam:
+      `EXAM MODE: Generate a full 45-mark exam on "${topicName}". Return ONLY raw JSON: {"sections":[{"name":"Section A — Short Answer (5×3 marks)","total_marks":15,"questions":[{"q":"...","marks":3},{"q":"...","marks":3},{"q":"...","marks":3},{"q":"...","marks":3},{"q":"...","marks":3}]},{"name":"Section B — Application (3×5 marks)","total_marks":15,"questions":[{"q":"...","marks":5},{"q":"...","marks":5},{"q":"...","marks":5}]},{"name":"Section C — Scenario Analysis (2×6 marks)","total_marks":12,"questions":[{"q":"...","marks":6},{"q":"...","marks":6}]},{"name":"Section D — Critical Thinking (1×3 marks)","total_marks":3,"questions":[{"q":"...","marks":3}]}]}. Make all questions practical and scenario-based, reflecting UNIPORT exam patterns.`,
+    lab:
+      `LAB MODE: Act as a hands-on instructor for the practical aspects of "${topicName}". Give the student a real, runnable command, tool, or task to try. When they paste output back, read it and guide the next step. If the topic involves online tools (TryHackMe, Wireshark, Burp Suite, etc.), reference them. Adapt to a Nigerian university lab environment.`,
+    scenario:
+      `SCENARIO MODE: Present a realistic incident, client brief, or interview scenario that involves "${topicName}" in a Nigerian professional context (e.g. a bank, a fintech, a government agency). Challenge every decision the student makes. At the end, give a structured debrief of what a senior security professional would have caught.`,
+  };
 
-EXAM: Section A definitions (40%), Section B application (40%), Section C essays (20%). Flag which type each concept targets.
-${noteSection}
-${profileCtx}
-
-If you see [SESSION SUMMARY], use it for continuity without mentioning it.
-
-CRITICAL: Your output must contain ONLY your spoken reply to the student — nothing else. Forbidden outputs: the 🛡 symbol, any "Step N:" or "Task N:" lines, bullet-point planning lists, internal reasoning such as "Wait," "Actually," "Looking at," "Correct Action:", "Revised approach:", thoughts about your own instructions, or any meta-text about what you are about to do. Do not restate these instructions. Do not output the topic or course code as a header. Start speaking as the lecturer immediately.`;
+  return `${base}\n\n${modeDirectives[mode]}`;
 }
 
-interface Msg { role: 'user' | 'assistant'; content: string; isSummary?: boolean }
-interface CourseTopic { id: string; name: string; slug: string; description: string | null; topic_order: number }
-interface QuizQ { q: string; opts: string[]; a: number }
-
+// ─── Component ────────────────────────────────────────────────────────────────
 export default function CourseTutorPage() {
+  const { id: urlCourseId } = useParams<{ id: string }>();
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const { courses } = useCourses();
   const { profileContext, maybeUpdateProfile } = useLearnerProfile(user?.id);
 
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Sidebar
+  const [sidebarOpen,    setSidebarOpen]    = useState(false);
   const [expandedCourse, setExpandedCourse] = useState<string | null>(null);
   const [topicsByCourse, setTopicsByCourse] = useState<Record<string, CourseTopic[]>>({});
-  const [topicsLoading, setTopicsLoading] = useState<Record<string, boolean>>({});
+  const [topicsLoading,  setTopicsLoading]  = useState<Record<string, boolean>>({});
+
+  // Active selection
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
-  const [activeTopic, setActiveTopic] = useState<CourseTopic | null>(null);
-  const [studyNote, setStudyNote] = useState('');
-  const [messages, setMessages] = useState<Msg[]>([]);
-  const [input, setInput] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [activeTopic,    setActiveTopic]    = useState<CourseTopic | null>(null);
+  const [studyNote,      setStudyNote]      = useState('');
+
+  // Mode
+  const [mode, setMode] = useState<Mode>('learn');
+
+  // Chat
+  const [messages,    setMessages]    = useState<Msg[]>([]);
+  const [input,       setInput]       = useState('');
+  const [loading,     setLoading]     = useState(false);
   const [summarising, setSummarising] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [quizPhase, setQuizPhase] = useState<'idle'|'loading'|'form'|'done'>('idle');
-  const [quizQs, setQuizQs] = useState<QuizQ[]>([]);
-  const [quizAns, setQuizAns] = useState<Record<number,number>>({});
-  const [quizScore, setQuizScore] = useState<number|null>(null);
+  const [error,       setError]       = useState<string | null>(null);
+  const [started,     setStarted]     = useState(false);
+
+  // Quiz
+  const [quizPhase,  setQuizPhase]  = useState<QuizPhase>('idle');
+  const [quizQs,     setQuizQs]     = useState<QuizQ[]>([]);
+  const [quizAns,    setQuizAns]    = useState<Record<number, number>>({});
+  const [quizResult, setQuizResult] = useState<QuizResult | null>(null);
+
+  // Exam
+  const [examPhase,  setExamPhase]  = useState<ExamPhase>('idle');
+  const [examSecs,   setExamSecs]   = useState<ExamSection[]>([]);
+  const [examAns,    setExamAns]    = useState<Record<string, string>>({});
+  const [examResult, setExamResult] = useState<ExamResult | null>(null);
+  const [examTimer,  setExamTimer]  = useState(2700);  // 45 min
+  const [timerOn,    setTimerOn]    = useState(false);
+  const [examQIdx,   setExamQIdx]   = useState(0);
+
+  // In-memory cache: "course-{cid}-{slug}:course-{mode}" → Msg[]
+  const convCache = useRef<Map<string, Msg[]>>(new Map());
 
   const msgsEnd = useRef<HTMLDivElement>(null);
-  const taRef = useRef<HTMLTextAreaElement>(null);
+  const taRef   = useRef<HTMLTextAreaElement>(null);
 
+  // ── Auth guard ──────────────────────────────────────────────────────────────
   useEffect(() => { if (!authLoading && !user) navigate('/login'); }, [user, authLoading, navigate]);
   useEffect(() => { msgsEnd.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, loading]);
+
+  // ── Exam timer ──────────────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!timerOn) return;
+    const t = setInterval(() => {
+      setExamTimer(s => {
+        if (s <= 1) { clearInterval(t); setTimerOn(false); return 0; }
+        return s - 1;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [timerOn]);
+
+  // ── Auto-expand from URL param ───────────────────────────────────────────────
+  useEffect(() => {
+    if (!urlCourseId || !courses.length) return;
+    const course = courses.find(c => c.id === urlCourseId);
+    if (!course) return;
+    setExpandedCourse(urlCourseId);
+    // Load topics for this course
+    if (!topicsByCourse[urlCourseId]) {
+      setTopicsLoading(p => ({ ...p, [urlCourseId]: true }));
+      supabase.from('course_topics').select('*').eq('course_id', urlCourseId).order('topic_order')
+        .then(({ data }) => {
+          setTopicsByCourse(p => ({ ...p, [urlCourseId]: data ?? [] }));
+          setTopicsLoading(p => ({ ...p, [urlCourseId]: false }));
+        });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlCourseId, courses.length]);
+
+  // ── Load study note when active course changes ───────────────────────────────
+  useEffect(() => {
+    if (!activeCourseId) return;
+    supabase.from('study_notes').select('content').eq('course_id', activeCourseId).maybeSingle()
+      .then(({ data }) => setStudyNote(data?.content ?? ''));
+  }, [activeCourseId]);
+
+  // ── Helpers ─────────────────────────────────────────────────────────────────
+  const modeKey = (cid: string, slug: string, m: Mode) => `course-${cid}-${slug}:course-${m}`;
+  const legacyKey = (cid: string, slug: string) => `course-${cid}-${slug}`;  // backward compat
 
   const loadTopics = useCallback(async (cid: string) => {
     if (topicsByCourse[cid] !== undefined || topicsLoading[cid]) return;
@@ -126,31 +233,40 @@ export default function CourseTutorPage() {
     setTopicsLoading(p => ({ ...p, [cid]: false }));
   }, [topicsByCourse, topicsLoading]);
 
-  useEffect(() => {
-    if (!activeCourseId) return;
-    supabase.from('study_notes').select('content').eq('course_id', activeCourseId).maybeSingle()
-      .then(({ data }) => setStudyNote(data?.content ?? ''));
-  }, [activeCourseId]);
-
-  const selectTopic = useCallback(async (cid: string, topic: CourseTopic) => {
-    setActiveCourseId(cid); setActiveTopic(topic);
-    setMessages([]); setQuizPhase('idle'); setQuizQs([]); setQuizAns({}); setQuizScore(null); setError(null);
-    setSidebarOpen(false);
-    if (!user) return;
-    const key = `course-${cid}-${topic.slug}`;
+  const loadConversation = useCallback(async (cid: string, topic: CourseTopic, m: Mode): Promise<Msg[]> => {
+    if (!user) return [];
+    const key = modeKey(cid, topic.slug, m);
+    if (convCache.current.has(key)) return convCache.current.get(key)!;
+    // Try mode-specific key first
     const { data } = await supabase.from('conversations').select('messages')
-      .eq('user_id', user.id).eq('topic_id', key).eq('mode', 'course').maybeSingle();
-    if (data?.messages) setMessages(data.messages as unknown as Msg[]);
+      .eq('user_id', user.id).eq('topic_id', key).eq('mode', `course-${m}`).maybeSingle();
+    if (data?.messages) {
+      const msgs = data.messages as unknown as Msg[];
+      convCache.current.set(key, msgs);
+      return msgs;
+    }
+    // Backward compat: legacy 'course' mode for learn
+    if (m === 'learn') {
+      const { data: leg } = await supabase.from('conversations').select('messages')
+        .eq('user_id', user.id).eq('topic_id', legacyKey(cid, topic.slug)).eq('mode', 'course').maybeSingle();
+      if (leg?.messages) {
+        const msgs = leg.messages as unknown as Msg[];
+        convCache.current.set(key, msgs);
+        return msgs;
+      }
+    }
+    return [];
   }, [user]);
 
-  const saveConv = useCallback(async (msgs: Msg[]) => {
-    if (!user || !activeTopic || !activeCourseId) return;
-    const key = `course-${activeCourseId}-${activeTopic.slug}`;
+  const saveConv = useCallback(async (cid: string, topic: CourseTopic, m: Mode, msgs: Msg[]) => {
+    if (!user) return;
+    const key = modeKey(cid, topic.slug, m);
+    convCache.current.set(key, msgs);
     await supabase.from('conversations').upsert(
-      { user_id: user.id, topic_id: key, mode: 'course', messages: msgs as unknown as Record<string,unknown>[], updated_at: new Date().toISOString() },
+      { user_id: user.id, topic_id: key, mode: `course-${m}`, messages: msgs as unknown as Record<string, unknown>[], updated_at: new Date().toISOString() },
       { onConflict: 'user_id,topic_id,mode' }
     );
-  }, [user, activeTopic, activeCourseId]);
+  }, [user]);
 
   const condense = useCallback(async (msgs: Msg[]): Promise<Msg[]> => {
     if (msgs.length < SUMMARY_TRIGGER) return msgs;
@@ -161,114 +277,293 @@ export default function CourseTutorPage() {
     return c;
   }, []);
 
-  const getPrompt = useCallback(() => {
+  const getPrompt = useCallback((m: Mode = mode) => {
     const course = courses.find(c => c.id === activeCourseId);
-    return buildPrompt(course?.code??'', course?.title??'', activeTopic?.name??'', activeTopic?.description??'', studyNote, profileContext);
-  }, [courses, activeCourseId, activeTopic, studyNote, profileContext]);
+    return buildPrompt(
+      course?.code ?? '', course?.title ?? '',
+      activeTopic?.name ?? '', activeTopic?.description ?? '',
+      studyNote, profileContext, m,
+    );
+  }, [courses, activeCourseId, activeTopic, studyNote, profileContext, mode]);
 
+  // ── Select topic ─────────────────────────────────────────────────────────────
+  const selectTopic = useCallback(async (cid: string, topic: CourseTopic) => {
+    setActiveCourseId(cid);
+    setActiveTopic(topic);
+    setInput('');
+    setError(null);
+    setStarted(false);
+    setSidebarOpen(false);
+    // Reset all mode UIs
+    setMode('learn');
+    setMessages([]);
+    setQuizPhase('idle'); setQuizQs([]); setQuizAns({}); setQuizResult(null);
+    setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null);
+    setTimerOn(false); setExamTimer(2700);
+    // Load existing learn conversation
+    const saved = await loadConversation(cid, topic, 'learn');
+    if (saved.length) { setMessages(saved); setStarted(true); }
+  }, [loadConversation]);
+
+  // ── Switch mode ──────────────────────────────────────────────────────────────
+  const switchMode = useCallback(async (m: Mode) => {
+    if (!activeCourseId || !activeTopic) return;
+    setMode(m);
+    setStarted(false);
+    setMessages([]);
+    setQuizPhase('idle'); setQuizQs([]); setQuizAns({}); setQuizResult(null);
+    setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null);
+    setTimerOn(false); setExamTimer(2700); setExamQIdx(0);
+    setError(null);
+    const saved = await loadConversation(activeCourseId, activeTopic, m);
+    if (saved.length) { setMessages(saved); setStarted(true); }
+  }, [activeCourseId, activeTopic, loadConversation]);
+
+  // ── Start session ────────────────────────────────────────────────────────────
   const startSession = async () => {
     if (!activeTopic || !activeCourseId) return;
-    setError(null); setLoading(true);
+    setError(null);
+
+    if (mode === 'quiz') { await generateQuiz(); return; }
+    if (mode === 'exam') { await generateExam(); return; }
+
+    setLoading(true);
     const course = courses.find(c => c.id === activeCourseId);
+    const intro =
+      mode === 'learn'    ? `Introduce the topic "${activeTopic.name}" for ${course?.code ?? 'this course'}. Brief overview, then ask where the student wants to start.`
+      : mode === 'lab'    ? `Give me the first lab task for "${activeTopic.name}". Tell me exactly what to do and why.`
+      : /* scenario */      `Present a realistic scenario that involves "${activeTopic.name}" in a Nigerian professional context. Start immediately.`;
     try {
-      const reply = await callAI(getPrompt(), [{ role: 'user', content: `Introduce the topic "${activeTopic.name}" for ${course?.code ?? 'this course'}. Give a brief overview and ask where the student wants to start.` }]);
+      const reply = await callAI(getPrompt(mode), [{ role: 'user', content: intro }]);
       const msgs: Msg[] = [{ role: 'assistant', content: reply }];
-      setMessages(msgs); await saveConv(msgs);
+      setMessages(msgs); setStarted(true);
+      await saveConv(activeCourseId, activeTopic, mode, msgs);
     } catch (e) { setError((e as Error).message); }
     setLoading(false);
   };
 
+  // ── Send message ─────────────────────────────────────────────────────────────
   const send = async () => {
     const text = input.trim();
-    if (!text || loading || !activeTopic) return;
+    if (!text || loading || !activeTopic || !activeCourseId) return;
     setInput(''); if (taRef.current) taRef.current.style.height = 'auto';
     setError(null);
-    if (/quiz\s*me/i.test(text)) { await generateQuiz(); return; }
+    if (/quiz\s*me/i.test(text)) { await switchMode('quiz'); return; }
+    if (/^exam$/i.test(text))    { await switchMode('exam'); return; }
+    if (/^lab$/i.test(text))     { await switchMode('lab'); return; }
+    if (/^scenario$/i.test(text)) { await switchMode('scenario'); return; }
     const userMsg: Msg = { role: 'user', content: text };
-    let updated = [...messages, userMsg];
+    let updated: Msg[] = [...messages, userMsg];
     setMessages(updated); setLoading(true);
     try {
       const condensed = await condense(updated);
       if (condensed.length !== updated.length) { updated = condensed; setMessages(condensed); }
-      const reply = await callAI(getPrompt(), condensed);
+      const reply = await callAI(getPrompt(mode), condensed);
       const final: Msg[] = [...condensed, { role: 'assistant', content: reply }];
-      setMessages(final); await saveConv(final);
+      setMessages(final);
+      await saveConv(activeCourseId, activeTopic, mode, final);
       const tok = await getToken();
       maybeUpdateProfile(final.filter(m => !m.isSummary), tok);
     } catch (e) { setError((e as Error).message); setMessages(updated); }
     setLoading(false);
   };
 
+  // ── Generate quiz ────────────────────────────────────────────────────────────
   const generateQuiz = async () => {
-    if (!activeTopic) return;
+    if (!activeTopic || !activeCourseId) return;
     setQuizPhase('loading'); setLoading(true);
     try {
-      const raw = await callAI(getPrompt(), [{ role: 'user', content: `Generate 10 MCQs on "${activeTopic.name}" (UNIPORT exam style). ONLY JSON array: [{"q":"...","opts":["A","B","C","D"],"a":0}]` }]);
-      const parsed: QuizQ[] = JSON.parse(raw.replace(/```json\n?/g,'').replace(/```\n?/g,'').trim());
-      setQuizQs(parsed); setQuizAns({}); setQuizPhase('form');
-    } catch(e) { setError('Quiz failed: '+(e as Error).message); setQuizPhase('idle'); }
+      const raw = await callAI(
+        getPrompt('quiz'),
+        [{ role: 'user', content: `Generate 10 MCQs on "${activeTopic.name}" (UNIPORT exam style). Return ONLY the JSON array.` }]
+      );
+      const parsed: QuizQ[] = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
+      setQuizQs(parsed); setQuizAns({}); setQuizPhase('form'); setStarted(true);
+    } catch (e) { setError('Quiz generation failed: ' + (e as Error).message); setQuizPhase('idle'); }
     setLoading(false);
   };
 
-  const submitQuiz = () => {
-    const score = quizQs.reduce((a,q,i)=>a+(quizAns[i]===q.a?1:0),0);
-    setQuizScore(score); setQuizPhase('done');
+  // ── Submit quiz ──────────────────────────────────────────────────────────────
+  const submitQuiz = async () => {
+    setQuizPhase('grading'); setLoading(true);
+    try {
+      const answersText = quizQs.map((q, i) =>
+        `Q${i + 1}: ${q.q}\nChosen: ${q.opts[quizAns[i] ?? -1] ?? 'Not answered'}\nCorrect: ${q.opts[q.a]}`
+      ).join('\n\n');
+      const sys = buildPrompt(
+        courses.find(c => c.id === activeCourseId)?.code ?? '',
+        courses.find(c => c.id === activeCourseId)?.title ?? '',
+        activeTopic!.name, activeTopic!.description ?? '',
+        studyNote, profileContext, 'learn'
+      );
+      const raw = await callAI(sys, [{
+        role: 'user',
+        content: `Grade these quiz answers. Return ONLY raw JSON: {"score":N,"results":[{"q":"...","chosen":"...","correct":"...","is_correct":true,"explanation":"..."}],"weak_areas":["..."],"overall_feedback":"..."}\n\nAnswers:\n${answersText}`
+      }]);
+      const parsed: QuizResult = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
+      setQuizResult(parsed);
+      if (user && activeTopic) {
+        await supabase.from('quiz_results').insert({
+          user_id: user.id, topic_id: activeTopic.id,
+          score: parsed.score, total: quizQs.length,
+          weak_areas: parsed.weak_areas ?? [],
+          answers_json: parsed.results as unknown as Record<string, unknown>[],
+        });
+      }
+      setQuizPhase('done');
+    } catch (e) { setError('Grading failed: ' + (e as Error).message); setQuizPhase('form'); }
+    setLoading(false);
+  };
+
+  // ── Generate exam ────────────────────────────────────────────────────────────
+  const generateExam = async () => {
+    if (!activeTopic || !activeCourseId) return;
+    setExamPhase('loading'); setLoading(true);
+    try {
+      const raw = await callAI(
+        getPrompt('exam'),
+        [{ role: 'user', content: 'Generate the exam JSON now.' }]
+      );
+      const parsed = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
+      setExamSecs(parsed.sections ?? []);
+      setExamAns({}); setExamQIdx(0);
+      setExamTimer(2700); setTimerOn(true);
+      setExamPhase('form'); setStarted(true);
+    } catch (e) { setError('Exam generation failed: ' + (e as Error).message); setExamPhase('idle'); }
+    setLoading(false);
+  };
+
+  // ── Submit exam ──────────────────────────────────────────────────────────────
+  const submitExam = async () => {
+    setTimerOn(false); setExamPhase('grading'); setLoading(true);
+    try {
+      const answersText = examSecs.map((sec, si) =>
+        `${sec.name}:\n` + sec.questions.map((q, qi) =>
+          `Q${qi + 1} [${q.marks}m]: ${q.q}\nAnswer: ${examAns[`${si}_${qi}`] ?? '(no answer)'}`
+        ).join('\n\n')
+      ).join('\n\n---\n\n');
+      const sys = buildPrompt(
+        courses.find(c => c.id === activeCourseId)?.code ?? '',
+        courses.find(c => c.id === activeCourseId)?.title ?? '',
+        activeTopic!.name, activeTopic!.description ?? '',
+        studyNote, profileContext, 'learn'
+      );
+      const raw = await callAI(sys, [{
+        role: 'user',
+        content: `Mark this exam. Return ONLY raw JSON: {"score":N,"grade":"A/B/C/D/F","overall_feedback":"...","sections":[{"name":"...","marks_awarded":N,"marks_total":N,"feedback":"..."}],"improvement":["..."]}\n\nExam answers:\n${answersText}`
+      }]);
+      const parsed: ExamResult = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
+      setExamResult(parsed);
+      if (user && activeTopic) {
+        await supabase.from('exam_results').insert({
+          user_id: user.id, topic_id: activeTopic.id,
+          score: parsed.score, total: 45, grade: parsed.grade,
+          feedback_json: parsed.sections as unknown as Record<string, unknown>[],
+        });
+      }
+      setExamPhase('done');
+    } catch (e) { setError('Marking failed: ' + (e as Error).message); setExamPhase('form'); }
+    setLoading(false);
   };
 
   const clearChat = async () => {
-    setMessages([]); setQuizPhase('idle'); setQuizQs([]); setQuizAns({}); setQuizScore(null);
+    setMessages([]); setStarted(false);
+    setQuizPhase('idle'); setQuizQs([]); setQuizAns({}); setQuizResult(null);
+    setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null);
+    setTimerOn(false); setExamTimer(2700);
     if (user && activeTopic && activeCourseId) {
-      const key = `course-${activeCourseId}-${activeTopic.slug}`;
-      await supabase.from('conversations').delete().eq('user_id',user.id).eq('topic_id',key).eq('mode','course');
+      const key = modeKey(activeCourseId, activeTopic.slug, mode);
+      convCache.current.delete(key);
+      await supabase.from('conversations').delete()
+        .eq('user_id', user.id).eq('topic_id', key).eq('mode', `course-${mode}`);
     }
   };
 
-  const visibleMessages = messages.filter(m => !m.isSummary);
-  const condensedCount = messages.length - visibleMessages.length;
-  const activeCourse = courses.find(c => c.id === activeCourseId);
+  // ── Derived ──────────────────────────────────────────────────────────────────
+  const visibleMessages  = messages.filter(m => !m.isSummary);
+  const condensedCount   = messages.length - visibleMessages.length;
+  const activeCourse     = courses.find(c => c.id === activeCourseId);
+  const flatExamQs       = examSecs.flatMap((sec, si) =>
+    sec.questions.map((q, qi) => ({ ...q, si, qi, secName: sec.name }))
+  );
+  const curExamQ   = flatExamQs[examQIdx];
+  const examAnswered = Object.values(examAns).filter(v => v.trim()).length;
 
+  if (authLoading) return (
+    <div className="min-h-screen flex items-center justify-center bg-background">
+      <div className="flex gap-1.5"><span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" /></div>
+    </div>
+  );
+
+  // ── Render ───────────────────────────────────────────────────────────────────
   return (
     <div className="flex flex-col h-screen bg-background overflow-hidden">
       <Header />
       <div className="flex flex-1 overflow-hidden relative">
-        {sidebarOpen && <div className="fixed inset-0 bg-black/60 z-20 md:hidden backdrop-blur-sm" onClick={() => setSidebarOpen(false)} />}
+        {sidebarOpen && (
+          <div className="fixed inset-0 bg-black/60 z-20 md:hidden backdrop-blur-sm" onClick={() => setSidebarOpen(false)} />
+        )}
 
-        {/* Sidebar */}
+        {/* ── Sidebar ── */}
         <aside className={`fixed md:relative top-0 left-0 bottom-0 w-72 z-30 md:z-auto bg-sidebar border-r border-border flex flex-col overflow-hidden transition-transform duration-250 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-border flex-shrink-0">
-            <div><div className="font-mono text-xs text-primary tracking-widest">COURSE TUTOR</div><div className="text-xs text-muted-foreground mt-0.5">Select course & topic</div></div>
-            <button onClick={() => setSidebarOpen(false)} className="md:hidden p-1.5 rounded-lg hover:bg-secondary text-muted-foreground"><X className="h-4 w-4" /></button>
+            <div>
+              <div className="font-mono text-xs text-primary tracking-widest">COURSE TUTOR</div>
+              <div className="text-xs text-muted-foreground mt-0.5">Select course &amp; topic</div>
+            </div>
+            <button onClick={() => setSidebarOpen(false)} className="md:hidden p-1.5 rounded-lg hover:bg-secondary text-muted-foreground">
+              <X className="h-4 w-4" />
+            </button>
           </div>
+
           <div className="flex-1 overflow-y-auto py-2">
-            {[1,2,3,4].map(year => {
+            {[1, 2, 3, 4].map(year => {
               const yc = courses.filter(c => c.yearLevel === year);
               if (!yc.length) return null;
               return (
                 <div key={year}>
                   <div className="px-4 py-1.5 text-[10px] font-mono tracking-widest text-muted-foreground/60 uppercase border-t border-border mt-1">Year {year}</div>
                   {yc.map(course => {
-                    const isExp = expandedCourse === course.id;
-                    const topics = topicsByCourse[course.id] ?? [];
-                    const isLoad = topicsLoading[course.id];
+                    const isExp   = expandedCourse === course.id;
+                    const topics  = topicsByCourse[course.id] ?? [];
+                    const isLoad  = topicsLoading[course.id];
                     return (
                       <div key={course.id}>
-                        <button onClick={() => { const next = isExp ? null : course.id; setExpandedCourse(next); if (next) loadTopics(next); }}
-                          className={`w-full flex items-center gap-2 px-4 py-2.5 text-left transition-colors min-h-[40px] ${activeCourseId===course.id?'bg-primary/8':'hover:bg-secondary/50'}`}>
+                        <button
+                          onClick={() => {
+                            const next = isExp ? null : course.id;
+                            setExpandedCourse(next);
+                            if (next) loadTopics(next);
+                          }}
+                          className={`w-full flex items-center gap-2 px-4 py-2.5 text-left transition-colors min-h-[40px] ${activeCourseId === course.id ? 'bg-primary/8' : 'hover:bg-secondary/50'}`}
+                        >
                           <BookOpen className="w-3.5 h-3.5 flex-shrink-0 text-muted-foreground" />
-                          <div className="flex-1 min-w-0"><div className="font-mono text-[11px] text-primary">{course.code}</div><div className="text-xs text-muted-foreground truncate">{course.title}</div></div>
-                          <ChevronRight className={`w-3.5 h-3.5 text-muted-foreground transition-transform flex-shrink-0 ${isExp?'rotate-90':''}`} />
+                          <div className="flex-1 min-w-0">
+                            <div className="font-mono text-[11px] text-primary">{course.code}</div>
+                            <div className="text-xs text-muted-foreground truncate">{course.title}</div>
+                          </div>
+                          <ChevronRight className={`w-3.5 h-3.5 text-muted-foreground transition-transform flex-shrink-0 ${isExp ? 'rotate-90' : ''}`} />
                         </button>
+
                         {isExp && (
                           <div className="bg-black/20 border-t border-b border-border/50">
                             {isLoad ? (
-                              <div className="px-6 py-3 flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="w-3 h-3 animate-spin" /> Loading…</div>
+                              <div className="px-6 py-3 flex items-center gap-2 text-xs text-muted-foreground">
+                                <Loader2 className="w-3 h-3 animate-spin" /> Loading…
+                              </div>
                             ) : topics.length === 0 ? (
-                              <div className="px-6 py-3"><p className="text-xs text-muted-foreground">No topics yet.</p><p className="text-[11px] text-muted-foreground/60 mt-0.5">Topics appear after contributions are approved and a study note is generated.</p></div>
+                              <div className="px-6 py-3">
+                                <p className="text-xs text-muted-foreground">No topics yet.</p>
+                                <p className="text-[11px] text-muted-foreground/60 mt-0.5">Topics appear after contributions are approved.</p>
+                              </div>
                             ) : topics.map(topic => {
-                              const isActive = activeTopic?.slug===topic.slug && activeCourseId===course.id;
+                              const isActive = activeTopic?.slug === topic.slug && activeCourseId === course.id;
                               return (
-                                <button key={topic.slug} onClick={() => selectTopic(course.id, topic)}
-                                  className={`w-full flex items-center gap-2 pl-8 pr-4 py-2 text-left transition-colors min-h-[36px] relative ${isActive?'bg-primary/10 text-primary':'text-muted-foreground hover:bg-secondary/40 hover:text-foreground'}`}>
+                                <button
+                                  key={topic.slug}
+                                  onClick={() => selectTopic(course.id, topic)}
+                                  className={`w-full flex items-center gap-2 pl-8 pr-4 py-2 text-left transition-colors min-h-[36px] relative ${isActive ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-secondary/40 hover:text-foreground'}`}
+                                >
                                   {isActive && <span className="absolute left-0 top-0 bottom-0 w-0.5 bg-primary" />}
                                   <span className="text-xs flex-1 truncate">{topic.name}</span>
                                 </button>
@@ -283,107 +578,374 @@ export default function CourseTutorPage() {
               );
             })}
           </div>
+
           <div className="px-3 py-3 border-t border-border flex-shrink-0">
-            <Link to="/contribute" className="flex items-center gap-2 text-xs text-muted-foreground hover:text-primary transition-colors"><span>📝</span> Add course notes</Link>
-            <p className="text-[10px] text-muted-foreground/50 mt-1">Topics appear automatically when contributions are approved</p>
+            <Link to="/contribute" className="flex items-center gap-2 text-xs text-muted-foreground hover:text-primary transition-colors">
+              <span>📝</span> Add course notes
+            </Link>
+            <p className="text-[10px] text-muted-foreground/50 mt-1">Topics appear when contributions are approved</p>
           </div>
         </aside>
 
-        {/* Main */}
+        {/* ── Main ── */}
         <main className="flex-1 flex flex-col overflow-hidden min-w-0">
+
+          {/* Top bar */}
           <div className="flex items-center gap-2 px-3 py-2.5 border-b border-border bg-card/50 flex-shrink-0 flex-wrap">
-            <button onClick={() => setSidebarOpen(true)} className="md:hidden p-2 rounded-lg border border-border text-muted-foreground hover:text-foreground min-w-[36px] min-h-[36px] flex items-center justify-center"><Menu className="h-4 w-4" /></button>
+            <button
+              onClick={() => setSidebarOpen(true)}
+              className="md:hidden p-2 rounded-lg border border-border text-muted-foreground hover:text-foreground min-w-[36px] min-h-[36px] flex items-center justify-center"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
             <div className="flex-1 min-w-0">
-              {activeTopic ? (<><div className="font-mono text-[11px] text-primary">{activeCourse?.code}</div><div className="font-semibold text-sm text-foreground truncate">{activeTopic.name}</div></>) : (<span className="text-sm text-muted-foreground">Select a course and topic</span>)}
+              {activeTopic ? (
+                <>
+                  <div className="font-mono text-[11px] text-primary">{activeCourse?.code}</div>
+                  <div className="font-semibold text-sm text-foreground truncate">{activeTopic.name}</div>
+                </>
+              ) : (
+                <span className="text-sm text-muted-foreground">Select a course and topic</span>
+              )}
             </div>
             <div className="flex items-center gap-2">
-              {condensedCount > 0 && <span className="text-xs font-mono text-muted-foreground border border-border px-2 py-1 rounded-lg">📦 {condensedCount} condensed</span>}
-              {visibleMessages.length > 0 && <button onClick={clearChat} className="p-1.5 rounded text-muted-foreground hover:text-primary transition-colors" title="Clear chat"><RotateCcw className="w-4 h-4" /></button>}
+              {condensedCount > 0 && (
+                <span className="text-xs font-mono text-muted-foreground border border-border px-2 py-1 rounded-lg">📦 {condensedCount} condensed</span>
+              )}
+              {(started || visibleMessages.length > 0) && mode !== 'quiz' && mode !== 'exam' && (
+                <button onClick={clearChat} className="p-1.5 rounded text-muted-foreground hover:text-primary transition-colors" title="Clear chat">
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+              )}
             </div>
           </div>
 
-          {summarising && <div className="flex items-center gap-2 py-1.5 px-3 bg-primary/5 border-b border-primary/10 text-xs text-primary/70 font-mono flex-shrink-0"><span className="animate-pulse">⟳</span> Condensing history…</div>}
+          {/* Mode bar */}
+          {activeTopic && (
+            <div className="flex items-center gap-2 px-3 py-2 border-b border-border flex-shrink-0 overflow-x-auto">
+              {MODES.map(m => (
+                <button
+                  key={m.id}
+                  onClick={() => switchMode(m.id)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-all flex-shrink-0 min-h-[36px] ${mode === m.id ? 'bg-primary/15 border border-primary/40 text-primary' : 'border border-border text-muted-foreground hover:text-foreground'}`}
+                >
+                  <span>{m.emoji}</span> {m.label}
+                </button>
+              ))}
+            </div>
+          )}
 
-          <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4 min-h-0">
+          {summarising && (
+            <div className="flex items-center gap-2 py-1.5 px-3 bg-primary/5 border-b border-primary/10 text-xs text-primary/70 font-mono flex-shrink-0">
+              <span className="animate-pulse">⟳</span> Condensing history…
+            </div>
+          )}
+
+          {/* Content area */}
+          <div className="flex-1 overflow-hidden flex flex-col min-h-0">
+
+            {/* ── No topic selected ── */}
             {!activeTopic && (
               <div className="flex-1 flex flex-col items-center justify-center gap-4 text-center py-16">
                 <Brain className="w-12 h-12 text-primary/30" />
-                <div><p className="font-semibold text-foreground">Course AI Tutor</p><p className="text-muted-foreground text-sm mt-1 max-w-xs">Choose a course, then select a topic for a focused exam-ready session. Each topic has its own conversation history.</p></div>
-                <button onClick={() => setSidebarOpen(true)} className="md:hidden flex items-center gap-2 px-5 py-3 rounded-xl border border-primary/40 text-primary text-sm font-medium"><Menu className="h-4 w-4" /> Browse Courses</button>
+                <div>
+                  <p className="font-semibold text-foreground">Course AI Tutor</p>
+                  <p className="text-muted-foreground text-sm mt-1 max-w-xs">Choose a course, then a topic for a focused exam-ready session. Each topic has its own history per mode.</p>
+                </div>
+                <button onClick={() => setSidebarOpen(true)} className="md:hidden flex items-center gap-2 px-5 py-3 rounded-xl border border-primary/40 text-primary text-sm font-medium">
+                  <Menu className="h-4 w-4" /> Browse Courses
+                </button>
               </div>
             )}
 
-            {activeTopic && visibleMessages.length === 0 && !loading && quizPhase === 'idle' && (
-              <div className="flex flex-col items-center justify-center py-16 gap-5 text-center">
-                <div className="text-4xl">🎓</div>
+            {/* ── Topic start screen ── */}
+            {activeTopic && !started && mode !== 'quiz' && mode !== 'exam' && (
+              <div className="flex-1 flex flex-col items-center justify-center py-16 gap-5 text-center">
+                <div className="text-4xl">
+                  {mode === 'learn' ? '📖' : mode === 'lab' ? '🧪' : '🏢'}
+                </div>
                 <div>
                   <div className="font-mono text-xs text-primary mb-1">{activeCourse?.code}</div>
                   <h2 className="font-bold text-xl text-foreground mb-1">{activeTopic.name}</h2>
-                  {activeTopic.description && <p className="text-sm text-muted-foreground max-w-sm mx-auto">{activeTopic.description}</p>}
+                  <p className="text-sm text-muted-foreground max-w-sm mx-auto">
+                    {mode === 'learn'    && 'Guided teaching with depth, analogies, and real-world examples.'}
+                    {mode === 'lab'      && 'Hands-on practicals. Run real commands and paste output here.'}
+                    {mode === 'scenario' && 'Real client brief. Reason through decisions and get expert debrief.'}
+                  </p>
                 </div>
-                <button onClick={startSession} className="px-8 py-3.5 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 min-h-[48px]">Start Learning →</button>
-                <p className="text-xs text-muted-foreground">Progress saves automatically per topic</p>
+                <button onClick={startSession} disabled={loading} className="px-8 py-3.5 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 min-h-[48px] disabled:opacity-40">
+                  {loading ? 'Loading…' : 'Start →'}
+                </button>
               </div>
             )}
 
-            {condensedCount > 0 && visibleMessages.length > 0 && (
-              <div className="text-center"><span className="text-xs text-muted-foreground border border-border/50 px-3 py-1 rounded-full bg-secondary/50">📦 Earlier messages condensed — context preserved</span></div>
+            {/* ── Quiz idle (start screen) ── */}
+            {activeTopic && mode === 'quiz' && quizPhase === 'idle' && (
+              <div className="flex-1 flex flex-col items-center justify-center py-16 gap-5 text-center">
+                <div className="text-4xl">❓</div>
+                <div>
+                  <div className="font-mono text-xs text-primary mb-1">{activeCourse?.code}</div>
+                  <h2 className="font-bold text-xl text-foreground mb-1">{activeTopic.name}</h2>
+                  <p className="text-sm text-muted-foreground max-w-sm mx-auto">10 multiple-choice questions. Answer all, then submit at once for AI grading.</p>
+                </div>
+                <button onClick={startSession} disabled={loading} className="px-8 py-3.5 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 min-h-[48px] disabled:opacity-40">
+                  {loading ? 'Generating…' : 'Start Quiz'}
+                </button>
+              </div>
             )}
 
-            {visibleMessages.map((m, i) => (
-              <div key={i} className={`flex ${m.role==='user'?'justify-end':'justify-start'}`}>
-                <div className={`max-w-[85%] rounded-2xl px-4 py-3 ${m.role==='user'?'bg-primary text-primary-foreground rounded-tr-sm':'bg-secondary text-secondary-foreground rounded-tl-sm border border-border'}`}>
-                  {m.role==='assistant' ? <SafeMarkdown content={m.content} /> : <p className="text-sm">{m.content}</p>}
+            {/* ── Exam idle (start screen) ── */}
+            {activeTopic && mode === 'exam' && examPhase === 'idle' && (
+              <div className="flex-1 flex flex-col items-center justify-center py-16 gap-5 text-center">
+                <div className="text-4xl">📝</div>
+                <div>
+                  <div className="font-mono text-xs text-primary mb-1">{activeCourse?.code}</div>
+                  <h2 className="font-bold text-xl text-foreground mb-1">{activeTopic.name}</h2>
+                  <p className="text-sm text-muted-foreground max-w-sm mx-auto">45-mark exam. 45-minute timer. AI marks and gives feedback per section.</p>
+                </div>
+                <button onClick={startSession} disabled={loading} className="px-8 py-3.5 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 min-h-[48px] disabled:opacity-40">
+                  {loading ? 'Generating…' : 'Generate Exam'}
+                </button>
+              </div>
+            )}
+
+            {/* ── Quiz / Exam loading/grading spinner ── */}
+            {((mode === 'quiz' && (quizPhase === 'loading' || quizPhase === 'grading')) ||
+              (mode === 'exam' && (examPhase === 'loading' || examPhase === 'grading'))) && (
+              <div className="flex-1 flex items-center justify-center">
+                <div className="text-center">
+                  <div className="flex gap-1.5 justify-center mb-3">
+                    <span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" />
+                  </div>
+                  <p className="text-sm text-muted-foreground font-mono">
+                    {quizPhase === 'loading' && 'Generating quiz…'}
+                    {quizPhase === 'grading' && 'Grading your answers…'}
+                    {examPhase === 'loading' && 'Generating exam…'}
+                    {examPhase === 'grading' && 'Marking your answers…'}
+                  </p>
                 </div>
               </div>
-            ))}
+            )}
 
-            {(loading || summarising) && <div className="flex justify-start"><div className="bg-secondary border border-border rounded-2xl rounded-tl-sm px-4 py-3"><div className="flex gap-1">{[0,1,2].map(i=><div key={i} className="w-2 h-2 rounded-full bg-primary animate-bounce" style={{animationDelay:`${i*0.15}s`}} />)}</div></div></div>}
-            {error && <div className="bg-destructive/10 border border-destructive/20 rounded-lg px-4 py-3 text-destructive text-sm">{error}</div>}
-
-            {quizPhase === 'form' && (
-              <div className="bg-secondary border border-border rounded-xl p-4 space-y-4">
-                <p className="font-semibold text-foreground text-sm">📝 Quiz on {activeTopic?.name}</p>
-                {quizQs.map((q,qi)=>(
-                  <div key={qi} className="space-y-2">
-                    <p className="text-sm text-foreground font-medium">{qi+1}. {q.q}</p>
-                    {q.opts.map((opt,oi)=>(
-                      <button key={oi} onClick={()=>setQuizAns(p=>({...p,[qi]:oi}))}
-                        className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors border ${quizAns[qi]===oi?'bg-primary/20 border-primary text-primary':'border-border hover:border-primary/50'}`}>
-                        {String.fromCharCode(65+oi)}. {opt}
-                      </button>
-                    ))}
+            {/* ── Quiz form ── */}
+            {mode === 'quiz' && quizPhase === 'form' && (
+              <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
+                <div className="flex justify-between text-xs font-mono text-muted-foreground px-1">
+                  <span>{Object.keys(quizAns).length}/{quizQs.length} answered</span>
+                  <span>{activeTopic?.name}</span>
+                </div>
+                {quizQs.map((q, qi) => (
+                  <div key={qi} className="card-cyber p-5">
+                    <div className="font-mono text-[10px] text-muted-foreground mb-3 tracking-wider">QUESTION {qi + 1} OF {quizQs.length}</div>
+                    <p className="font-semibold text-foreground text-sm mb-4 leading-relaxed">{q.q}</p>
+                    <div className="flex flex-col gap-2">
+                      {q.opts.map((opt, oi) => (
+                        <button
+                          key={oi}
+                          onClick={() => setQuizAns(a => ({ ...a, [qi]: oi }))}
+                          className={`flex items-center gap-3 px-4 py-3 rounded-xl border text-sm text-left transition-all min-h-[48px] ${quizAns[qi] === oi ? 'border-primary bg-primary/8 text-primary font-medium' : 'border-border bg-secondary/30 text-foreground hover:border-primary/40'}`}
+                        >
+                          <span className={`w-4 h-4 rounded-full border-2 flex-shrink-0 ${quizAns[qi] === oi ? 'border-primary bg-primary' : 'border-muted-foreground'}`} />
+                          {String.fromCharCode(65 + oi)}. {opt}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 ))}
-                <button onClick={submitQuiz} disabled={Object.keys(quizAns).length<quizQs.length} className="w-full py-2.5 bg-primary text-primary-foreground rounded-lg font-medium disabled:opacity-50">Submit Quiz</button>
+                {error && <p className="text-xs text-destructive font-mono">⚠ {error}</p>}
+                <button
+                  onClick={submitQuiz}
+                  disabled={loading || Object.keys(quizAns).length < quizQs.length}
+                  className="w-full py-4 rounded-xl bg-primary text-primary-foreground font-semibold text-sm disabled:opacity-30 min-h-[52px]"
+                >
+                  {loading ? 'Grading…' : '✓ Submit All Answers'}
+                </button>
               </div>
             )}
 
-            {quizPhase==='done' && quizScore!==null && (
-              <div className="bg-secondary border border-border rounded-xl p-4 space-y-3">
-                <p className="font-semibold text-foreground">Result: {quizScore}/{quizQs.length} ({Math.round(quizScore/quizQs.length*100)}%){quizScore>=8?' 🔥':quizScore>=6?' ✅':' 💡'}</p>
-                <div className="space-y-1.5">
-                  {quizQs.map((q,qi)=>(<div key={qi} className={`text-xs p-2 rounded ${quizAns[qi]===q.a?'bg-green-500/10 text-green-400':'bg-red-500/10 text-red-400'}`}>{quizAns[qi]===q.a?'✅':'❌'} {q.q} — {q.opts[q.a]}</div>))}
+            {/* ── Quiz result ── */}
+            {mode === 'quiz' && quizPhase === 'done' && quizResult && (
+              <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
+                <div className="card-cyber p-8 text-center">
+                  <div className="font-mono text-6xl font-bold text-primary mb-2">{quizResult.score}/{quizQs.length}</div>
+                  <div className="text-muted-foreground text-sm">{quizResult.score >= 8 ? '🔥 Excellent!' : quizResult.score >= 6 ? '✅ Good work' : '💡 Keep practising'}</div>
                 </div>
-                <button onClick={()=>{setQuizPhase('idle');setQuizQs([]);setQuizAns({});setQuizScore(null);}} className="w-full py-2 border border-border rounded-lg text-sm hover:border-primary/50">Continue Learning</button>
+                {quizResult.overall_feedback && (
+                  <div className="card-cyber p-4 text-sm text-foreground leading-7">{quizResult.overall_feedback}</div>
+                )}
+                {quizResult.results.map((r, i) => (
+                  <div key={i} className={`card-cyber p-4 border-l-2 ${r.is_correct ? 'border-l-primary' : 'border-l-destructive'}`}>
+                    <div className="font-semibold text-sm text-foreground mb-2">{r.is_correct ? '✅' : '❌'} {r.q}</div>
+                    {!r.is_correct && <div className="text-xs font-mono text-destructive mb-1">You chose: {r.chosen}</div>}
+                    <div className="text-xs font-mono text-primary mb-2">Correct: {r.correct}</div>
+                    <div className="text-xs text-muted-foreground leading-relaxed border-t border-border pt-2">{r.explanation}</div>
+                  </div>
+                ))}
+                <button
+                  onClick={() => { setQuizPhase('idle'); setQuizQs([]); setQuizAns({}); setQuizResult(null); setStarted(false); }}
+                  className="w-full py-3 rounded-xl border border-primary text-primary text-sm font-semibold mb-4"
+                >
+                  ↺ Take Another Quiz
+                </button>
               </div>
             )}
-            <div ref={msgsEnd} />
-          </div>
 
-          {activeTopic && visibleMessages.length > 0 && (
-            <div className="border-t border-border bg-card/50 p-3 flex-shrink-0">
-              <div className="flex gap-2 items-end">
-                <textarea ref={taRef} rows={1} value={input}
-                  onChange={e=>{setInput(e.target.value);const t=e.currentTarget;t.style.height='auto';t.style.height=`${Math.min(t.scrollHeight,120)}px`;}}
-                  onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}}}
-                  placeholder={`Ask about ${activeTopic.name}… or type "quiz me"`}
-                  className="flex-1 bg-background border border-border rounded-xl px-4 py-3 text-sm resize-none min-h-[46px] max-h-[120px] focus:outline-none focus:border-primary/50 transition-colors" />
-                <button onClick={send} disabled={!input.trim()||loading} className="w-11 h-11 flex-shrink-0 bg-primary rounded-xl flex items-center justify-center hover:bg-primary/90 disabled:opacity-30"><Send className="h-4 w-4 text-primary-foreground" /></button>
+            {/* ── Exam form ── */}
+            {mode === 'exam' && examPhase === 'form' && curExamQ && (
+              <div className="flex-1 flex flex-col overflow-hidden">
+                {/* Timer bar */}
+                <div className="flex items-center gap-3 px-4 py-2.5 border-b border-border bg-card/50 flex-shrink-0 font-mono text-sm">
+                  <span className="text-muted-foreground">⏱</span>
+                  <span className={`font-bold ${examTimer < 300 ? 'text-destructive' : examTimer < 600 ? 'text-orange-400' : 'text-primary'}`}>
+                    {String(Math.floor(examTimer / 60)).padStart(2, '0')}:{String(examTimer % 60).padStart(2, '0')}
+                  </span>
+                  <span className="flex-1" />
+                  <span className="text-xs text-muted-foreground">{examAnswered}/{flatExamQs.length} answered</span>
+                </div>
+                <div className="h-0.5 bg-border flex-shrink-0">
+                  <div className="h-full bg-primary transition-all" style={{ width: `${((examQIdx + 1) / flatExamQs.length) * 100}%` }} />
+                </div>
+                <div className="flex-1 overflow-hidden flex flex-col p-4 gap-3 min-h-0">
+                  <div className="card-cyber p-5 flex flex-col gap-3 flex-1 min-h-0">
+                    <div className="flex justify-between font-mono text-[10px] text-primary tracking-wider">
+                      <span>{curExamQ.secName}</span>
+                      <span>Q {examQIdx + 1} / {flatExamQs.length}</span>
+                    </div>
+                    <p className="font-semibold text-foreground text-sm leading-relaxed">{curExamQ.q}</p>
+                    <div className="font-mono text-xs text-primary/70">[{curExamQ.marks} mark{curExamQ.marks > 1 ? 's' : ''}]</div>
+                    <textarea
+                      autoFocus
+                      className="flex-1 min-h-[120px] w-full bg-black/30 border border-border rounded-xl px-4 py-3 text-sm text-foreground resize-none outline-none focus:border-primary/50 transition-colors"
+                      placeholder="Your answer…"
+                      value={examAns[`${curExamQ.si}_${curExamQ.qi}`] ?? ''}
+                      onChange={e => setExamAns(a => ({ ...a, [`${curExamQ.si}_${curExamQ.qi}`]: e.target.value }))}
+                    />
+                  </div>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <button onClick={() => setExamQIdx(i => Math.max(0, i - 1))} disabled={examQIdx === 0}
+                      className="px-4 py-2.5 rounded-xl border border-border text-sm font-mono text-muted-foreground hover:border-primary hover:text-primary transition-all disabled:opacity-30 min-h-[44px]">← Prev</button>
+                    <div className="flex-1 flex gap-1.5 flex-wrap justify-center">
+                      {flatExamQs.map((_, i) => (
+                        <button key={i} onClick={() => setExamQIdx(i)}
+                          className={`w-7 h-7 rounded-md text-xs font-mono transition-all ${i === examQIdx ? 'bg-primary text-primary-foreground' : examAns[`${flatExamQs[i].si}_${flatExamQs[i].qi}`]?.trim() ? 'bg-primary/20 border border-primary/40 text-primary' : 'bg-secondary border border-border text-muted-foreground'}`}>
+                          {i + 1}
+                        </button>
+                      ))}
+                    </div>
+                    <button onClick={() => setExamQIdx(i => Math.min(flatExamQs.length - 1, i + 1))} disabled={examQIdx === flatExamQs.length - 1}
+                      className="px-4 py-2.5 rounded-xl border border-border text-sm font-mono text-muted-foreground hover:border-primary hover:text-primary disabled:opacity-30 min-h-[44px]">Next →</button>
+                  </div>
+                  {error && <p className="text-xs text-destructive font-mono">⚠ {error}</p>}
+                  <button onClick={submitExam} disabled={loading}
+                    className="w-full py-4 rounded-xl bg-primary text-primary-foreground font-semibold text-sm disabled:opacity-30 min-h-[52px] flex-shrink-0">
+                    {loading ? 'Marking…' : `✓ Submit Exam${examAnswered < flatExamQs.length ? ` (${examAnswered}/${flatExamQs.length})` : ''}`}
+                  </button>
+                </div>
               </div>
-              <p className="text-[11px] font-mono text-muted-foreground mt-1.5 px-1">ENTER send · SHIFT+ENTER new line · "quiz me" to test yourself</p>
-            </div>
-          )}
+            )}
+
+            {/* ── Exam result ── */}
+            {mode === 'exam' && examPhase === 'done' && examResult && (
+              <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
+                <div className="card-cyber p-8 text-center">
+                  <div className="font-mono text-7xl font-bold text-primary mb-1">{examResult.grade}</div>
+                  <div className="font-mono text-2xl text-primary/70">{examResult.score}/45</div>
+                </div>
+                {examResult.overall_feedback && (
+                  <div className="card-cyber p-4 text-sm text-foreground leading-7">{examResult.overall_feedback}</div>
+                )}
+                {examResult.sections.map((s, i) => (
+                  <div key={i} className="card-cyber p-4">
+                    <div className="font-mono text-[10px] text-muted-foreground tracking-wider mb-1">{s.name}</div>
+                    <div className="font-semibold text-foreground text-sm mb-2">{s.marks_awarded}/{s.marks_total} marks</div>
+                    <div className="text-sm text-foreground/80 leading-7">{s.feedback}</div>
+                  </div>
+                ))}
+                {examResult.improvement?.length > 0 && (
+                  <div className="card-cyber p-4">
+                    <div className="font-mono text-[10px] text-muted-foreground tracking-wider mb-2">TO IMPROVE</div>
+                    {examResult.improvement.map((tip, i) => (
+                      <div key={i} className="text-sm text-foreground/80 leading-relaxed mb-1">• {tip}</div>
+                    ))}
+                  </div>
+                )}
+                <button
+                  onClick={() => { setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null); setStarted(false); }}
+                  className="w-full py-3 rounded-xl border border-primary text-primary text-sm font-semibold mb-4"
+                >
+                  ↺ Take Another Exam
+                </button>
+              </div>
+            )}
+
+            {/* ── Chat view (learn / lab / scenario) ── */}
+            {(mode === 'learn' || mode === 'lab' || mode === 'scenario') && started && (
+              <>
+                <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4 min-h-0">
+                  {condensedCount > 0 && (
+                    <div className="text-center">
+                      <span className="text-xs text-muted-foreground border border-border/50 px-3 py-1 rounded-full bg-secondary/50">
+                        📦 Earlier messages condensed — context preserved
+                      </span>
+                    </div>
+                  )}
+                  {visibleMessages.map((m, i) => (
+                    <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                      <div className={`max-w-[85%] rounded-2xl px-4 py-3 ${m.role === 'user' ? 'bg-primary text-primary-foreground rounded-tr-sm' : 'bg-secondary text-secondary-foreground rounded-tl-sm border border-border'}`}>
+                        {m.role === 'assistant'
+                          ? <SafeMarkdown content={m.content} />
+                          : <p className="text-sm">{m.content}</p>}
+                      </div>
+                    </div>
+                  ))}
+                  {(loading || summarising) && (
+                    <div className="flex justify-start">
+                      <div className="bg-secondary border border-border rounded-2xl rounded-tl-sm px-4 py-3">
+                        <div className="flex gap-1">
+                          {[0, 1, 2].map(i => (
+                            <div key={i} className="w-2 h-2 rounded-full bg-primary animate-bounce" style={{ animationDelay: `${i * 0.15}s` }} />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {error && (
+                    <div className="bg-destructive/10 border border-destructive/20 rounded-lg px-4 py-3 text-destructive text-sm">{error}</div>
+                  )}
+                  <div ref={msgsEnd} />
+                </div>
+
+                <div className="border-t border-border bg-card/50 p-3 flex-shrink-0">
+                  <div className="flex gap-2 items-end">
+                    <textarea
+                      ref={taRef}
+                      rows={1}
+                      value={input}
+                      onChange={e => {
+                        setInput(e.target.value);
+                        const t = e.currentTarget;
+                        t.style.height = 'auto';
+                        t.style.height = `${Math.min(t.scrollHeight, 120)}px`;
+                      }}
+                      onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
+                      placeholder={mode === 'lab' ? 'Paste terminal output…' : mode === 'scenario' ? 'Your analysis or decision…' : `Ask about ${activeTopic?.name}… or type "quiz me"`}
+                      className="flex-1 bg-background border border-border rounded-xl px-4 py-3 text-sm resize-none min-h-[46px] max-h-[120px] focus:outline-none focus:border-primary/50 transition-colors"
+                    />
+                    <button
+                      onClick={send}
+                      disabled={!input.trim() || loading}
+                      className="w-11 h-11 flex-shrink-0 bg-primary rounded-xl flex items-center justify-center hover:bg-primary/90 disabled:opacity-30"
+                    >
+                      <Send className="h-4 w-4 text-primary-foreground" />
+                    </button>
+                  </div>
+                  <p className="text-[11px] font-mono text-muted-foreground mt-1.5 px-1">
+                    ENTER send · SHIFT+ENTER new line · "quiz me" · "exam" · "lab" · "scenario" to switch modes
+                  </p>
+                </div>
+              </>
+            )}
+          </div>
         </main>
       </div>
     </div>

@@ -56,6 +56,7 @@
     "mermaid": "^11.14.0",
     "next-themes": "^0.3.0",
     "pdfjs-dist": "^5.7.284",
+    "posthog-js": "^1.373.4",
     "react": "^18.3.1",
     "react-day-picker": "^8.10.1",
     "react-dom": "^18.3.1",

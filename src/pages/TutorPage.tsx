@@ -243,7 +243,19 @@ export default function TutorPage() {
     setProfileLoading(false);
     if (!p.career_path && !courseId) setScreen('onboard');
     else if (!p.tutor_level && !courseId) setScreen('assess');
-    else setScreen('app');
+    else {
+      setScreen('app');
+      // Auto-resume last-accessed topic for this user
+      const lastId = localStorage.getItem(`lastTopic_${user.id}`);
+      if (lastId) {
+        const allTopics = DOMAINS.flatMap(d => d.topics);
+        const last = allTopics.find(t => t.id === lastId);
+        if (last) {
+          // Defer so 'app' screen renders before selectTopic fires
+          setTimeout(() => selectTopic(last), 0);
+        }
+      }
+    }
   }, [user]);
 
   useEffect(() => {
@@ -304,6 +316,8 @@ export default function TutorPage() {
   const selectTopic = async (t: TopicItem) => {
     setTopic(t);
     setSidebarOpen(false);
+    // Persist last-accessed topic so the career card can resume it
+    if (user) localStorage.setItem(`lastTopic_${user.id}`, t.id);
     setQuizPhase('idle'); setQuizQs([]); setQuizAns({}); setQuizResult(null);
     setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null);
     setTimerOn(false); setExamTimer(2700); setExamQIdx(0);

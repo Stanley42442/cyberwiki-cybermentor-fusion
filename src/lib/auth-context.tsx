@@ -1,4 +1,5 @@
 import { log } from '@/lib/logger';
+import posthog from 'posthog-js';
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import type { UserProfile, Notification } from '@/lib/placeholder-data';
@@ -93,7 +94,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const commit = (profile: UserProfile) => {
       // Only apply if we are still the most-recent call
-      if (profileGenRef.current === myGen) setUser(profile);
+      if (profileGenRef.current === myGen) {
+        setUser(profile);
+        // ── PostHog: identify user once profile is loaded ──────────────────
+        posthog.identify(profile.id, {
+          mat_number  : profile.mat_number,
+          display_name: profile.display_name,
+          year_level  : profile.year_level,
+          tier        : profile.tier,
+          career_path : profile.career_path ?? undefined,
+        });
+      }
     };
 
     try {
@@ -202,7 +213,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else {
         // No session — stop loading and clear user
         setLoading(false);
-        if (event === 'SIGNED_OUT') setUser(null);
+        if (event === 'SIGNED_OUT') {
+          setUser(null);
+          // ── PostHog: clear identity on logout ────────────────────────────
+          posthog.reset();
+        }
         // INITIAL_SESSION with no user = not logged in
         if (event === 'INITIAL_SESSION') setUser(null);
       }
@@ -261,10 +276,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }, { onConflict: 'id' }));
       } catch (e) { log.error('auth', 'Signup upsert failed', { error: String(e) }); }
     }
+    // ── PostHog: track new signup ──────────────────────────────────────────
+    posthog.capture('user_signed_up', { mat_number: matNumber, year_level: yearLevel });
     // onAuthStateChange fires after signup and handles setUser
   };
 
-  const logout = async () => { await supabase.auth.signOut(); setUser(null); };
+  const logout = async () => {
+    await supabase.auth.signOut();
+    setUser(null);
+    // posthog.reset() is called in onAuthStateChange on SIGNED_OUT
+  };
 
   const updateProfileInDB = useCallback(async (userId: string, updates: Record<string, unknown>) => {
     try {
