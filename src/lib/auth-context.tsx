@@ -288,21 +288,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (error) throw new Error(error.message);
     if (!data.user) throw new Error('Signup failed — no user returned. Check Supabase settings.');
 
-    // Upsert profile immediately — don't rely solely on DB trigger
-    try {
-      await withTimeout(supabase.from('profiles').upsert({
-        id: data.user.id,
-        mat_number: matNumber,
-        display_name: displayName,
-        email: realEmail,
-        year_level: yearLevel,
-        tier: 'verified_student',
-        status: 'verified',
-        accuracy_score: 0,
-        reviewed_contributions: 0,
-        total_contributions: 0,
-      }, { onConflict: 'id' }));
-    } catch (e) { log.error('auth', 'Signup upsert failed', { error: String(e) }); }
+    // Upsert profile only if we got a session (email confirmation OFF).
+    // When confirmation is ON, Supabase returns no session and the upsert
+    // would fail with 401 (anon key blocked by RLS).  The profile will be
+    // created via onAuthStateChange → loadProfile once the user verifies.
+    if (data.session) {
+      try {
+        await withTimeout(supabase.from('profiles').upsert({
+          id: data.user.id,
+          mat_number: matNumber,
+          display_name: displayName,
+          email: realEmail,
+          year_level: yearLevel,
+          tier: 'verified_student',
+          status: 'verified',
+          accuracy_score: 0,
+          reviewed_contributions: 0,
+          total_contributions: 0,
+        }, { onConflict: 'id' }));
+      } catch (e) { log.error('auth', 'Signup upsert failed', { error: String(e) }); }
+    }
 
     posthog.capture('user_signed_up', { mat_number: matNumber, year_level: yearLevel });
 
