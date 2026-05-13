@@ -3,6 +3,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { supabase } from '@/integrations/supabase/client';
 import type { UserProfile, Notification } from '@/lib/placeholder-data';
 import { toast } from 'sonner';
+import posthog from 'posthog-js';
 
 interface AuthContextType {
   user: UserProfile | null;
