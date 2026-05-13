@@ -282,6 +282,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signup = async (
     matNumber: string, displayName: string, yearLevel: number, password: string, realEmail: string
   ): Promise<{ needsVerification: boolean }> => {
+    // Pre-flight duplicate checks — must run BEFORE auth.signUp.
+    // Supabase silently "succeeds" on duplicate emails when confirmation is ON,
+    // and a duplicate mat_number would create a ghost auth user with no profile.
+    const [{ data: matRow }, { data: emailRow }] = await Promise.all([
+      supabase.from('profiles').select('id').eq('mat_number', matNumber).maybeSingle(),
+      supabase.from('profiles').select('id').ilike('email', realEmail).maybeSingle(),
+    ]);
+    if (matRow)   throw new Error('That matriculation number is already registered. Try signing in instead.');
+    if (emailRow) throw new Error('That email address is already in use. Try signing in or use a different email.');
+
     const { data, error } = await supabase.auth.signUp({
       email: realEmail, password,
       options: { data: { mat_number: matNumber, display_name: displayName, year_level: String(yearLevel) } },
