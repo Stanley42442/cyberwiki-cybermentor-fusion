@@ -5,6 +5,7 @@
 // No backend needed — it's a marketing/pitch page that filters real data.
 
 import { useParams, Link } from 'react-router-dom';
+import { useEffect } from 'react';
 import { ArrowRight, Users, BookOpen, Brain, Trophy, Shield } from 'lucide-react';
 import Layout from '@/components/Layout';
 import { useCourses } from '@/lib/courses-context';
@@ -104,7 +105,10 @@ export default function DeptLandingPage() {
   const dept = DEPARTMENTS[deptId ?? ''];
   const { courses } = useCourses();
   const { contributions } = useContributions();
-  const { allUsers } = useAuth();
+  const { allUsers, fetchAllUsers } = useAuth();
+
+  // Lazy-load all profiles only when this page is visited
+  useEffect(() => { fetchAllUsers(); }, [fetchAllUsers]);
 
   // Filter to dept courses if deptId matches
   const deptCourses = courses.filter(c => (c as any).department === deptId || deptId === 'cybersecurity');

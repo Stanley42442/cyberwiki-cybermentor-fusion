@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Trophy } from "lucide-react";
 import Layout from "@/components/Layout";
 import { useAuth } from "@/lib/auth-context";
@@ -6,8 +6,11 @@ import { useContributions } from "@/lib/contributions-context";
 
 const Leaderboard = () => {
   const [yearFilter, setYearFilter] = useState("all");
-  const { allUsers } = useAuth();
+  const { allUsers, fetchAllUsers } = useAuth();
   const { contributions } = useContributions();
+
+  // Lazy-load all profiles only when this page is visited
+  useEffect(() => { fetchAllUsers(); }, [fetchAllUsers]);
 
   // Calculate accuracy scores
   const usersWithScores = allUsers.map(u => {

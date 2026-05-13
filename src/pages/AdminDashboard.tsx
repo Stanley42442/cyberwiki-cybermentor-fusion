@@ -25,9 +25,12 @@ const blankForm = () => ({
 });
 
 const AdminDashboard = () => {
-  const { user, allUsers, verifyUser, rejectUser, promoteToAdmin, demoteFromAdmin, promoteToTrusted, demoteFromTrusted } = useAuth();
+  const { user, allUsers, fetchAllUsers, verifyUser, rejectUser, promoteToAdmin, demoteFromAdmin, promoteToTrusted, demoteFromTrusted } = useAuth();
   const { allCourses, loading: coursesLoading, addCourse, updateCourse, archiveCourse, restoreCourse, toggleVisibility } = useCourses();
   const { contributions, studyNotes, adminApprove, adminReject, adminDelete, forceRegenerateStudyNote, isAutoGenerating } = useContributions();
+
+  // Lazy-load all profiles only when admin visits this page
+  useEffect(() => { fetchAllUsers(); }, [fetchAllUsers]);
 
   const [tab, setTab] = useState<Tab>('pending-users');
 
