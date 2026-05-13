@@ -1,5 +1,4 @@
 import { log } from '@/lib/logger';
-import posthog from 'posthog-js';
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import type { UserProfile, Notification } from '@/lib/placeholder-data';
@@ -11,7 +10,7 @@ interface AuthContextType {
   unreadCount: number;
   loading: boolean;
   login: (matNumber: string, password: string) => Promise<void>;
-  signup: (matNumber: string, displayName: string, yearLevel: number, password: string, realEmail: string) => Promise<void>;
+  signup: (matNumber: string, displayName: string, yearLevel: number, password: string, realEmail: string) => Promise<{ needsVerification: boolean }>;
   logout: () => Promise<void>;
   verifyUser: (userId: string) => void;
   rejectUser: (userId: string, note: string) => void;
@@ -94,17 +93,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const commit = (profile: UserProfile) => {
       // Only apply if we are still the most-recent call
-      if (profileGenRef.current === myGen) {
-        setUser(profile);
-        // ── PostHog: identify user once profile is loaded ──────────────────
-        posthog.identify(profile.id, {
-          mat_number  : profile.mat_number,
-          display_name: profile.display_name,
-          year_level  : profile.year_level,
-          tier        : profile.tier,
-          career_path : profile.career_path ?? undefined,
-        });
-      }
+      if (profileGenRef.current === myGen) setUser(profile);
     };
 
     try {
@@ -213,11 +202,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else {
         // No session — stop loading and clear user
         setLoading(false);
-        if (event === 'SIGNED_OUT') {
-          setUser(null);
-          // ── PostHog: clear identity on logout ────────────────────────────
-          posthog.reset();
-        }
+        if (event === 'SIGNED_OUT') setUser(null);
         // INITIAL_SESSION with no user = not logged in
         if (event === 'INITIAL_SESSION') setUser(null);
       }
@@ -241,7 +226,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) {
       if (error.message.includes('Email not confirmed'))
-        throw new Error('Email confirmation still ON — go to Supabase → Auth → Providers → Email → disable "Confirm email".');
+        throw new Error('Please verify your email before signing in. Check your inbox for the verification link.');
       if (error.message.includes('Invalid login credentials'))
         throw new Error('Wrong matriculation number or password.');
       throw new Error(error.message);
@@ -251,41 +236,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // login() returns here immediately after successful auth.
   };
 
-  const signup = async (matNumber: string, displayName: string, yearLevel: number, password: string, realEmail: string) => {
+  const signup = async (
+    matNumber: string, displayName: string, yearLevel: number, password: string, realEmail: string
+  ): Promise<{ needsVerification: boolean }> => {
     const { data, error } = await supabase.auth.signUp({
       email: realEmail, password,
       options: { data: { mat_number: matNumber, display_name: displayName, year_level: String(yearLevel) } },
     });
     if (error) throw new Error(error.message);
-    if (!data.session && !data.user) throw new Error('Signup succeeded but no user returned — check Supabase email settings.');
+    if (!data.user) throw new Error('Signup failed — no user returned. Check Supabase settings.');
 
     // Upsert profile immediately — don't rely solely on DB trigger
-    if (data.user) {
-      try {
-        await withTimeout(supabase.from('profiles').upsert({
-          id: data.user.id,
-          mat_number: matNumber,
-          display_name: displayName,
-          email: realEmail,
-          year_level: yearLevel,
-          tier: 'verified_student',
-          status: 'verified',
-          accuracy_score: 0,
-          reviewed_contributions: 0,
-          total_contributions: 0,
-        }, { onConflict: 'id' }));
-      } catch (e) { log.error('auth', 'Signup upsert failed', { error: String(e) }); }
-    }
-    // ── PostHog: track new signup ──────────────────────────────────────────
+    try {
+      await withTimeout(supabase.from('profiles').upsert({
+        id: data.user.id,
+        mat_number: matNumber,
+        display_name: displayName,
+        email: realEmail,
+        year_level: yearLevel,
+        tier: 'verified_student',
+        status: 'verified',
+        accuracy_score: 0,
+        reviewed_contributions: 0,
+        total_contributions: 0,
+      }, { onConflict: 'id' }));
+    } catch (e) { log.error('auth', 'Signup upsert failed', { error: String(e) }); }
+
     posthog.capture('user_signed_up', { mat_number: matNumber, year_level: yearLevel });
-    // onAuthStateChange fires after signup and handles setUser
+
+    // No session means Supabase is waiting for email confirmation
+    return { needsVerification: !data.session };
   };
 
-  const logout = async () => {
-    await supabase.auth.signOut();
-    setUser(null);
-    // posthog.reset() is called in onAuthStateChange on SIGNED_OUT
-  };
+  const logout = async () => { await supabase.auth.signOut(); setUser(null); };
 
   const updateProfileInDB = useCallback(async (userId: string, updates: Record<string, unknown>) => {
     try {
