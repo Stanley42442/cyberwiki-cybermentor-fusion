@@ -28,6 +28,35 @@ interface ContributionsContextType {
 
 const ContributionsContext = createContext<ContributionsContextType | undefined>(undefined);
 
+// ── Cache helpers ─────────────────────────────────────────────────────────────
+const CONTRIBUTIONS_CACHE_KEY = 'cyberwiki-contributions-cache';
+const STUDY_NOTES_CACHE_KEY = 'cyberwiki-studynotes-cache';
+
+function getCachedContributions(): Contribution[] | null {
+  try {
+    const raw = localStorage.getItem(CONTRIBUTIONS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch { return null; }
+}
+
+function setCachedContributions(c: Contribution[]) {
+  try { localStorage.setItem(CONTRIBUTIONS_CACHE_KEY, JSON.stringify(c)); } catch { /**/ }
+}
+
+function getCachedStudyNotes(): Record<string, StudyNote> | null {
+  try {
+    const raw = localStorage.getItem(STUDY_NOTES_CACHE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch { return null; }
+}
+
+function setCachedStudyNotes(n: Record<string, StudyNote>) {
+  try { localStorage.setItem(STUDY_NOTES_CACHE_KEY, JSON.stringify(n)); } catch { /**/ }
+}
+
 function rowToContribution(row: Record<string, unknown>): Contribution {
   return {
     id: row.id as string,
@@ -85,7 +114,7 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
   const [loaded, setLoaded] = useState(false);
 
   const { courses } = useCourses();
-  const { user, addNotification, allUsers } = useAuth();
+  const { user, addNotification, fetchAllUsers } = useAuth();
   const autoGenRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const studyNotesRef = useRef(studyNotes);
@@ -95,19 +124,30 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
   const coursesRef = useRef(courses);
   coursesRef.current = courses;
 
-  // Load contributions from Supabase
+  // Load contributions from Supabase (show cached instantly, refresh in background)
   useEffect(() => {
+    const cached = getCachedContributions();
+    if (cached) {
+      setContributions(cached);
+      setLoaded(true);
+    }
+
     (async () => {
       const { data, error } = await supabase
         .from('contributions').select('*').order('submitted_at', { ascending: false });
       if (error) { console.error('[contributions] Load failed:', error.message); setLoaded(true); return; }
-      setContributions((data ?? []).map(r => rowToContribution(r as Record<string, unknown>)));
+      const fresh = (data ?? []).map(r => rowToContribution(r as Record<string, unknown>));
+      setContributions(fresh);
+      setCachedContributions(fresh);
       setLoaded(true);
     })();
   }, []);
 
-  // Load study notes from Supabase
+  // Load study notes from Supabase (show cached instantly, refresh in background)
   useEffect(() => {
+    const cached = getCachedStudyNotes();
+    if (cached) setStudyNotes(cached);
+
     (async () => {
       const { data } = await supabase.from('study_notes').select('*');
       if (!data) return;
@@ -116,6 +156,7 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
         notes[r.course_id] = { content: r.content, generatedAt: r.generated_at, sourceCount: r.source_count ?? 0 };
       });
       setStudyNotes(notes);
+      setCachedStudyNotes(notes);
     })();
   }, []);
 
@@ -140,11 +181,20 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
     );
   }, []);
 
-  const notifyAdmins = useCallback((message: string, contributionId: string) => {
-    allUsers.filter(u => u.tier === 'admin').forEach(admin =>
-      addNotification({ userId: admin.id, type: 'relevance_flagged', message, contributionId, read: false })
-    );
-  }, [allUsers, addNotification]);
+  const notifyAdmins = useCallback(async (message: string, contributionId: string) => {
+    // Lazy-load all users only when we actually need to notify admins
+    await fetchAllUsers();
+    // We need to re-read from the provider after fetch, but since fetchAllUsers
+    // updates the context state, we query Supabase directly for admin IDs here
+    try {
+      const { data } = await supabase.from('profiles').select('id').eq('tier', 'admin');
+      if (data) {
+        data.forEach(admin =>
+          addNotification({ userId: admin.id, type: 'relevance_flagged', message, contributionId, read: false })
+        );
+      }
+    } catch { /**/ }
+  }, [fetchAllUsers, addNotification]);
 
   // Auto-generate study notes - stable callback using refs
   const checkAndGenerateNotes = useCallback(async () => {

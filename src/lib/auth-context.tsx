@@ -20,6 +20,7 @@ interface AuthContextType {
   demoteFromTrusted: (userId: string) => void;
   updateUserStats: (matNumber: string, stats: Partial<UserProfile>) => void;
   allUsers: UserProfile[];
+  fetchAllUsers: () => Promise<void>;
   markNotificationRead: (id: string) => void;
   addNotification: (n: Omit<Notification, 'id' | 'createdAt'>) => void;
 }
@@ -73,6 +74,24 @@ async function withTimeout<T>(promise: PromiseLike<T>, ms = 25000): Promise<T> {
   }
 }
 
+// ── Cache helpers ───────────────────────────────────────────────────────────
+const PROFILE_CACHE_KEY = 'cyberwiki-profile-cache';
+
+function getCachedProfile(): UserProfile | null {
+  try {
+    const raw = localStorage.getItem(PROFILE_CACHE_KEY);
+    if (!raw) return null;
+    const cached = JSON.parse(raw);
+    // Must have at least id + tier to be a valid cache entry
+    if (!cached?.id || !cached?.tier) return null;
+    return cached as UserProfile;
+  } catch { return null; }
+}
+
+function setCachedProfile(p: UserProfile) {
+  try { localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(p)); } catch { /**/ }
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
@@ -81,6 +100,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Use a generation counter instead of a boolean lock.
   // Each loadProfile call increments it; only the latest call commits its result.
   const profileGenRef = useRef(0);
+  // Track last processed auth session to deduplicate onAuthStateChange events
+  const lastSessionIdRef = useRef<string | null>(null);
+  // Track whether allUsers has been fetched (lazy load)
+  const allUsersFetchedRef = useRef(false);
 
   // Fetch and set user profile — never throws, never hangs
   const loadProfile = useCallback(async (
@@ -93,7 +116,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const commit = (profile: UserProfile) => {
       // Only apply if we are still the most-recent call
-      if (profileGenRef.current === myGen) setUser(profile);
+      if (profileGenRef.current === myGen) {
+        setUser(profile);
+        setCachedProfile(profile);
+      }
     };
 
     try {
@@ -104,8 +130,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (data) {
         const profile = rowToUser(data as Record<string, unknown>);
         commit(profile);
-        // Cache key fields so the fallback preserves admin tier across cold-start timeouts
-        try { localStorage.setItem('cyberwiki-profile-cache', JSON.stringify({ id: profile.id, tier: profile.tier, mat_number: profile.mat_number, display_name: profile.display_name })); } catch { /**/ }
         return;
       }
 
@@ -168,11 +192,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  const loadAllProfiles = useCallback(async () => {
+  // Lazy loader — only fetches all profiles when a page actually calls it.
+  // Deduplicates: once fetched, won't re-fetch unless force=true.
+  const fetchAllUsers = useCallback(async (force = false) => {
+    if (allUsersFetchedRef.current && !force) return;
     try {
       const { data } = await withTimeout(supabase.from('profiles').select('*'));
-      if (data) setAllUsers(data.map(r => rowToUser(r as Record<string, unknown>)));
-    } catch (e) { log.error('auth', 'loadAllProfiles failed', { error: String(e) }); }
+      if (data) {
+        setAllUsers(data.map(r => rowToUser(r as Record<string, unknown>)));
+        allUsersFetchedRef.current = true;
+      }
+    } catch (e) { log.error('auth', 'fetchAllUsers failed', { error: String(e) }); }
   }, []);
 
   useEffect(() => {
@@ -191,17 +221,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       log.info('auth', 'onAuthStateChange', { event, userId: session?.user?.id ?? null });
 
       if (session?.user) {
+        // Deduplicate: skip if we already processed this exact session
+        const sid = session.access_token;
+        if (lastSessionIdRef.current === sid && event !== 'SIGNED_IN') {
+          setLoading(false);
+          return;
+        }
+        lastSessionIdRef.current = sid;
+
+        // Show cached profile INSTANTLY while the network request runs in background
+        const cached = getCachedProfile();
+        if (cached && cached.id === session.user.id) {
+          setUser(cached);
+        }
+
         setLoading(false); // resolve loading immediately on any authenticated event
         const meta = session.user.user_metadata as Record<string, string>;
-        // loadProfile is now safe to call concurrently — generation counter handles races
+        // loadProfile refreshes from DB in background — generation counter handles races
         loadProfile(session.user.id, session.user.email ?? undefined, meta);
-        // Fetch all profiles only on explicit sign-in events to avoid refetching on every token refresh
-        if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
-          loadAllProfiles();
-        }
+        // NOTE: loadAllProfiles is now LAZY — pages that need it call fetchAllUsers() themselves
       } else {
         // No session — stop loading and clear user
         setLoading(false);
+        lastSessionIdRef.current = null;
         if (event === 'SIGNED_OUT') setUser(null);
         // INITIAL_SESSION with no user = not logged in
         if (event === 'INITIAL_SESSION') setUser(null);
@@ -209,7 +251,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     return () => { mounted = false; subscription.unsubscribe(); };
-  }, [loadProfile, loadAllProfiles]);
+  }, [loadProfile]);
 
   useEffect(() => { saveNotifications(notifications); }, [notifications]);
 
@@ -274,10 +316,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await supabase.from('profiles').update(updates as any).eq('id', userId);
-      await loadAllProfiles();
+      await fetchAllUsers(true); // force refresh since we just mutated
       if (user?.id === userId) await loadProfile(userId);
     } catch (e) { log.error('auth', 'updateProfileInDB failed', { error: String(e) }); }
-  }, [user, loadAllProfiles, loadProfile]);
+  }, [user, fetchAllUsers, loadProfile]);
 
   const verifyUser        = (id: string)            => { updateProfileInDB(id, { status: 'verified' }); toast.success('User verified'); };
   const rejectUser        = (id: string, n: string)  => { updateProfileInDB(id, { status: 'rejected', rejection_note: n }); toast.success('Rejected'); };
@@ -299,7 +341,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <AuthContext.Provider value={{
       user, notifications, unreadCount, loading, login, signup, logout,
       verifyUser, rejectUser, promoteToAdmin, demoteFromAdmin, promoteToTrusted, demoteFromTrusted,
-      updateUserStats, allUsers, markNotificationRead, addNotification,
+      updateUserStats, allUsers, fetchAllUsers, markNotificationRead, addNotification,
     }}>
       {children}
     </AuthContext.Provider>

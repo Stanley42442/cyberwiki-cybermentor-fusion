@@ -32,6 +32,21 @@ interface CoursesContextType {
 
 const CoursesContext = createContext<CoursesContextType | undefined>(undefined);
 
+const COURSES_CACHE_KEY = 'cyberwiki-courses-cache';
+
+function getCachedCourses(): Course[] | null {
+  try {
+    const raw = localStorage.getItem(COURSES_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+  } catch { return null; }
+}
+
+function setCachedCourses(courses: Course[]) {
+  try { localStorage.setItem(COURSES_CACHE_KEY, JSON.stringify(courses)); } catch { /**/ }
+}
+
 function rowToCourse(row: Record<string, unknown>): Course {
   return {
     id: row.id as string,
@@ -55,14 +70,22 @@ export const CoursesProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    // Show cached courses INSTANTLY while network fetch runs in background
+    const cached = getCachedCourses();
+    if (cached) {
+      setAllCourses(cached);
+      setLoading(false); // UI can render immediately with cached data
+    }
+
     (async () => {
-      setLoading(true);
       const { data, error } = await supabase
         .from('courses').select('*').order('year_level').order('semester').order('code');
 
       if (error) {
         console.error('[courses-context] Load failed:', error.message);
-        setAllCourses(defaultCourses.map(c => ({ ...c, active: true, visible: true })));
+        if (!cached) {
+          setAllCourses(defaultCourses.map(c => ({ ...c, active: true, visible: true })));
+        }
         setLoading(false);
         return;
       }
@@ -74,9 +97,13 @@ export const CoursesProvider: React.FC<{ children: React.ReactNode }> = ({ child
             await adminAction('upsert_course', { course: { ...c, visible: true, active: true } });
           } catch { /* best effort */ }
         }
-        setAllCourses(defaultCourses.map(c => ({ ...c, active: true, visible: true })));
+        const seeded = defaultCourses.map(c => ({ ...c, active: true, visible: true }));
+        setAllCourses(seeded);
+        setCachedCourses(seeded);
       } else {
-        setAllCourses(data.map(r => rowToCourse(r as Record<string, unknown>)));
+        const fresh = data.map(r => rowToCourse(r as Record<string, unknown>));
+        setAllCourses(fresh);
+        setCachedCourses(fresh);
       }
       setLoading(false);
     })();
