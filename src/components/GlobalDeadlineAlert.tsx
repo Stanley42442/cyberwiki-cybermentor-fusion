@@ -61,7 +61,7 @@ function formatDate(dateStr: string): string {
 }
 
 const DISMISSED_KEY = (id: string) => `deadline_dismissed_${id}`;
-const WINDOW_DAYS = 14; // show alerts for deadlines within this many days
+const WINDOW_DAYS = 14;
 
 export default function GlobalDeadlineAlert() {
   const [alerts, setAlerts] = useState<DeadlineAlert[]>([]);
@@ -74,30 +74,38 @@ export default function GlobalDeadlineAlert() {
       const cutoff = new Date(today);
       cutoff.setDate(cutoff.getDate() + WINDOW_DAYS);
 
-      const { data } = await supabase
-        .from('exam_dates')
-        .select('id, course_id, exam_date, exam_type, label, courses(code, title)')
-        .gte('exam_date', today.toISOString().split('T')[0])
-        .lte('exam_date', cutoff.toISOString().split('T')[0])
-        .order('exam_date', { ascending: true });
+      // Two separate queries — no join needed
+      const [{ data: examRows }, { data: courseRows }] = await Promise.all([
+        supabase
+          .from('exam_dates')
+          .select('id, course_id, exam_date, exam_type, label')
+          .gte('exam_date', today.toISOString().split('T')[0])
+          .lte('exam_date', cutoff.toISOString().split('T')[0])
+          .order('exam_date', { ascending: true }),
+        supabase
+          .from('courses')
+          .select('id, code, title'),
+      ]);
 
-      if (!mounted || !data) return;
+      if (!mounted || !examRows) return;
 
-      const visible = data
-        .map((row: Record<string, unknown>) => {
-          const course = row.courses as { code: string; title: string } | null;
-          return {
-            id: row.id as string,
-            course_id: row.course_id as string,
-            course_code: course?.code ?? 'Course',
-            course_name: course?.title ?? '',
-            exam_date: row.exam_date as string,
-            exam_type: row.exam_type as string,
-            label: row.label as string | null,
-            days: daysUntil(row.exam_date as string),
-          };
-        })
-        // Filter out ones the user has already dismissed this session
+      // Build a course lookup map
+      const courseMap: Record<string, { code: string; title: string }> = {};
+      (courseRows ?? []).forEach((c: { id: string; code: string; title: string }) => {
+        courseMap[c.id] = { code: c.code, title: c.title };
+      });
+
+      const visible = examRows
+        .map(row => ({
+          id: row.id as string,
+          course_id: row.course_id as string,
+          course_code: courseMap[row.course_id]?.code ?? 'Course',
+          course_name: courseMap[row.course_id]?.title ?? '',
+          exam_date: row.exam_date as string,
+          exam_type: row.exam_type as string,
+          label: row.label as string | null,
+          days: daysUntil(row.exam_date as string),
+        }))
         .filter(a => !sessionStorage.getItem(DISMISSED_KEY(a.id)));
 
       setAlerts(visible);
@@ -123,7 +131,6 @@ export default function GlobalDeadlineAlert() {
           >
             {style.icon}
 
-            {/* Message */}
             <p className={`flex-1 text-sm font-medium ${style.text} min-w-0`}>
               <span className="mr-1">{formatLabel(alert)}</span>
               <span className="text-muted-foreground font-normal text-xs">
@@ -131,7 +138,6 @@ export default function GlobalDeadlineAlert() {
               </span>
             </p>
 
-            {/* Study now link */}
             <Link
               to={`/course/${alert.course_id}`}
               className={`text-xs font-semibold ${style.text} hover:underline flex-shrink-0 hidden sm:block`}
@@ -139,7 +145,6 @@ export default function GlobalDeadlineAlert() {
               Study now →
             </Link>
 
-            {/* Dismiss */}
             <button
               onClick={() => dismiss(alert.id)}
               className="text-muted-foreground hover:text-foreground transition-colors flex-shrink-0 ml-1"
