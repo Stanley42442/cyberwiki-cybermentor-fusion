@@ -79,8 +79,8 @@ const Profile = () => {
       await supabase.from('profiles').update({ email: newEmail.trim().toLowerCase() }).eq('id', user.id);
       toast.success('Email updated! Use this email for future password resets.');
       setNewEmail('');
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to update email');
+    } catch (err) {
+      toast.error((err as Error).message || 'Failed to update email');
     }
     setEmailLoading(false);
   };
@@ -108,8 +108,8 @@ const Profile = () => {
       toast.success('Name updated!');
       setEditingName(false);
       setNewName('');
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to update name');
+    } catch (err) {
+      toast.error((err as Error).message || 'Failed to update name');
     }
     setNameLoading(false);
   };

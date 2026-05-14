@@ -46,8 +46,8 @@ const Signup = () => {
         toast.success("Account created! Welcome to CyberWiki.");
         navigate("/");
       }
-    } catch (err: any) {
-      toast.error(err.message || "Signup failed");
+    } catch (err) {
+      toast.error((err as Error).message || "Signup failed");
     }
     setLoading(false);
   };

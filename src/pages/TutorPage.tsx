@@ -65,7 +65,6 @@ async function summariseHistory(
       content: `[SESSION SUMMARY — earlier conversation condensed]\n${summary}\n[END SUMMARY]`,
       isSummary: true,
     };
-    console.log('[TutorPage] Context summarised:', half, 'messages → 1 block');
     return [summaryMsg, ...toKeep];
   } catch {
     return messages; // fail silently, keep original

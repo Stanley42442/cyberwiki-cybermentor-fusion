@@ -42,8 +42,8 @@ const Login = () => {
       setAwaitingUser(true);
       // Safety net: if profile takes > 5s, navigate anyway
       setTimeout(() => { setAwaitingUser(false); navigate('/'); }, 5000);
-    } catch (err: any) {
-      toast.error(err.message || 'Login failed');
+    } catch (err) {
+      toast.error((err as Error).message || 'Login failed');
       setLoading(false);
     }
   };
@@ -69,8 +69,8 @@ const Login = () => {
       toast.success('Password reset link sent! Check your inbox.');
       setShowReset(false);
       setResetMatric('');
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to send reset email');
+    } catch (err) {
+      toast.error((err as Error).message || 'Failed to send reset email');
     } finally {
       setResetLoading(false);
     }
