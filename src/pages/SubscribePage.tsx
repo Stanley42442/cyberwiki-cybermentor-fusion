@@ -179,7 +179,7 @@ export default function SubscribePage() {
             <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">Free tier</p>
             <ul className="space-y-2">
               {[
-                '10 AI messages per day',
+                '20 AI messages per day',
                 'Learn mode only (no quiz/exam/lab/scenario)',
                 'Limited to basic responses',
               ].map(item => (
