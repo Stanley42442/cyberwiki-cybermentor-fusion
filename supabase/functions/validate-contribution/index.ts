@@ -14,6 +14,23 @@ Deno.serve(async (req) => {
     return new Response('ok', { headers: corsHeaders })
   }
 
+  // ── Auth: require a valid Supabase session ─────────────────────────────────
+  const authHeader = req.headers.get('Authorization')
+  if (!authHeader?.startsWith('Bearer ')) {
+    return new Response(JSON.stringify({ error: 'Unauthorised' }), {
+      status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    })
+  }
+  const { createClient: _sb } = await import('https://esm.sh/@supabase/supabase-js@2')
+  const sbAuth = _sb(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+  const { data: { user }, error: authErr } = await sbAuth.auth.getUser(authHeader.replace('Bearer ', ''))
+  if (authErr || !user) {
+    return new Response(JSON.stringify({ error: 'Unauthorised — invalid session' }), {
+      status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    })
+  }
+  // ───────────────────────────────────────────────────────────────────────────
+
   try {
     const {
       contributionId,   // NEW: used to update the DB status directly

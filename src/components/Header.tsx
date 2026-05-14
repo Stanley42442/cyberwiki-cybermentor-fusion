@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Search, Bell, LogOut, User, Menu, X, Brain } from "lucide-react";
+import { Search, Bell, LogOut, User, Menu, X, Brain, Sparkles } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useState, useRef, useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -74,6 +74,24 @@ const Header = () => {
               )}
             </Link>
           ))}
+          {user && (
+            <Link
+              to="/subscribe"
+              className={`text-sm flex items-center gap-1.5 transition-colors font-medium ${
+                isActive('/subscribe')
+                  ? 'text-amber-400'
+                  : 'text-amber-400/70 hover:text-amber-400'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Subscribe
+              {user.tier === 'subscriber' && new Date((user as Record<string, unknown>).subscription_expires_at as string) > new Date() && (
+                <span className="ml-0.5 px-1.5 py-0.5 text-[10px] font-mono rounded bg-amber-400/15 text-amber-400 border border-amber-400/25">
+                  PRO
+                </span>
+              )}
+            </Link>
+          )}
         </div>
 
         <div className="flex items-center gap-3">
@@ -134,6 +152,9 @@ const Header = () => {
                   </div>
                   <Link to="/profile" className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-secondary/50 transition-colors" onClick={() => setShowUserMenu(false)}>
                     <User className="h-4 w-4" /> Profile
+                  </Link>
+                  <Link to="/subscribe" className="flex items-center gap-2 px-3 py-2 text-sm text-amber-400 hover:bg-secondary/50 transition-colors" onClick={() => setShowUserMenu(false)}>
+                    <Sparkles className="h-4 w-4" /> Subscribe
                   </Link>
                   <Link to="/tutor" className="flex items-center gap-2 px-3 py-2 text-sm text-primary hover:bg-secondary/50 transition-colors" onClick={() => setShowUserMenu(false)}>
                     <Brain className="h-4 w-4" /> AI Tutor
@@ -200,6 +221,9 @@ const Header = () => {
                 <>
                   <Link to="/profile" className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm text-muted-foreground hover:bg-secondary/50 hover:text-foreground min-h-[44px]">
                     <User className="h-4 w-4" /> Profile
+                  </Link>
+                  <Link to="/subscribe" className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm text-amber-400 hover:bg-secondary/50 min-h-[44px]">
+                    <Sparkles className="h-4 w-4" /> Subscribe
                   </Link>
                   {user.tier === 'admin' && (
                     <Link to="/admin" className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm text-muted-foreground hover:bg-secondary/50 hover:text-foreground min-h-[44px]">

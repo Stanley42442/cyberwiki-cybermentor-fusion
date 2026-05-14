@@ -1,7 +1,7 @@
 // supabase/functions/gemini-proxy/index.ts
-// AI proxy: JWT validation + rate limiting + dual-model routing
+// AI proxy: JWT validation + tier-based rate limiting + dual-model routing
 //   CHAT        → gemma-4-31b-it (primary, long context)
-//   SUMMARIZE   → gemini-flash-latest (fast, 500 RPD)
+//   SUMMARIZE   → gemini-flash-latest (fast)
 //   FALLBACKS   → gemini-flash-latest → Groq → OpenRouter
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -11,23 +11,50 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+// ── Tier-based daily limits ───────────────────────────────────────────────────
 const RATE_PER_MINUTE = 20;
-const RATE_PER_DAY    = 200;
+const DAILY_LIMIT: Record<string, number> = {
+  admin:               999,
+  trusted_contributor: 200,
+  subscriber:          100,
+  verified_student:    20,
+};
+const DEFAULT_DAILY_LIMIT = 20;
 
 interface GeminiRequest {
   model: string;
-  task?: 'chat' | 'summarize';   // ← routing hint from frontend
+  task?: 'chat' | 'summarize';
   system_instruction?: { parts: { text: string }[] };
   contents: { role: string; parts: { text: string }[] }[];
   generationConfig?: { maxOutputTokens?: number; temperature?: number; topP?: number };
 }
 
-const wrap = (text: string) => ({ candidates: [{ content: { parts: [{ text }] } }] });
 const errRes = (msg: string, status: number) =>
-  new Response(JSON.stringify({ error: { message: msg } }), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+  new Response(JSON.stringify({ error: { message: msg } }), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
 
-// ── Rate limiter ───────────────────────────────────────────────
-async function checkRateLimit(userId: string, sb: ReturnType<typeof createClient>): Promise<{ ok: boolean; reason?: string }> {
+// ── Resolve tier-based daily limit ───────────────────────────────────────────
+function resolveLimit(tier: string | null, subscriptionExpiresAt: string | null): number {
+  if (!tier) return DEFAULT_DAILY_LIMIT;
+  // subscriber tier only counts if subscription hasn't expired
+  if (tier === 'subscriber') {
+    if (subscriptionExpiresAt && new Date(subscriptionExpiresAt) > new Date()) {
+      return DAILY_LIMIT.subscriber;
+    }
+    // expired — fall back to free limits
+    return DEFAULT_DAILY_LIMIT;
+  }
+  return DAILY_LIMIT[tier] ?? DEFAULT_DAILY_LIMIT;
+}
+
+// ── Rate limiter ──────────────────────────────────────────────────────────────
+async function checkRateLimit(
+  userId: string,
+  dayLimit: number,
+  sb: ReturnType<typeof createClient>
+): Promise<{ ok: boolean; reason?: string; today: number; limit: number }> {
   const now = new Date();
   const bucket = new Date(Math.floor(now.getTime() / 60000) * 60000).toISOString();
   const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
@@ -44,19 +71,25 @@ async function checkRateLimit(userId: string, sb: ReturnType<typeof createClient
     .from('ai_rate_limits').select('call_count')
     .eq('user_id', userId).eq('minute_bucket', bucket).maybeSingle();
   if ((minRow?.call_count ?? 0) > RATE_PER_MINUTE)
-    return { ok: false, reason: `Too many requests — max ${RATE_PER_MINUTE} AI calls per minute.` };
+    return { ok: false, reason: `Too many requests — max ${RATE_PER_MINUTE} AI calls per minute.`, today: 0, limit: dayLimit };
 
   const { data: dayRows } = await sb
     .from('ai_rate_limits').select('call_count')
     .eq('user_id', userId).gte('minute_bucket', dayStart);
-  const dayTotal = (dayRows ?? []).reduce((s, r) => s + (r.call_count ?? 0), 0);
-  if (dayTotal > RATE_PER_DAY)
-    return { ok: false, reason: `Daily AI limit reached (${RATE_PER_DAY} calls). Resets at midnight.` };
+  const dayTotal = (dayRows ?? []).reduce((s: number, r: { call_count: number }) => s + (r.call_count ?? 0), 0);
 
-  return { ok: true };
+  if (dayTotal > dayLimit)
+    return {
+      ok: false,
+      reason: `Daily AI limit reached (${dayLimit} messages). ${dayLimit <= 20 ? 'Subscribe for 100/day.' : 'Resets at midnight.'}`,
+      today: dayTotal,
+      limit: dayLimit,
+    };
+
+  return { ok: true, today: dayTotal, limit: dayLimit };
 }
 
-// ── Google REST helper ─────────────────────────────────────────
+// ── Google REST helper ────────────────────────────────────────────────────────
 async function callGoogle(modelId: string, req: GeminiRequest, label: string): Promise<string> {
   const key = Deno.env.get('GEMINI_API_KEY');
   if (!key) throw new Error('GEMINI_API_KEY not set');
@@ -71,15 +104,13 @@ async function callGoogle(modelId: string, req: GeminiRequest, label: string): P
   const d = await r.json();
   const parts = d.candidates?.[0]?.content?.parts;
   if (!parts?.length) throw new Error(`${label} empty response`);
-  // Filter out Gemma 4 chain-of-thought parts (flagged with thought: true)
-  // so internal reasoning is never returned to the student.
   const answerPart = parts.find((p: Record<string, unknown>) => p.text && !p.thought) ?? parts[parts.length - 1];
   const t = answerPart?.text as string | undefined;
   if (!t) throw new Error(`${label} empty response`);
   return t;
 }
 
-// ── Groq fallback ─────────────────────────────────────────────
+// ── Groq fallback ─────────────────────────────────────────────────────────────
 async function groq(req: GeminiRequest): Promise<string> {
   const key = Deno.env.get('GROQ_API_KEY');
   if (!key) throw new Error('GROQ_API_KEY not set');
@@ -100,7 +131,7 @@ async function groq(req: GeminiRequest): Promise<string> {
   return t;
 }
 
-// ── OpenRouter fallback ────────────────────────────────────────
+// ── OpenRouter fallback ───────────────────────────────────────────────────────
 async function openRouter(req: GeminiRequest): Promise<string> {
   const key = Deno.env.get('OPENROUTER_API_KEY');
   if (!key) throw new Error('OPENROUTER_API_KEY not set');
@@ -121,7 +152,7 @@ async function openRouter(req: GeminiRequest): Promise<string> {
   return t;
 }
 
-// ── Handler ────────────────────────────────────────────────────
+// ── Handler ───────────────────────────────────────────────────────────────────
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
 
@@ -134,38 +165,53 @@ Deno.serve(async (req) => {
     const { data: { user }, error: authErr } = await sb.auth.getUser(auth.replace('Bearer ', ''));
     if (authErr || !user) return errRes('Unauthorised — invalid session', 401);
 
-    // 2. Rate limit
-    const rl = await checkRateLimit(user.id, sb);
+    // 2. Resolve tier-based daily limit
+    const { data: profile } = await sb
+      .from('profiles')
+      .select('tier, subscription_expires_at')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    const dayLimit = resolveLimit(
+      profile?.tier ?? null,
+      profile?.subscription_expires_at ?? null
+    );
+
+    // 3. Rate limit check
+    const rl = await checkRateLimit(user.id, dayLimit, sb);
     if (!rl.ok) return errRes(rl.reason ?? 'Rate limit exceeded', 429);
 
-    // 3. Parse body
+    // 4. Parse body
     const body: GeminiRequest = await req.json();
     if (!body.contents?.length) return errRes('contents array required', 400);
     if (JSON.stringify(body).length > 200_000) return errRes('Payload too large', 413);
 
-    // 4. Dual-model routing
-    //    SUMMARIZE path  → gemini-flash-latest (fast, 500 RPD)
-    //    CHAT path       → gemma-4-31b-it → gemini-flash-latest → Groq → OpenRouter
+    // 5. Model routing: summarize → flash, chat → primary + fallbacks
     let text: string | null = null;
     const errs: string[] = [];
 
     if (body.task === 'summarize') {
-      // Summarization: Flash Lite first, Groq as fallback
-      try { text = await callGoogle('gemini-flash-latest', body, 'FlashLite'); console.log('[proxy] summarize: flash-lite ok'); } catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
-      if (!text) { try { text = await groq(body); console.log('[proxy] summarize: groq ok'); } catch (e) { errs.push(`groq: ${(e as Error).message}`); } }
+      try { text = await callGoogle('gemini-flash-latest', body, 'FlashLite'); } catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
+      if (!text) { try { text = await groq(body); } catch (e) { errs.push(`groq: ${(e as Error).message}`); } }
     } else {
-      // Chat: use the model requested by the frontend (e.g. 'gemma-4-31b-it').
-      // Falls back through Gemini Flash Lite → Groq → OpenRouter if primary fails.
       const requestedModel = body.model ?? 'gemma-4-31b-it';
-      try { text = await callGoogle(requestedModel, body, requestedModel); console.log(`[proxy] chat: ${requestedModel} ok`); } catch (e) { errs.push(`${requestedModel}: ${(e as Error).message}`); }
-      if (!text && requestedModel !== 'gemini-flash-latest') { try { text = await callGoogle('gemini-flash-latest', body, 'FlashLite'); console.log('[proxy] chat: flash-lite fallback ok'); } catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); } }
-      if (!text) { try { text = await groq(body); console.log('[proxy] chat: groq ok'); } catch (e) { errs.push(`groq: ${(e as Error).message}`); } }
-      if (!text) { try { text = await openRouter(body); console.log('[proxy] chat: openrouter ok'); } catch (e) { errs.push(`openrouter: ${(e as Error).message}`); console.error('[proxy] all failed:', errs); } }
+      try { text = await callGoogle(requestedModel, body, requestedModel); } catch (e) { errs.push(`${requestedModel}: ${(e as Error).message}`); }
+      if (!text && requestedModel !== 'gemini-flash-latest') { try { text = await callGoogle('gemini-flash-latest', body, 'FlashLite'); } catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); } }
+      if (!text) { try { text = await groq(body); } catch (e) { errs.push(`groq: ${(e as Error).message}`); } }
+      if (!text) { try { text = await openRouter(body); } catch (e) { errs.push(`openrouter: ${(e as Error).message}`); } }
     }
 
     if (!text) return errRes(`All backends failed: ${errs.join(' | ')}`, 503);
 
-    return new Response(JSON.stringify(wrap(text)), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    // 6. Return response with usage metadata so the frontend can show the counter
+    const response = {
+      candidates: [{ content: { parts: [{ text }] } }],
+      usage: { today: rl.today + 1, limit: rl.limit },
+    };
+
+    return new Response(JSON.stringify(response), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
 
   } catch (e) {
     console.error('[proxy] error:', e);

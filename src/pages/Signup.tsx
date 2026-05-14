@@ -27,8 +27,13 @@ const Signup = () => {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       toast.error("Enter a valid email address"); return;
     }
-    if (password.length < 6) {
-      toast.error("Password must be at least 6 characters"); return;
+    // UNIPORT matric format: optional prefix letters, 2–4-digit year, slash, 4–8 digits
+    // e.g. U2021/5555555, 2021/555555, CSC/2021/123456
+    if (!/^[A-Za-z]{0,4}[0-9]{2,4}\/[0-9]{4,8}$/.test(matric.trim())) {
+      toast.error("Enter a valid UNIPORT matric number (e.g. U2021/5555555)"); return;
+    }
+    if (password.length < 8) {
+      toast.error("Password must be at least 8 characters"); return;
     }
     setLoading(true);
     try {

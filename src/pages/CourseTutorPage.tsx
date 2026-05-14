@@ -14,6 +14,7 @@ import { useCourses } from '@/lib/courses-context';
 import { supabase } from '@/integrations/supabase/client';
 import Header from '@/components/Header';
 import SafeMarkdown from '@/components/SafeMarkdown';
+import AIMessageCounter, { type AIUsage } from '@/components/AIMessageCounter';
 import { useLearnerProfile } from '@/lib/learner-profile';
 
 // ─── AI config ────────────────────────────────────────────────────────────────
@@ -56,7 +57,7 @@ async function getToken() {
   return data.session?.access_token ?? '';
 }
 
-async function callAI(sys: string, history: Msg[]): Promise<string> {
+async function callAI(sys: string, history: Msg[], onUsage?: (u: AIUsage) => void): Promise<string> {
   const tok  = await getToken();
   const safe = history.length > HISTORY_LIMIT ? history.slice(-HISTORY_LIMIT) : history;
   const res  = await fetch(PROXY, {
@@ -72,6 +73,7 @@ async function callAI(sys: string, history: Msg[]): Promise<string> {
   if (!res.ok) throw new Error(`Proxy ${res.status}`);
   const d = await res.json();
   if (d.error) throw new Error(d.error.message);
+  if (d.usage && onUsage) onUsage(d.usage as AIUsage);
   return d.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
 }
 
@@ -158,6 +160,7 @@ export default function CourseTutorPage() {
   const [summarising, setSummarising] = useState(false);
   const [error,       setError]       = useState<string | null>(null);
   const [started,     setStarted]     = useState(false);
+  const [aiUsage,     setAiUsage]     = useState<AIUsage | null>(null);
 
   // Quiz
   const [quizPhase,  setQuizPhase]  = useState<QuizPhase>('idle');
@@ -358,7 +361,7 @@ export default function CourseTutorPage() {
     try {
       const condensed = await condense(updated);
       if (condensed.length !== updated.length) { updated = condensed; setMessages(condensed); }
-      const reply = await callAI(getPrompt(mode), condensed);
+      const reply = await callAI(getPrompt(mode), condensed, setAiUsage);
       const final: Msg[] = [...condensed, { role: 'assistant', content: reply }];
       setMessages(final);
       await saveConv(activeCourseId, activeTopic, mode, final);
@@ -940,6 +943,7 @@ export default function CourseTutorPage() {
                     </button>
                   </div>
                   <p className="text-[11px] font-mono text-muted-foreground mt-1.5 px-1">
+                    <AIMessageCounter usage={aiUsage} tier={user?.tier} subscriptionExpiresAt={(user as Record<string, unknown> | null)?.subscription_expires_at as string | null} />
                     ENTER send · SHIFT+ENTER new line · "quiz me" · "exam" · "lab" · "scenario" to switch modes
                   </p>
                 </div>

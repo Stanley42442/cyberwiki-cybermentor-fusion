@@ -25,6 +25,41 @@ const Profile = () => {
   const [cropSrc, setCropSrc] = useState<string | null>(null);   // object URL shown in modal
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // handleCropConfirm must be declared before any early return (Rules of Hooks)
+  const handleCropConfirm = useCallback(async (blob: Blob) => {
+    if (blob.size > 2 * 1024 * 1024) {
+      toast.error('Cropped image exceeds 2 MB — try a smaller source image');
+      setCropSrc(null);
+      return;
+    }
+    setCropSrc(null);
+    setAvatarLoading(true);
+    try {
+      const userId = user?.id ?? '';
+      const matNumber = user?.mat_number ?? '';
+      const path = `${userId}/avatar.webp`;
+      const { error: uploadErr } = await supabase.storage
+        .from('avatars')
+        .upload(path, blob, { upsert: true, contentType: 'image/webp' });
+      if (uploadErr) throw new Error(uploadErr.message);
+
+      const { data: urlData } = supabase.storage.from('avatars').getPublicUrl(path);
+      const publicUrl = `${urlData.publicUrl}?t=${Date.now()}`;
+
+      const { error: dbErr } = await supabase
+        .from('profiles')
+        .update({ avatar_url: publicUrl })
+        .eq('id', userId);
+      if (dbErr) throw new Error(dbErr.message);
+
+      updateUserStats(matNumber, { avatar_url: publicUrl });
+      toast.success('Profile picture updated!');
+    } catch (err: unknown) {
+      toast.error((err as Error).message || 'Failed to upload image');
+    }
+    setAvatarLoading(false);
+  }, [user?.id, user?.mat_number, updateUserStats]);
+
   if (!user) return <Navigate to="/login" />;
 
   const hasRealEmail = user.email && !user.email.endsWith('@student.uniport.edu.ng');
@@ -93,38 +128,7 @@ const Profile = () => {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  // Step 2: user confirmed crop → upload the blob
-  const handleCropConfirm = useCallback(async (blob: Blob) => {
-    if (blob.size > 2 * 1024 * 1024) {
-      toast.error('Cropped image exceeds 2 MB — try a smaller source image');
-      setCropSrc(null);
-      return;
-    }
-    setCropSrc(null);
-    setAvatarLoading(true);
-    try {
-      const path = `${user.id}/avatar.webp`;
-      const { error: uploadErr } = await supabase.storage
-        .from('avatars')
-        .upload(path, blob, { upsert: true, contentType: 'image/webp' });
-      if (uploadErr) throw new Error(uploadErr.message);
-
-      const { data: urlData } = supabase.storage.from('avatars').getPublicUrl(path);
-      const publicUrl = `${urlData.publicUrl}?t=${Date.now()}`;
-
-      const { error: dbErr } = await supabase
-        .from('profiles')
-        .update({ avatar_url: publicUrl })
-        .eq('id', user.id);
-      if (dbErr) throw new Error(dbErr.message);
-
-      updateUserStats(user.mat_number, { avatar_url: publicUrl });
-      toast.success('Profile picture updated!');
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to upload image');
-    }
-    setAvatarLoading(false);
-  }, [user.id, user.mat_number]);
+  // Step 2: user confirmed crop → handled by handleCropConfirm (declared above early return)
 
   const handleCropCancel = () => {
     if (cropSrc) URL.revokeObjectURL(cropSrc);

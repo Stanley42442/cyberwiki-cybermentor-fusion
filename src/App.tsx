@@ -29,6 +29,7 @@ import PastQuestionsPage from "./pages/PastQuestionsPage";
 import DeptLandingPage from "./pages/DeptLandingPage";
 import IssuesPage from "./pages/IssuesPage";
 import NotFound from "./pages/NotFound";
+import SubscribePage from "./pages/SubscribePage";
 import ResetPassword from "./pages/ResetPassword";
 
 // ── PostHog SPA page tracker ───────────────────────────────────────────────
@@ -77,6 +78,7 @@ const App = () => (
                   <Route path="/tutor"                    element={<TutorSelectPage />} />
                   <Route path="/tutor/career"             element={<TutorPage />} />
                   <Route path="/dept/:deptId"             element={<DeptLandingPage />} />
+                  <Route path="/subscribe"               element={<SubscribePage />} />
                   <Route path="*"                         element={<NotFound />} />
                 </Routes>
               </ContributionsProvider>
