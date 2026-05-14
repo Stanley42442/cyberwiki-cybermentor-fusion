@@ -10,7 +10,6 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
-import mermaid from 'mermaid';
 import 'katex/dist/katex.min.css';
 
 interface MarkdownRendererProps {
@@ -18,7 +17,6 @@ interface MarkdownRendererProps {
   onTimestampClick?: (seconds: number) => void;
 }
 
-mermaid.initialize({ startOnLoad: false, theme: 'dark' });
 
 const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, onTimestampClick }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -30,17 +28,24 @@ const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, onTimestam
 
   useEffect(() => {
     if (containerRef.current) {
-      // Render mermaid diagrams
+      // Render mermaid diagrams — lazy-loaded to keep the main bundle small.
+      // The ~500 kB mermaid library is only fetched if this note actually
+      // contains a mermaid block.
       const mermaidBlocks = containerRef.current.querySelectorAll('.language-mermaid');
-      mermaidBlocks.forEach(async (block, i) => {
-        const id = `mermaid-${i}-${Date.now()}`;
-        try {
-          const { svg } = await mermaid.render(id, block.textContent || '');
-          const wrapper = document.createElement('div');
-          wrapper.innerHTML = svg;
-          block.parentElement?.replaceWith(wrapper);
-        } catch { /* ignore */ }
-      });
+      if (mermaidBlocks.length > 0) {
+        import('mermaid').then(({ default: mermaid }) => {
+          mermaid.initialize({ startOnLoad: false, theme: 'dark' });
+          mermaidBlocks.forEach(async (block, i) => {
+            const id = `mermaid-${i}-${Date.now()}`;
+            try {
+              const { svg } = await mermaid.render(id, block.textContent || '');
+              const wrapper = document.createElement('div');
+              wrapper.innerHTML = svg;
+              block.parentElement?.replaceWith(wrapper);
+            } catch { /* ignore */ }
+          });
+        });
+      }
 
       // Attach timestamp click handlers
       const buttons = containerRef.current.querySelectorAll('timestamp-btn');

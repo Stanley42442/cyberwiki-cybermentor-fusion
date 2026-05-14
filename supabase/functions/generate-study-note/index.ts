@@ -144,6 +144,27 @@ Deno.serve(async (req) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
     );
 
+    // ── Auth: admin-only ─────────────────────────────────────────────────────
+    const authHeader = req.headers.get('Authorization');
+    if (!authHeader?.startsWith('Bearer ')) {
+      return new Response(JSON.stringify({ error: 'Unauthorised' }), {
+        status: 401, headers: { ...cors, 'Content-Type': 'application/json' },
+      });
+    }
+    const { data: { user }, error: authErr } = await sb.auth.getUser(authHeader.replace('Bearer ', ''));
+    if (authErr || !user) {
+      return new Response(JSON.stringify({ error: 'Unauthorised — invalid session' }), {
+        status: 401, headers: { ...cors, 'Content-Type': 'application/json' },
+      });
+    }
+    const { data: caller } = await sb.from('profiles').select('tier').eq('id', user.id).maybeSingle();
+    if (caller?.tier !== 'admin') {
+      return new Response(JSON.stringify({ error: 'Forbidden — admin only' }), {
+        status: 403, headers: { ...cors, 'Content-Type': 'application/json' },
+      });
+    }
+    // ────────────────────────────────────────────────────────────────────────
+
     const { courseId, courseTitle, courseCode, courseDescription } = await req.json();
 
     if (!courseId) {

@@ -9,6 +9,7 @@ import {
   KB, RW_KB, CAREERS, DOMAINS, prepQuestions,
   type Career, type TopicItem,
 } from '@/lib/tutor-data';
+import AIMessageCounter, { type AIUsage } from '@/components/AIMessageCounter';
 
 // ─── Proxy ────────────────────────────────────────────────────
 const PROXY = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/gemini-proxy`;
@@ -71,9 +72,12 @@ async function summariseHistory(
   }
 }
 
-async function callAI(systemPrompt: string, history: { role: string; content: string }[]): Promise<string> {
+async function callAI(
+  systemPrompt: string,
+  history: { role: string; content: string }[],
+  onUsage?: (u: AIUsage) => void,
+): Promise<string> {
   const tok = await getToken();
-  // Safety net: never send more than HISTORY_LIMIT messages
   const safeHistory = history.length > HISTORY_LIMIT ? history.slice(history.length - HISTORY_LIMIT) : history;
   const contents = safeHistory.map(m => ({
     role: m.role === 'assistant' ? 'model' : 'user',
@@ -96,6 +100,7 @@ async function callAI(systemPrompt: string, history: { role: string; content: st
   if (!res.ok) throw new Error(`Proxy error: ${res.status}`);
   const data = await res.json();
   if (data.error) throw new Error(data.error.message ?? 'AI error');
+  if (data.usage && onUsage) onUsage(data.usage as AIUsage);
   return data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
 }
 
@@ -201,6 +206,7 @@ export default function TutorPage() {
   const [started, setStarted] = useState(false);
   const [courseContext, setCourseContext] = useState<string | undefined>();
   const [summarising, setSummarising] = useState(false);
+  const [aiUsage, setAiUsage] = useState<AIUsage | null>(null);
 
   const [quizPhase, setQuizPhase] = useState<QuizPhase>('idle');
   const [quizQs, setQuizQs] = useState<QuizQ[]>([]);
@@ -377,7 +383,7 @@ export default function TutorPage() {
         ? `Introduce "${topic.title}" to a ${['', 'beginner', 'intermediate', 'advanced', 'expert'][level]} ${career?.title ?? 'cybersecurity'} student. Start with the big picture then dive in.`
         : mode === 'lab' ? `Give me the first lab task for "${topic.title}". Tell me exactly what command to run and why.`
         : `Present a realistic client scenario for "${topic.title}" relevant to ${career?.title ?? 'a cybersecurity professional'}.`;
-      const reply = await callAI(sys, [{ role: 'user', content: intro }]);
+      const reply = await callAI(sys, [{ role: 'user', content: intro }], setAiUsage);
       const msgs: Msg[] = [{ role: 'assistant', content: reply }];
       setMessages(msgs);
       await saveConversation(msgs);
@@ -407,7 +413,7 @@ export default function TutorPage() {
         updated = condensed;
         setMessages(condensed);
       }
-      const reply = await callAI(sys, condensed);
+      const reply = await callAI(sys, condensed, setAiUsage);
       const final: Msg[] = [...condensed, { role: 'assistant', content: reply }];
       setMessages(final);
       await saveConversation(final);
@@ -764,7 +770,8 @@ export default function TutorPage() {
                         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
                       <button onClick={send} disabled={loading || !input.trim()} className="w-11 h-11 flex-shrink-0 bg-primary rounded-xl flex items-center justify-center hover:bg-primary/90 disabled:opacity-30"><Send className="h-4 w-4 text-primary-foreground" /></button>
                     </div>
-                    <p className="text-[11px] font-mono text-muted-foreground mt-2 px-1">ENTER send · SHIFT+ENTER new line · type "quiz me", "exam", "lab", "scenario" to switch modes</p>
+                    <AIMessageCounter usage={aiUsage} tier={user?.tier} subscriptionExpiresAt={(user as Record<string, unknown> | null)?.subscription_expires_at as string | null} />
+                    <p className="text-[11px] font-mono text-muted-foreground mt-1 px-1">ENTER send · SHIFT+ENTER new line · type "quiz me", "exam", "lab", "scenario" to switch modes</p>
                   </div>
                 )}
               </>
