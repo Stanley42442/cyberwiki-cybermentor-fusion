@@ -1,0 +1,9 @@
+# Generated shadcn/ui component primitives — not our code, don't lint them
+src/components/ui/command.tsx
+src/components/ui/textarea.tsx
+
+# Supabase generated types
+src/integrations/supabase/types.ts
+
+# Build output
+dist/

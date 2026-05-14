@@ -10,6 +10,7 @@ import { AuthProvider } from "@/lib/auth-context";
 import { CoursesProvider } from "@/lib/courses-context";
 import { ContributionsProvider } from "@/lib/contributions-context";
 import posthog from "posthog-js";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import Index from "./pages/Index";
 import Browse from "./pages/Browse";
 import YearLevel from "./pages/YearLevel";
@@ -47,6 +48,7 @@ function PostHogPageTracker() {
 const queryClient = new QueryClient();
 
 const App = () => (
+  <ErrorBoundary>
   <QueryClientProvider client={queryClient}>
     <ThemeProvider>
       <TooltipProvider>
@@ -88,6 +90,7 @@ const App = () => (
       </TooltipProvider>
     </ThemeProvider>
   </QueryClientProvider>
+  </ErrorBoundary>
 );
 
 export default App;

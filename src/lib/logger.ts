@@ -1,3 +1,8 @@
+/* eslint-disable @typescript-eslint/no-this-alias */
+// The Logger class patches window.fetch and history.pushState with regular
+// function expressions (not arrow functions) where `const self = this` is
+// required to capture the class instance. This is a legitimate pattern.
+
 // src/lib/logger.ts
 // Enterprise-grade structured logger — captures network, console, DOM, navigation,
 // performance, and JS errors automatically.

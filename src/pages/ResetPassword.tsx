@@ -64,8 +64,8 @@ const ResetPassword = () => {
       // Sign out so they go through the normal login flow cleanly
       await supabase.auth.signOut();
       navigate("/login");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to update password");
+    } catch (err) {
+      toast.error((err as Error).message || "Failed to update password");
     } finally {
       setLoading(false);
     }

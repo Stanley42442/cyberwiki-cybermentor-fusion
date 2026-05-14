@@ -3,6 +3,9 @@
 //   CHAT        → gemma-4-31b-it (primary, long context)
 //   SUMMARIZE   → gemini-flash-latest (fast)
 //   FALLBACKS   → gemini-flash-latest → Groq → OpenRouter
+//
+// Rate limit design: check BEFORE the AI call, increment AFTER success only.
+// A failed or errored AI response does NOT consume a message.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -38,27 +41,58 @@ const errRes = (msg: string, status: number) =>
 // ── Resolve tier-based daily limit ───────────────────────────────────────────
 function resolveLimit(tier: string | null, subscriptionExpiresAt: string | null): number {
   if (!tier) return DEFAULT_DAILY_LIMIT;
-  // subscriber tier only counts if subscription hasn't expired
   if (tier === 'subscriber') {
     if (subscriptionExpiresAt && new Date(subscriptionExpiresAt) > new Date()) {
       return DAILY_LIMIT.subscriber;
     }
-    // expired — fall back to free limits
     return DEFAULT_DAILY_LIMIT;
   }
   return DAILY_LIMIT[tier] ?? DEFAULT_DAILY_LIMIT;
 }
 
-// ── Rate limiter ──────────────────────────────────────────────────────────────
+// ── Rate limit CHECK (read-only — does NOT increment) ────────────────────────
+// Returns the current usage + the minute bucket key so the caller can pass it
+// to incrementRateLimit after a successful AI response.
 async function checkRateLimit(
   userId: string,
   dayLimit: number,
   sb: ReturnType<typeof createClient>
-): Promise<{ ok: boolean; reason?: string; today: number; limit: number }> {
+): Promise<{ ok: boolean; reason?: string; today: number; limit: number; bucket: string }> {
   const now = new Date();
   const bucket = new Date(Math.floor(now.getTime() / 60000) * 60000).toISOString();
   const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
 
+  // Per-minute check (read current row, no write)
+  const { data: minRow } = await sb
+    .from('ai_rate_limits').select('call_count')
+    .eq('user_id', userId).eq('minute_bucket', bucket).maybeSingle();
+  if ((minRow?.call_count ?? 0) >= RATE_PER_MINUTE)
+    return { ok: false, reason: `Too many requests — max ${RATE_PER_MINUTE} AI calls per minute.`, today: 0, limit: dayLimit, bucket };
+
+  // Daily check (sum all minute buckets since day start)
+  const { data: dayRows } = await sb
+    .from('ai_rate_limits').select('call_count')
+    .eq('user_id', userId).gte('minute_bucket', dayStart);
+  const dayTotal = (dayRows ?? []).reduce((s: number, r: { call_count: number }) => s + (r.call_count ?? 0), 0);
+
+  if (dayTotal >= dayLimit)
+    return {
+      ok: false,
+      reason: `Daily AI limit reached (${dayLimit} messages). ${dayLimit <= 20 ? 'Subscribe for 100/day.' : 'Resets at midnight.'}`,
+      today: dayTotal,
+      limit: dayLimit,
+      bucket,
+    };
+
+  return { ok: true, today: dayTotal, limit: dayLimit, bucket };
+}
+
+// ── Rate limit INCREMENT (called only after a successful AI reply) ─────────────
+async function incrementRateLimit(
+  userId: string,
+  bucket: string,
+  sb: ReturnType<typeof createClient>
+): Promise<void> {
   const { error } = await sb.from('ai_rate_limits').upsert(
     { user_id: userId, minute_bucket: bucket, call_count: 1 },
     { onConflict: 'user_id,minute_bucket', ignoreDuplicates: false }
@@ -66,27 +100,6 @@ async function checkRateLimit(
   if (!error) {
     await sb.rpc('increment_ai_call_count', { p_user_id: userId, p_bucket: bucket });
   }
-
-  const { data: minRow } = await sb
-    .from('ai_rate_limits').select('call_count')
-    .eq('user_id', userId).eq('minute_bucket', bucket).maybeSingle();
-  if ((minRow?.call_count ?? 0) > RATE_PER_MINUTE)
-    return { ok: false, reason: `Too many requests — max ${RATE_PER_MINUTE} AI calls per minute.`, today: 0, limit: dayLimit };
-
-  const { data: dayRows } = await sb
-    .from('ai_rate_limits').select('call_count')
-    .eq('user_id', userId).gte('minute_bucket', dayStart);
-  const dayTotal = (dayRows ?? []).reduce((s: number, r: { call_count: number }) => s + (r.call_count ?? 0), 0);
-
-  if (dayTotal > dayLimit)
-    return {
-      ok: false,
-      reason: `Daily AI limit reached (${dayLimit} messages). ${dayLimit <= 20 ? 'Subscribe for 100/day.' : 'Resets at midnight.'}`,
-      today: dayTotal,
-      limit: dayLimit,
-    };
-
-  return { ok: true, today: dayTotal, limit: dayLimit };
 }
 
 // ── Google REST helper ────────────────────────────────────────────────────────
@@ -177,7 +190,7 @@ Deno.serve(async (req) => {
       profile?.subscription_expires_at ?? null
     );
 
-    // 3. Rate limit check
+    // 3. Check rate limit (READ ONLY — does not count anything yet)
     const rl = await checkRateLimit(user.id, dayLimit, sb);
     if (!rl.ok) return errRes(rl.reason ?? 'Rate limit exceeded', 429);
 
@@ -201,9 +214,15 @@ Deno.serve(async (req) => {
       if (!text) { try { text = await openRouter(body); } catch (e) { errs.push(`openrouter: ${(e as Error).message}`); } }
     }
 
+    // If all backends failed, return an error WITHOUT incrementing the counter.
+    // The user's message did not get a reply, so it should not cost a message.
     if (!text) return errRes(`All backends failed: ${errs.join(' | ')}`, 503);
 
-    // 6. Return response with usage metadata so the frontend can show the counter
+    // 6. AI call succeeded — NOW increment the counter.
+    //    One successful reply = one message consumed.
+    await incrementRateLimit(user.id, rl.bucket, sb);
+
+    // 7. Return response with usage metadata so the frontend counter updates
     const response = {
       candidates: [{ content: { parts: [{ text }] } }],
       usage: { today: rl.today + 1, limit: rl.limit },
