@@ -101,7 +101,7 @@ export default function SubscribePage() {
               Your account has been upgraded to <span className="text-primary font-semibold">100 AI messages/day</span>.
               The change will reflect within a minute.
             </p>
-            <Link to="/tutor-select" className="btn-cyber block text-center">
+            <Link to="/tutor" className="btn-cyber block text-center">
               Start Learning →
             </Link>
           </div>
