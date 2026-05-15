@@ -447,25 +447,78 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
     toast.info('Synthesising study note from all contributions…');
 
     try {
-      const { data, error } = await supabase.functions.invoke('generate-study-note', {
-        body: { courseId, courseTitle: course.title, courseCode: course.code, courseDescription: course.description },
-      });
-      if (error) throw error;
+      // Use fetch directly so we can read the SSE stream.
+      // supabase.functions.invoke() buffers the whole response — unusable for streaming.
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token ?? '';
+      const EDGE_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/generate-study-note`;
 
-      if (data?.studyNote) {
+      const res = await fetch(EDGE_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          courseId,
+          courseTitle: course.title,
+          courseCode: course.code,
+          courseDescription: course.description,
+        }),
+      });
+
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.body) throw new Error('No stream body returned');
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let studyNote = '';
+      let generatedAt = '';
+      let done = false;
+
+      while (!done) {
+        const { done: streamDone, value } = await reader.read();
+        if (streamDone) break;
+
+        const chunk = decoder.decode(value, { stream: true });
+        for (const line of chunk.split('\n')) {
+          if (!line.startsWith('data: ')) continue;
+          try {
+            const event = JSON.parse(line.slice(6));
+            if (event.type === 'token') {
+              studyNote += event.text;
+            } else if (event.type === 'done') {
+              generatedAt = event.generatedAt;
+              done = true;
+              if (event.warnings?.length > 0) {
+                event.warnings.forEach((w: string) => toast.warning(w, { duration: 8000 }));
+              }
+              toast.success('Study note generated from all contributions!');
+            } else if (event.type === 'error') {
+              throw new Error(event.message);
+            }
+          } catch (parseErr) {
+            // Only re-throw if it's our own error, not a JSON parse issue
+            if (parseErr instanceof SyntaxError) continue;
+            throw parseErr;
+          }
+        }
+      }
+
+      if (studyNote) {
         const approved = contributions.filter(c => c.courseId === courseId && c.status === 'admin_approved');
-        const newNotes = { ...studyNotes, [courseId]: { content: data.studyNote, generatedAt: data.generatedAt || new Date().toISOString(), sourceCount: approved.length } };
+        const newNotes = {
+          ...studyNotes,
+          [courseId]: {
+            content: studyNote,
+            generatedAt: generatedAt || new Date().toISOString(),
+            sourceCount: approved.length,
+          },
+        };
         await persistNotes(newNotes, courseId);
         const fps = loadFingerprints();
         fps[courseId] = generateFingerprint(approved);
         try { saveFingerprints(fps); } catch { /* localStorage full */ }
-
-        // Warnings here should now be rare — legacy and in-progress are handled above
-        if (data.warnings?.length > 0) {
-          data.warnings.forEach((w: string) => toast.warning(w, { duration: 8000 }));
-        } else {
-          toast.success('Study note generated from all contributions!');
-        }
       }
     } catch (e) {
       console.error('[contributions] Force generate failed:', e);
