@@ -59,10 +59,13 @@ function rowToUser(row: Record<string, unknown>): UserProfile {
 }
 
 // Supabase query with timeout — prevents infinite hang
-// Timeout tuned for Supabase free-tier latency from Nigeria (queries can take 6-22s)
+// 10 s is enough: if the DB hasn't responded in 10 s it's a cold-start or
+// network issue. We fall back to the localStorage cache immediately and
+// schedule a background retry so the profile refreshes once the DB recovers.
+// (Previous value was 25 s — too long for users to wait on a cold connection.)
 // Accept PromiseLike<T> so Supabase PostgREST builders (which only implement .then(),
 // not the full Promise interface) are valid arguments.
-async function withTimeout<T>(promise: PromiseLike<T>, ms = 25000): Promise<T> {
+async function withTimeout<T>(promise: PromiseLike<T>, ms = 10000): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(`Query timed out after ${ms}ms`)), ms);
@@ -172,6 +175,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             total_contributions: 0,
             created_at: new Date().toISOString(),
           });
+
+          // Background retry — DB may have been cold. Try again after 5 s.
+          // If it succeeds, the profile silently upgrades from cache to the real row.
+          setTimeout(async () => {
+            try {
+              const { data } = await withTimeout(
+                supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
+                8000
+              );
+              if (data) commit(rowToUser(data as Record<string, unknown>));
+            } catch { /* ignore — cache is already in place */ }
+          }, 5000);
+
           return;
         }
       } catch { /**/ }
