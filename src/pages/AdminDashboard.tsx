@@ -581,19 +581,49 @@ const AdminDashboard = () => {
           <div className="space-y-3">
             {activeCourses.map(c => {
               const note = studyNotes[c.id];
+              const approved = contributions.filter(x => x.courseId === c.id && x.status === 'admin_approved');
+              const ready      = approved.filter(x => x.extraction_status === 'complete').length;
+              const inProgress = approved.filter(x => x.extraction_status === 'in_progress').length;
+              const legacy     = approved.filter(x => !x.extraction_status).length;
+              const total      = approved.length;
+
               return (
-                <div key={c.id} className="card-cyber p-4 flex items-center justify-between flex-wrap gap-3">
-                  <div>
-                    <span className="badge-code mr-2">{c.code}</span>
-                    <span className="text-foreground text-sm">{c.title}</span>
-                    {note
-                      ? <span className="text-xs text-primary ml-2">Generated {new Date(note.generatedAt).toLocaleDateString()}</span>
-                      : <span className="text-xs text-muted-foreground ml-2">Not generated</span>}
+                <div key={c.id} className="card-cyber p-4 space-y-2">
+                  <div className="flex items-center justify-between flex-wrap gap-3">
+                    <div>
+                      <span className="badge-code mr-2">{c.code}</span>
+                      <span className="text-foreground text-sm">{c.title}</span>
+                      {note
+                        ? <span className="text-xs text-primary ml-2">Generated {new Date(note.generatedAt).toLocaleDateString()}</span>
+                        : <span className="text-xs text-muted-foreground ml-2">Not generated</span>}
+                    </div>
+                    <button onClick={() => forceRegenerateStudyNote(c.id)} disabled={isAutoGenerating}
+                      className="text-xs px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 disabled:opacity-50 min-h-[34px]">
+                      {isAutoGenerating ? 'Generating...' : '⟳ Generate'}
+                    </button>
                   </div>
-                  <button onClick={() => forceRegenerateStudyNote(c.id)} disabled={isAutoGenerating}
-                    className="text-xs px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 disabled:opacity-50 min-h-[34px]">
-                    {isAutoGenerating ? 'Generating...' : '⟳ Generate'}
-                  </button>
+
+                  {/* Extraction status bar — only shown when there are approved contributions */}
+                  {total > 0 && (
+                    <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
+                      <span className="text-primary font-medium">
+                        {ready}/{total} extracted
+                      </span>
+                      {inProgress > 0 && (
+                        <span className="text-yellow-400 animate-pulse">
+                          ⏳ {inProgress} processing…
+                        </span>
+                      )}
+                      {legacy > 0 && (
+                        <span className="text-orange-400">
+                          ⚠ {legacy} legacy — will extract on next Generate
+                        </span>
+                      )}
+                      {ready === total && total > 0 && (
+                        <span className="text-green-400">✓ All ready</span>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}
