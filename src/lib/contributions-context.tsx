@@ -451,7 +451,8 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
       // supabase.functions.invoke() buffers the whole response — unusable for streaming.
       const { data: { session } } = await supabase.auth.getSession();
       const token = session?.access_token ?? '';
-      const EDGE_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/generate-study-note`;
+      const supabaseUrl = (supabase as unknown as { supabaseUrl: string }).supabaseUrl ?? 'https://edksbqtouccmbvlrtnsw.supabase.co';
+      const EDGE_URL = `${supabaseUrl}/functions/v1/generate-study-note`;
 
       const res = await fetch(EDGE_URL, {
         method: 'POST',
