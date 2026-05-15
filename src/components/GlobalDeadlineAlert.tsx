@@ -6,6 +6,7 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { X, Clock, AlertTriangle, AlertCircle } from 'lucide-react';
+import { useAuth } from "@/lib/auth-context";
 import { supabase } from '@/integrations/supabase/client';
 
 interface DeadlineAlert {
@@ -64,9 +65,11 @@ const DISMISSED_KEY = (id: string) => `deadline_dismissed_${id}`;
 const WINDOW_DAYS = 14;
 
 export default function GlobalDeadlineAlert() {
+  const { user } = useAuth();
   const [alerts, setAlerts] = useState<DeadlineAlert[]>([]);
 
   useEffect(() => {
+    if (!user) return;
     let mounted = true;
     (async () => {
       const today = new Date();
@@ -111,7 +114,7 @@ export default function GlobalDeadlineAlert() {
       setAlerts(visible);
     })();
     return () => { mounted = false; };
-  }, []);
+  }, [user]);
 
   const dismiss = (id: string) => {
     sessionStorage.setItem(DISMISSED_KEY(id), '1');
