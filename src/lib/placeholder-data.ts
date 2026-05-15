@@ -34,6 +34,7 @@ export interface Contribution {
   accuracyScore?: number;
   isEdited?: boolean;
   reviewOutcome?: 'accepted_as_is' | 'accepted_with_edits' | 'rejected';
+  extraction_status?: 'in_progress' | 'complete' | null;
 }
 
 export interface StudyNote {

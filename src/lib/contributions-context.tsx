@@ -78,6 +78,7 @@ function rowToContribution(row: Record<string, unknown>): Contribution {
     accuracyScore: row.accuracy_score as number | undefined,
     isEdited: row.is_edited as boolean | undefined,
     reviewOutcome: row.review_outcome as Contribution['reviewOutcome'],
+    extraction_status: row.extraction_status as Contribution['extraction_status'],
   };
 }
 
@@ -367,33 +368,89 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
   const forceRegenerateStudyNote = async (courseId: string) => {
     const course = courses.find(c => c.id === courseId);
     if (!course) return;
-    const approved = contributions.filter(c => c.courseId === courseId && c.status === 'admin_approved');
-    if (!approved.length) { toast.error('No approved contributions to generate from'); return; }
+
+    // Fetch FRESH extraction status directly from DB — local state may be stale
+    const { data: freshContribs, error: fetchErr } = await supabase
+      .from('contributions')
+      .select('id, title, content, extraction_status, raw_extractions')
+      .eq('course_id', courseId)
+      .eq('status', 'admin_approved');
+
+    if (fetchErr || !freshContribs?.length) {
+      toast.error('No approved contributions to generate from');
+      return;
+    }
+
+    const inProgress = freshContribs.filter(c => c.extraction_status === 'in_progress');
+    const legacy     = freshContribs.filter(c => !c.extraction_status && !c.raw_extractions);
+
+    // Block generation if any contribution is mid-extraction — the note would be incomplete
+    if (inProgress.length > 0) {
+      toast.error(
+        `${inProgress.length} contribution(s) are still being extracted — wait a few minutes then try again: ${inProgress.map(c => c.title).join(', ')}`,
+        { duration: 10000 }
+      );
+      return;
+    }
+
     setIsAutoGenerating(true);
-    toast.info('Writing study note from saved extractions…');
+
+    // Auto-extract legacy contributions (approved before extract-concepts was added)
+    if (legacy.length > 0) {
+      toast.info(`Extracting concepts from ${legacy.length} legacy contribution(s) first — this may take a minute…`);
+      for (const contrib of legacy) {
+        let offset = 0;
+        let done = false;
+        while (!done) {
+          const { data, error } = await supabase.functions.invoke('extract-concepts', {
+            body: {
+              contributionId: contrib.id,
+              contributionTitle: contrib.title,
+              contributionContent: contrib.content,
+              courseCode: course.code,
+              courseTitle: course.title,
+              batchOffset: offset,
+              batchSize: 2,
+            },
+          });
+          if (error) {
+            console.error(`[contributions] Legacy extraction failed for "${contrib.title}":`, error);
+            break;
+          }
+          done = data?.done ?? true;
+          offset = data?.nextBatchOffset ?? offset + 2;
+        }
+        console.log(`[contributions] Legacy extraction done for "${contrib.title}"`);
+      }
+    }
+
+    toast.info('Synthesising study note from all contributions…');
 
     try {
-      // Extraction already happened at approval time — just synthesise
       const { data, error } = await supabase.functions.invoke('generate-study-note', {
         body: { courseId, courseTitle: course.title, courseCode: course.code, courseDescription: course.description },
       });
       if (error) throw error;
 
       if (data?.studyNote) {
+        const approved = contributions.filter(c => c.courseId === courseId && c.status === 'admin_approved');
         const newNotes = { ...studyNotes, [courseId]: { content: data.studyNote, generatedAt: data.generatedAt || new Date().toISOString(), sourceCount: approved.length } };
         await persistNotes(newNotes, courseId);
         const fps = loadFingerprints();
         fps[courseId] = generateFingerprint(approved);
         try { saveFingerprints(fps); } catch { /* localStorage full */ }
-        // Show warnings if any contributions were skipped
+
+        // Warnings here should now be rare — legacy and in-progress are handled above
         if (data.warnings?.length > 0) {
           data.warnings.forEach((w: string) => toast.warning(w, { duration: 8000 }));
-          toast.success('Study note generated (some contributions are still processing — regenerate soon)');
         } else {
           toast.success('Study note generated from all contributions!');
         }
       }
-    } catch (e) { console.error('[contributions] Force generate failed:', e); toast.error(`Failed to generate: ${(e as Error).message}`); }
+    } catch (e) {
+      console.error('[contributions] Force generate failed:', e);
+      toast.error(`Failed to generate: ${(e as Error).message}`);
+    }
     setIsAutoGenerating(false);
   };
 
