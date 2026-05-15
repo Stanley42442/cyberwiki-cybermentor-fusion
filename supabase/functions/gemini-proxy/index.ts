@@ -102,6 +102,27 @@ async function incrementRateLimit(
   }
 }
 
+// ── Per-provider timeout wrapper ─────────────────────────────────────────────
+// Supabase free tier kills the entire edge function after ~50 s of CPU time.
+// Without a per-call timeout, a slow primary provider (e.g. large model) can
+// consume all 50 s before any fallback runs — the function dies and nothing
+// reaches Groq or OpenRouter.
+// Fix: abort any provider that takes longer than PROVIDER_TIMEOUT_MS and let
+// the next one in the chain handle it.
+const PROVIDER_TIMEOUT_MS = 12_000; // 12 s — leaves room for up to 4 attempts
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer!);
+  }
+}
+
 // ── Google REST helper ────────────────────────────────────────────────────────
 async function callGoogle(modelId: string, req: GeminiRequest, label: string): Promise<string> {
   const key = Deno.env.get('GEMINI_API_KEY');
@@ -204,14 +225,14 @@ Deno.serve(async (req) => {
     const errs: string[] = [];
 
     if (body.task === 'summarize') {
-      try { text = await callGoogle('gemini-flash-latest', body, 'FlashLite'); } catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
-      if (!text) { try { text = await groq(body); } catch (e) { errs.push(`groq: ${(e as Error).message}`); } }
+      try { text = await withTimeout(callGoogle('gemini-flash-latest', body, 'FlashLite'), PROVIDER_TIMEOUT_MS, 'FlashLite'); } catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
+      if (!text) { try { text = await withTimeout(groq(body), PROVIDER_TIMEOUT_MS, 'Groq'); } catch (e) { errs.push(`groq: ${(e as Error).message}`); } }
     } else {
       const requestedModel = body.model ?? 'gemma-4-31b-it';
-      try { text = await callGoogle(requestedModel, body, requestedModel); } catch (e) { errs.push(`${requestedModel}: ${(e as Error).message}`); }
-      if (!text && requestedModel !== 'gemini-flash-latest') { try { text = await callGoogle('gemini-flash-latest', body, 'FlashLite'); } catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); } }
-      if (!text) { try { text = await groq(body); } catch (e) { errs.push(`groq: ${(e as Error).message}`); } }
-      if (!text) { try { text = await openRouter(body); } catch (e) { errs.push(`openrouter: ${(e as Error).message}`); } }
+      try { text = await withTimeout(callGoogle(requestedModel, body, requestedModel), PROVIDER_TIMEOUT_MS, requestedModel); } catch (e) { errs.push(`${requestedModel}: ${(e as Error).message}`); }
+      if (!text && requestedModel !== 'gemini-flash-latest') { try { text = await withTimeout(callGoogle('gemini-flash-latest', body, 'FlashLite'), PROVIDER_TIMEOUT_MS, 'FlashLite'); } catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); } }
+      if (!text) { try { text = await withTimeout(groq(body), PROVIDER_TIMEOUT_MS, 'Groq'); } catch (e) { errs.push(`groq: ${(e as Error).message}`); } }
+      if (!text) { try { text = await withTimeout(openRouter(body), PROVIDER_TIMEOUT_MS, 'OpenRouter'); } catch (e) { errs.push(`openrouter: ${(e as Error).message}`); } }
     }
 
     // If all backends failed, return an error WITHOUT incrementing the counter.

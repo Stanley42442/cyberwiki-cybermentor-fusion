@@ -27,7 +27,7 @@ const blankForm = () => ({
 const AdminDashboard = () => {
   const { user, allUsers, fetchAllUsers, verifyUser, rejectUser, promoteToAdmin, demoteFromAdmin, promoteToTrusted, demoteFromTrusted } = useAuth();
   const { allCourses, loading: coursesLoading, addCourse, updateCourse, archiveCourse, restoreCourse, toggleVisibility } = useCourses();
-  const { contributions, studyNotes, adminApprove, adminReject, adminDelete, forceRegenerateStudyNote, isAutoGenerating } = useContributions();
+  const { contributions, studyNotes, adminApprove, adminReject, adminDelete, forceRegenerateStudyNote, incrementUpdateStudyNote, isAutoGenerating } = useContributions();
 
   // Lazy-load all profiles only when admin visits this page
   useEffect(() => { fetchAllUsers(); }, [fetchAllUsers]);
@@ -597,10 +597,45 @@ const AdminDashboard = () => {
                         ? <span className="text-xs text-primary ml-2">Generated {new Date(note.generatedAt).toLocaleDateString()}</span>
                         : <span className="text-xs text-muted-foreground ml-2">Not generated</span>}
                     </div>
-                    <button onClick={() => forceRegenerateStudyNote(c.id)} disabled={isAutoGenerating}
-                      className="text-xs px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 disabled:opacity-50 min-h-[34px]">
-                      {isAutoGenerating ? 'Generating...' : '⟳ Generate'}
-                    </button>
+
+                    {/* ── Button group ── */}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {note ? (
+                        <>
+                          {/* Update — incremental, only when new contributions exist */}
+                          {(() => {
+                            const included = new Set(note.includedContribIds ?? []);
+                            const hasNew = approved.some(x => !included.has(x.id));
+                            return hasNew ? (
+                              <button
+                                onClick={() => incrementUpdateStudyNote(c.id)}
+                                disabled={isAutoGenerating}
+                                title={`Add ${approved.filter(x => !included.has(x.id)).length} new contribution(s) to the note`}
+                                className="text-xs px-3 py-1.5 rounded-lg bg-green-500/10 text-green-400 hover:bg-green-500/20 disabled:opacity-50 min-h-[34px]">
+                                {isAutoGenerating ? 'Updating…' : `↑ Update (${approved.filter(x => !included.has(x.id)).length} new)`}
+                              </button>
+                            ) : (
+                              <span className="text-xs text-green-400/70 px-2">✓ Up to date</span>
+                            );
+                          })()}
+                          {/* Full regenerate — always available */}
+                          <button
+                            onClick={() => forceRegenerateStudyNote(c.id)}
+                            disabled={isAutoGenerating}
+                            title="Rewrite the entire note from scratch using all contributions"
+                            className="text-xs px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 disabled:opacity-50 min-h-[34px]">
+                            {isAutoGenerating ? 'Generating…' : '⟳ Full Regenerate'}
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          onClick={() => forceRegenerateStudyNote(c.id)}
+                          disabled={isAutoGenerating}
+                          className="text-xs px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 disabled:opacity-50 min-h-[34px]">
+                          {isAutoGenerating ? 'Generating…' : '⟳ Generate'}
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {/* Extraction status bar — only shown when there are approved contributions */}
