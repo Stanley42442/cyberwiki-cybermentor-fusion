@@ -74,7 +74,7 @@ const DEFAULT_CONFIG: LoggerConfig = {
   enablePerformanceSnapshots: true,
   performanceSnapshotInterval: 60_000,
   remoteFlushUrl: "https://edksbqtouccmbvlrtnsw.supabase.co/functions/v1/ingest-logs",
-  remoteFlushInterval: 60_000,
+  remoteFlushInterval: 30_000,
   remoteFlushBatchSize: 50,
 };
 const isBrowser = typeof window !== 'undefined';

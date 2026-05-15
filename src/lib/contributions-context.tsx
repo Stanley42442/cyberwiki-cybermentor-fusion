@@ -21,6 +21,7 @@ interface ContributionsContextType {
   adminReject: (id: string, reason: string, reviewerName: string) => void;
   adminDelete: (id: string) => Promise<void>;
   forceRegenerateStudyNote: (courseId: string) => Promise<void>;
+  incrementUpdateStudyNote: (courseId: string) => Promise<void>;
   isAIProcessing: boolean;
   isAutoGenerating: boolean;
   unreadCount: number;
@@ -154,7 +155,7 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!data) return;
       const notes: Record<string, StudyNote> = {};
       data.forEach(r => {
-        notes[r.course_id] = { content: r.content, generatedAt: r.generated_at, sourceCount: r.source_count ?? 0 };
+        notes[r.course_id] = { content: r.content, generatedAt: r.generated_at, sourceCount: r.source_count ?? 0, includedContribIds: r.included_contribution_ids ?? [] };
       });
       setStudyNotes(notes);
       setCachedStudyNotes(notes);
@@ -475,6 +476,7 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
       const decoder = new TextDecoder();
       let studyNote = '';
       let generatedAt = '';
+      let includedContribIds: string[] = [];
       let done = false;
 
       while (!done) {
@@ -490,6 +492,7 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
               studyNote += event.text;
             } else if (event.type === 'done') {
               generatedAt = event.generatedAt;
+              includedContribIds = event.includedContribIds ?? [];
               done = true;
               if (event.warnings?.length > 0) {
                 event.warnings.forEach((w: string) => toast.warning(w, { duration: 8000 }));
@@ -514,6 +517,7 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
             content: studyNote,
             generatedAt: generatedAt || new Date().toISOString(),
             sourceCount: approved.length,
+            includedContribIds,
           },
         };
         await persistNotes(newNotes, courseId);
@@ -528,6 +532,132 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
     setIsAutoGenerating(false);
   };
 
+  // ── Incremental update ────────────────────────────────────────────────────
+  // Finds contributions NOT yet included in the existing note, generates a
+  // delta section from just those, appends it to the existing note, and saves.
+  // Much faster than full regeneration — ideal for adding 1-2 new contributions.
+  const incrementUpdateStudyNote = async (courseId: string) => {
+    const course = courses.find(c => c.id === courseId);
+    if (!course) return;
+
+    const existingNote = studyNotes[courseId];
+    if (!existingNote?.content) {
+      // No note yet — fall back to full generation
+      return forceRegenerateStudyNote(courseId);
+    }
+
+    // Fetch fresh list of approved contributions from DB
+    const { data: freshContribs, error: fetchErr } = await supabase
+      .from('contributions')
+      .select('id, title, content, extraction_status, raw_extractions')
+      .eq('course_id', courseId)
+      .eq('status', 'admin_approved');
+
+    if (fetchErr || !freshContribs?.length) {
+      toast.error('No approved contributions found');
+      return;
+    }
+
+    const alreadyIncluded = new Set(existingNote.includedContribIds ?? []);
+    const newContribs = freshContribs.filter(c => !alreadyIncluded.has(c.id));
+
+    if (!newContribs.length) {
+      toast.info('All contributions are already included in the study note. Nothing to update.');
+      return;
+    }
+
+    const inProgress = newContribs.filter(c => c.extraction_status === 'in_progress');
+    if (inProgress.length > 0) {
+      toast.error(
+        `${inProgress.length} contribution(s) are still extracting — wait a few minutes: ${inProgress.map(c => c.title).join(', ')}`,
+        { duration: 10000 }
+      );
+      return;
+    }
+
+    setIsAutoGenerating(true);
+    toast.info(`Updating study note with ${newContribs.length} new contribution(s)…`);
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token ?? '';
+      const supabaseUrl = (supabase as unknown as { supabaseUrl: string }).supabaseUrl ?? 'https://edksbqtouccmbvlrtnsw.supabase.co';
+      const EDGE_URL = `${supabaseUrl}/functions/v1/generate-study-note`;
+
+      const res = await fetch(EDGE_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({
+          courseId,
+          courseTitle: course.title,
+          courseCode: course.code,
+          courseDescription: course.description,
+          mode: 'incremental',
+          newContribIds: newContribs.map(c => c.id),
+          existingNote: existingNote.content,
+          existingContribIds: [...alreadyIncluded],
+        }),
+      });
+
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.body) throw new Error('No stream body returned');
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let deltaNote = '';
+      let generatedAt = '';
+      let finalNote = existingNote.content;
+      let includedContribIds: string[] = [...alreadyIncluded];
+      let done = false;
+
+      while (!done) {
+        const { done: streamDone, value } = await reader.read();
+        if (streamDone) break;
+
+        const chunk = decoder.decode(value, { stream: true });
+        for (const line of chunk.split('\n')) {
+          if (!line.startsWith('data: ')) continue;
+          try {
+            const event = JSON.parse(line.slice(6));
+            if (event.type === 'token') {
+              deltaNote += event.text;
+            } else if (event.type === 'done') {
+              generatedAt = event.generatedAt;
+              includedContribIds = event.includedContribIds ?? includedContribIds;
+              if (event.finalNote) finalNote = event.finalNote;
+              done = true;
+              if (event.warnings?.length > 0) {
+                event.warnings.forEach((w: string) => toast.warning(w, { duration: 8000 }));
+              }
+              toast.success(`Study note updated with ${newContribs.length} new contribution(s)!`);
+            } else if (event.type === 'error') {
+              throw new Error(event.message);
+            }
+          } catch (parseErr) {
+            if (parseErr instanceof SyntaxError) continue;
+            throw parseErr;
+          }
+        }
+      }
+
+      const approved = contributions.filter(c => c.courseId === courseId && c.status === 'admin_approved');
+      const newNotes = {
+        ...studyNotes,
+        [courseId]: {
+          content: finalNote,
+          generatedAt: generatedAt || new Date().toISOString(),
+          sourceCount: approved.length,
+          includedContribIds,
+        },
+      };
+      await persistNotes(newNotes, courseId);
+    } catch (e) {
+      console.error('[contributions] Incremental update failed:', e);
+      toast.error(`Failed to update: ${(e as Error).message}`);
+    }
+    setIsAutoGenerating(false);
+  };
+
   // Contributions awaiting admin review = real unread count for the bell badge
   const unreadCount = contributions.filter(c => c.status === 'ai_accepted').length;
 
@@ -535,6 +665,7 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
     <ContributionsContext.Provider value={{
       contributions, studyNotes, submitContribution, editContribution,
       adminApprove, adminReject, adminDelete, forceRegenerateStudyNote,
+      incrementUpdateStudyNote,
       isAIProcessing, isAutoGenerating, unreadCount,
     }}>
       {children}

@@ -1,6 +1,9 @@
 // supabase/functions/generate-study-note/index.ts
-// Streams Gemini tokens back to the client as SSE so the browser never times out.
-// Uses ReadableStream with start(controller) — the correct Supabase/Deno pattern.
+// Supports two modes:
+//   mode: 'full' (default) — synthesise from ALL approved contributions
+//   mode: 'incremental'    — synthesise only from newContribIds, append to existingNote
+//
+// Streams Gemini tokens as SSE so the browser never times out.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -20,17 +23,31 @@ async function* streamSynthesis(
   courseCode: string,
   courseTitle: string,
   courseDescription: string,
-  allExtractions: string
+  allExtractions: string,
+  isIncremental: boolean
 ): AsyncGenerator<string> {
-  const r = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:streamGenerateContent?key=${key}&alt=sse`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: 'You are a world-class academic textbook author writing for Nigerian university students preparing for high-stakes exams. Your writing is clear, thorough, and exam-focused.' }] },
-        contents: [{ role: 'user', parts: [{ text:
-`Write a comprehensive, textbook-quality study note for "${courseCode} — ${courseTitle}" at UNIPORT, Nigeria.
+  const prompt = isIncremental
+    ? `Write a focused supplementary study note for "${courseCode} — ${courseTitle}" at UNIPORT, Nigeria.
+This note covers ONLY the new material from recently added contributions.
+
+Course Description: ${courseDescription || 'Not provided'}
+
+EXTRACTED CONCEPTS FROM NEW CONTRIBUTIONS:
+${allExtractions}
+
+WRITING REQUIREMENTS:
+1. Write only about the topics in the new contributions above — do not repeat existing material.
+2. Use ALL CAPS for main section headings.
+3. Use numbered sub-sections (1.1, 1.2 etc.)
+4. Define every technical term when first introduced.
+5. Give a real-world Nigerian example for every major concept.
+6. Add an EXAM TIP at the end of each major section.
+7. End with a KEY POINTS SUMMARY bullet list.
+8. No markdown symbols (#, **, *). Plain text only.
+9. Formal academic English.
+
+Write the supplementary content now:`
+    : `Write a comprehensive, textbook-quality study note for "${courseCode} — ${courseTitle}" at UNIPORT, Nigeria.
 
 Course Description: ${courseDescription || 'Not provided'}
 
@@ -48,8 +65,17 @@ WRITING REQUIREMENTS:
 8. No markdown symbols (#, **, *). Plain text only.
 9. Formal academic English. A student must be able to pass from this alone.
 
-Write the complete study note now:` }] }],
-        generationConfig: { maxOutputTokens: 8192, temperature: 0.7 },
+Write the complete study note now:`;
+
+  const r = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:streamGenerateContent?key=${key}&alt=sse`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: 'You are a world-class academic textbook author writing for Nigerian university students preparing for high-stakes exams. Your writing is clear, thorough, and exam-focused.' }] },
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: { maxOutputTokens: isIncremental ? 4096 : 8192, temperature: 0.7 },
       }),
     }
   );
@@ -80,7 +106,7 @@ Write the complete study note now:` }] }],
 // ── Gemini non-streaming (topics only) ───────────────────────────────────────
 async function callGemini(key: string, prompt: string, system: string, maxTokens: number): Promise<string> {
   const r = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${key}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${key}`,
     { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ system_instruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: maxTokens, temperature: 0.1 } }) }
   );
@@ -111,6 +137,10 @@ async function extractTopics(key: string, courseId: string, note: string, genera
 const enc = new TextEncoder();
 const sse = (data: unknown) => enc.encode(`data: ${JSON.stringify(data)}\n\n`);
 
+// Separator used in incremental mode between existing and new content
+const SECTION_SEPARATOR = (date: string, titles: string[]) =>
+  `\n\n${'═'.repeat(72)}\nSUPPLEMENTARY CONTENT — Updated ${date}\nNew material from: ${titles.join(', ')}\n${'═'.repeat(72)}\n\n`;
+
 // ── Main handler ──────────────────────────────────────────────────────────────
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
@@ -127,14 +157,35 @@ Deno.serve(async (req) => {
     const { data: caller } = await sb.from('profiles').select('tier').eq('id', user.id).maybeSingle();
     if (caller?.tier !== 'admin') return new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403, headers: cors });
 
-    const { courseId, courseTitle, courseCode, courseDescription } = await req.json();
+    const {
+      courseId,
+      courseTitle,
+      courseCode,
+      courseDescription,
+      mode = 'full',
+      newContribIds = [],
+      existingNote = '',
+      existingContribIds = [],
+    } = await req.json();
+
     if (!courseId) return new Response(JSON.stringify({ error: 'courseId required' }), { status: 400, headers: cors });
 
-    const { data: contribs, error: fetchErr } = await sb
-      .from('contributions').select('id, title, raw_extractions, extraction_status')
-      .eq('course_id', courseId).eq('status', 'admin_approved');
+    const isIncremental = mode === 'incremental' && newContribIds.length > 0;
+
+    // ── Fetch contributions ───────────────────────────────────────────────────
+    let query = sb.from('contributions')
+      .select('id, title, raw_extractions, extraction_status, content')
+      .eq('course_id', courseId)
+      .eq('status', 'admin_approved');
+
+    if (isIncremental) {
+      // Only new contributions
+      query = query.in('id', newContribIds);
+    }
+
+    const { data: contribs, error: fetchErr } = await query;
     if (fetchErr) throw new Error(`Fetch failed: ${fetchErr.message}`);
-    if (!contribs?.length) return new Response(JSON.stringify({ error: 'No approved contributions.' }), { status: 400, headers: cors });
+    if (!contribs?.length) return new Response(JSON.stringify({ error: 'No contributions found.' }), { status: 400, headers: cors });
 
     const ready      = contribs.filter(c => c.extraction_status === 'complete' && c.raw_extractions);
     const inProgress = contribs.filter(c => c.extraction_status === 'in_progress');
@@ -144,9 +195,9 @@ Deno.serve(async (req) => {
     if (legacy.length)     warnings.push(`${legacy.length} legacy contribution(s) used raw content: ${legacy.map(c => c.title).join(', ')}`);
 
     const usable = [
-      ...ready.map(c => ({ title: c.title, text: c.raw_extractions as string })),
-      ...legacy.map(c => ({ title: c.title, text: (c as Record<string, unknown>).content as string ?? '' })),
-      ...inProgress.map(c => ({ title: c.title, text: (c.raw_extractions as string) || ((c as Record<string, unknown>).content as string) || '' })),
+      ...ready.map(c => ({ id: c.id, title: c.title, text: c.raw_extractions as string })),
+      ...legacy.map(c => ({ id: c.id, title: c.title, text: (c as Record<string, unknown>).content as string ?? '' })),
+      ...inProgress.map(c => ({ id: c.id, title: c.title, text: (c.raw_extractions as string) || ((c as Record<string, unknown>).content as string) || '' })),
     ].filter(c => c.text?.trim());
 
     if (!usable.length) return new Response(JSON.stringify({ error: 'No usable content.' }), { status: 400, headers: cors });
@@ -154,40 +205,70 @@ Deno.serve(async (req) => {
     const allExtractions = usable
       .map(c => `=== CONTRIBUTION: ${c.title} ===\n${c.text}`)
       .join('\n\n' + '='.repeat(60) + '\n\n')
-      .slice(0, 120_000);
+      .slice(0, isIncremental ? 40_000 : 120_000);
 
-    // ── Stream response — ReadableStream with start(controller) ───────────────
-    // This is the correct Deno/Supabase pattern. The runtime keeps the function
-    // alive until controller.close() is called.
+    // All IDs that will be in the final note
+    const allIncludedIds = isIncremental
+      ? [...new Set([...existingContribIds, ...usable.map(c => c.id)])]
+      : usable.map(c => c.id);
+
+    // ── Stream response ───────────────────────────────────────────────────────
     const stream = new ReadableStream({
       async start(controller) {
         try {
-          let studyNote = '';
+          let deltaNote = '';
 
-          // Stream Gemini tokens to client in real time
-          for await (const token of streamSynthesis(KEY, courseCode, courseTitle, courseDescription || '', allExtractions)) {
-            studyNote += token;
+          // For incremental: first send a header event so client can show progress
+          if (isIncremental) {
+            controller.enqueue(sse({ type: 'incremental_start', existingNote }));
+          }
+
+          // Stream Gemini tokens
+          for await (const token of streamSynthesis(KEY, courseCode, courseTitle, courseDescription || '', allExtractions, isIncremental)) {
+            deltaNote += token;
             controller.enqueue(sse({ type: 'token', text: token }));
           }
 
-          if (!studyNote.trim()) throw new Error('Gemini returned an empty note');
+          if (!deltaNote.trim()) throw new Error('Gemini returned an empty note');
 
           const generatedAt = new Date().toISOString();
+          const displayDate = new Date(generatedAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'long', year: 'numeric' });
 
-          // Save to DB
+          // Build the final note to save
+          let finalNote: string;
+          if (isIncremental && existingNote.trim()) {
+            const separator = SECTION_SEPARATOR(displayDate, usable.map(c => c.title));
+            finalNote = existingNote + separator + deltaNote;
+          } else {
+            finalNote = deltaNote;
+          }
+
+          // Save to DB with included IDs
           const { error: saveErr } = await sb.from('study_notes').upsert(
-            { course_id: courseId, content: studyNote, generated_at: generatedAt, updated_at: generatedAt },
+            {
+              course_id: courseId,
+              content: finalNote,
+              generated_at: generatedAt,
+              updated_at: generatedAt,
+              included_contribution_ids: allIncludedIds,
+            },
             { onConflict: 'course_id' }
           );
           if (saveErr) console.error('[gen-note] save error:', saveErr.message);
 
-          // Extract topics
-          const topicsExtracted = studyNote.length > 100
-            ? await extractTopics(KEY, courseId, studyNote, generatedAt, sb)
+          // Extract topics from the full note
+          const topicsExtracted = finalNote.length > 100
+            ? await extractTopics(KEY, courseId, finalNote, generatedAt, sb)
             : false;
 
-          // Final metadata event
-          controller.enqueue(sse({ type: 'done', generatedAt, topicsExtracted, warnings }));
+          controller.enqueue(sse({
+            type: 'done',
+            generatedAt,
+            topicsExtracted,
+            warnings,
+            includedContribIds: allIncludedIds,
+            finalNote: isIncremental ? finalNote : undefined, // only send back for incremental (client needs full note)
+          }));
         } catch (e) {
           console.error('[gen-note] stream error:', e);
           try { controller.enqueue(sse({ type: 'error', message: (e as Error).message })); } catch { /* ignore */ }
