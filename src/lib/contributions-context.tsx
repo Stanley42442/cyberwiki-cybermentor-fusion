@@ -249,6 +249,26 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [contributions]);
 
   const submitContribution = async (contrib: Omit<Contribution, 'id' | 'status' | 'submittedAt' | 'isFastTrack'>) => {
+    // ── Deduplication check ──────────────────────────────────────────────────
+    // Block if this author already has a contribution for this course with the
+    // same title (case-insensitive) OR the same PDF URL (same file re-uploaded).
+    const duplicate = contributions.find(c =>
+      c.courseId === contrib.courseId &&
+      c.authorMatNumber === contrib.authorMatNumber &&
+      c.status !== 'admin_rejected' && // allow resubmit after rejection
+      (
+        c.title.trim().toLowerCase() === contrib.title.trim().toLowerCase() ||
+        (contrib.pdfUrl && c.pdfUrl && c.pdfUrl === contrib.pdfUrl)
+      )
+    );
+    if (duplicate) {
+      toast.error(
+        `You already submitted "${duplicate.title}" for this course. If you want to update it, edit your existing submission instead.`,
+        { duration: 8000 }
+      );
+      return;
+    }
+    // ────────────────────────────────────────────────────────────────────────
     const isFastTrack = user?.tier === 'trusted_contributor' || user?.tier === 'admin';
     const newContrib: Contribution = { ...contrib, id: crypto.randomUUID(), status: 'under_review', submittedAt: new Date().toISOString(), isFastTrack };
     const withNew = [newContrib, ...contributions];
