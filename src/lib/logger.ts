@@ -1,8 +1,3 @@
-/* eslint-disable @typescript-eslint/no-this-alias */
-// The Logger class patches window.fetch and history.pushState with regular
-// function expressions (not arrow functions) where `const self = this` is
-// required to capture the class instance. This is a legitimate pattern.
-
 // src/lib/logger.ts
 // Enterprise-grade structured logger — captures network, console, DOM, navigation,
 // performance, and JS errors automatically.
@@ -79,7 +74,7 @@ const DEFAULT_CONFIG: LoggerConfig = {
   enablePerformanceSnapshots: true,
   performanceSnapshotInterval: 60_000,
   remoteFlushUrl: "https://edksbqtouccmbvlrtnsw.supabase.co/functions/v1/ingest-logs",
-  remoteFlushInterval: 30_000,
+  remoteFlushInterval: 60_000,
   remoteFlushBatchSize: 50,
 };
 const isBrowser = typeof window !== 'undefined';
@@ -554,24 +549,37 @@ class Logger {
   }
 
   // ── Remote Flush ──────────────────────────────────────────
+  // Retries once with a 3 s delay on network failure (covers edge-function
+  // cold-starts that cause the OPTIONS preflight to time out).
   async flushRemote(): Promise<boolean> {
     if (!this.config.remoteFlushUrl || this.remotePending.length === 0) return true;
 
     const batch = this.remotePending.splice(0, this.config.remoteFlushBatchSize);
-    try {
-      const origFetch = (window as unknown as Record<string, unknown>).__origFetch as typeof fetch || fetch;
-      const res = await origFetch(this.config.remoteFlushUrl, {
+    const origFetch = (window as unknown as Record<string, unknown>).__origFetch as typeof fetch || fetch;
+
+    const attempt = async (): Promise<boolean> => {
+      const res = await origFetch(this.config.remoteFlushUrl!, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ logs: batch, sessionId: this.sessionId }),
         keepalive: true,
       });
-      if (!res.ok) {
-        this.remotePending.unshift(...batch);
-        return false;
-      }
-      return true;
+      return res.ok;
+    };
+
+    try {
+      if (await attempt()) return true;
+      // First attempt returned non-OK — retry once after 3 s
+      await new Promise(r => setTimeout(r, 3000));
+      if (await attempt()) return true;
+      this.remotePending.unshift(...batch);
+      return false;
     } catch {
+      // Network error (cold-start CORS timeout) — retry once after 3 s
+      try {
+        await new Promise(r => setTimeout(r, 3000));
+        if (await attempt()) return true;
+      } catch { /* ignore */ }
       this.remotePending.unshift(...batch);
       return false;
     }

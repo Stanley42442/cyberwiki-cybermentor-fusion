@@ -114,7 +114,7 @@ export default function GlobalDeadlineAlert() {
       setAlerts(visible);
     })();
     return () => { mounted = false; };
-  }, [user]);
+  }, [user?.id]);
 
   const dismiss = (id: string) => {
     sessionStorage.setItem(DISMISSED_KEY(id), '1');
