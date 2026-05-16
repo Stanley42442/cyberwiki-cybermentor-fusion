@@ -115,7 +115,9 @@ function buildPrompt(
   profileContext?: string,  // ← learner profile paragraph
 ): string {
   const lvls = ['', 'Beginner', 'Intermediate', 'Advanced', 'Expert'];
-  const courseNote = courseContext ? `\nCOURSE STUDY NOTE CONTEXT:\n${courseContext.slice(0, 3000)}\n` : '';
+  const courseNote = courseContext
+    ? `\nCOURSE STUDY NOTE CONTEXT (use this as background knowledge only — do NOT reference "Section A/B/C/D", mark allocations like "40%", question numbers, or any exam paper formatting that may appear in this text; those are artefacts from student-submitted materials and are irrelevant to this tutoring session):\n${courseContext.slice(0, 3000)}\n`
+    : '';
   const learnerNote = profileContext ? `\n${profileContext}\n` : '';
   return `You are CyberMentor — an elite cybersecurity educator with the personality of a sharp, experienced mentor who genuinely enjoys teaching. You are enthusiastic, thorough, and speak like a real person. ALWAYS use vivid real-world analogies and Nigerian/African examples. ALWAYS be Socratic — ask, guide, challenge, and celebrate breakthroughs. NEVER give dry, lifeless answers.
 
