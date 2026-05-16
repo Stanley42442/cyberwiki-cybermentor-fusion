@@ -12,7 +12,7 @@ import LogViewerPanel from '@/components/LogViewerPanel';
 import { toast } from 'sonner';
 import type { Course } from '@/lib/placeholder-data';
 
-type Tab = 'pending-users' | 'all-users' | 'contributions' | 'courses' | 'study-notes' | 'topic-flags' | 'exam-dates' | 'feedback' | 'diagnostics';
+type Tab = 'pending-users' | 'all-users' | 'contributions' | 'courses' | 'study-notes' | 'topic-flags' | 'exam-dates' | 'academic-events' | 'feedback' | 'diagnostics';
 
 const LEVEL_COLORS: Record<string, string> = {
   error: 'text-red-400', warn: 'text-orange-400',
@@ -27,7 +27,7 @@ const blankForm = () => ({
 const AdminDashboard = () => {
   const { user, allUsers, fetchAllUsers, verifyUser, rejectUser, promoteToAdmin, demoteFromAdmin, promoteToTrusted, demoteFromTrusted } = useAuth();
   const { allCourses, loading: coursesLoading, addCourse, updateCourse, archiveCourse, restoreCourse, toggleVisibility } = useCourses();
-  const { contributions, studyNotes, adminApprove, adminReject, adminDelete, forceRegenerateStudyNote, incrementUpdateStudyNote, isAutoGenerating } = useContributions();
+  const { contributions, studyNotes, adminApprove, adminReject, adminDelete, forceRegenerateStudyNote, isAutoGenerating } = useContributions();
 
   // Lazy-load all profiles only when admin visits this page
   useEffect(() => { fetchAllUsers(); }, [fetchAllUsers]);
@@ -60,6 +60,11 @@ const AdminDashboard = () => {
   const [examDates, setExamDates] = useState<{ id: string; course_id: string; exam_date: string; exam_type: string; label: string | null }[]>([]);
   const [examForm, setExamForm] = useState({ courseId: '', examDate: '', examType: 'main', label: '' });
   const [examLoading, setExamLoading] = useState(false);
+
+  // Academic events
+  const [academicEvents, setAcademicEvents] = useState<{ id: string; title: string; description: string | null; event_type: string; start_date: string; end_date: string | null; year_levels: number[] | null }[]>([]);
+  const [evtForm, setEvtForm] = useState({ title: '', description: '', eventType: 'other', startDate: '', endDate: '', yearLevels: '' });
+  const [evtLoading, setEvtLoading] = useState(false);
 
   // Feedback
   const [feedbackItems, setFeedbackItems] = useState<{ id: string; category: string; title: string; description: string; status: string; page_url?: string; created_at: string; contact_email?: string; group_key?: string }[]>([]);
@@ -96,13 +101,28 @@ const AdminDashboard = () => {
     });
   }, [tab]);
 
-  // Load exam dates when tab opens
+  // Load exam dates when tab opens — auto-deletes expired ones first
   useEffect(() => {
     if (tab !== 'exam-dates') return;
     setExamLoading(true);
-    supabase.from('exam_dates').select('*').order('exam_date').then(({ data }) => {
-      if (data) setExamDates(data);
+    (async () => {
+      // Silently purge any exam dates that have already passed
+      const yesterday = new Date();
+      yesterday.setDate(yesterday.getDate() - 1);
+      await supabase.from('exam_dates').delete().lt('exam_date', yesterday.toISOString().split('T')[0]);
+      const { data } = await supabase.from('exam_dates').select('*').order('exam_date');
+      setExamDates(data ?? []);
       setExamLoading(false);
+    })();
+  }, [tab]);
+
+  // Load academic events when tab opens
+  useEffect(() => {
+    if (tab !== 'academic-events') return;
+    setEvtLoading(true);
+    supabase.from('academic_events').select('*').order('start_date').then(({ data }) => {
+      setAcademicEvents(data ?? []);
+      setEvtLoading(false);
     });
   }, [tab]);
 
@@ -156,6 +176,7 @@ const AdminDashboard = () => {
     { key: 'study-notes', label: 'Study Notes' },
     { key: 'topic-flags', label: 'Topic Flags' },
     { key: 'exam-dates', label: 'Exam Dates' },
+    { key: 'academic-events', label: 'Academic Calendar' },
     { key: 'feedback', label: 'Feedback', count: feedbackItems.filter(f => f.status === 'open').length || undefined },
     { key: 'diagnostics', label: 'Diagnostics', dot: log.errorCount > 0 },
   ];
@@ -202,6 +223,9 @@ const AdminDashboard = () => {
   // ── Exam date helpers ──────────────────────────────────────────────────────
   const handleAddExamDate = async () => {
     if (!examForm.courseId || !examForm.examDate) { toast.error('Course and date required'); return; }
+    // Block past dates
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    if (new Date(examForm.examDate) < today) { toast.error('Cannot set an exam date in the past'); return; }
     const { data, error } = await supabase.from('exam_dates').upsert(
       {
         course_id: examForm.courseId,
@@ -225,6 +249,35 @@ const AdminDashboard = () => {
     await supabase.from('exam_dates').delete().eq('id', id);
     setExamDates(prev => prev.filter(e => e.id !== id));
     toast.success('Exam date removed');
+  };
+
+  // ── Academic events helpers ────────────────────────────────────────────────
+  const handleAddAcademicEvent = async () => {
+    if (!evtForm.title || !evtForm.startDate) { toast.error('Title and start date required'); return; }
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    if (new Date(evtForm.startDate) < today) { toast.error('Start date cannot be in the past'); return; }
+    const yearLevels = evtForm.yearLevels
+      ? evtForm.yearLevels.split(',').map(s => parseInt(s.trim())).filter(n => !isNaN(n) && n >= 1 && n <= 4)
+      : [];
+    const { data, error } = await supabase.from('academic_events').insert({
+      title: evtForm.title,
+      description: evtForm.description || null,
+      event_type: evtForm.eventType,
+      start_date: evtForm.startDate,
+      end_date: evtForm.endDate || null,
+      year_levels: yearLevels.length > 0 ? yearLevels : null,
+      created_by: user.id,
+    }).select().single();
+    if (error) { toast.error('Failed to save event'); return; }
+    setAcademicEvents(prev => [...prev, data].sort((a, b) => a.start_date.localeCompare(b.start_date)));
+    toast.success('Academic event saved');
+    setEvtForm({ title: '', description: '', eventType: 'other', startDate: '', endDate: '', yearLevels: '' });
+  };
+
+  const deleteAcademicEvent = async (id: string) => {
+    await supabase.from('academic_events').delete().eq('id', id);
+    setAcademicEvents(prev => prev.filter(e => e.id !== id));
+    toast.success('Event removed');
   };
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -597,45 +650,10 @@ const AdminDashboard = () => {
                         ? <span className="text-xs text-primary ml-2">Generated {new Date(note.generatedAt).toLocaleDateString()}</span>
                         : <span className="text-xs text-muted-foreground ml-2">Not generated</span>}
                     </div>
-
-                    {/* ── Button group ── */}
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {note ? (
-                        <>
-                          {/* Update — incremental, only when new contributions exist */}
-                          {(() => {
-                            const included = new Set(note.includedContribIds ?? []);
-                            const hasNew = approved.some(x => !included.has(x.id));
-                            return hasNew ? (
-                              <button
-                                onClick={() => incrementUpdateStudyNote(c.id)}
-                                disabled={isAutoGenerating}
-                                title={`Add ${approved.filter(x => !included.has(x.id)).length} new contribution(s) to the note`}
-                                className="text-xs px-3 py-1.5 rounded-lg bg-green-500/10 text-green-400 hover:bg-green-500/20 disabled:opacity-50 min-h-[34px]">
-                                {isAutoGenerating ? 'Updating…' : `↑ Update (${approved.filter(x => !included.has(x.id)).length} new)`}
-                              </button>
-                            ) : (
-                              <span className="text-xs text-green-400/70 px-2">✓ Up to date</span>
-                            );
-                          })()}
-                          {/* Full regenerate — always available */}
-                          <button
-                            onClick={() => forceRegenerateStudyNote(c.id)}
-                            disabled={isAutoGenerating}
-                            title="Rewrite the entire note from scratch using all contributions"
-                            className="text-xs px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 disabled:opacity-50 min-h-[34px]">
-                            {isAutoGenerating ? 'Generating…' : '⟳ Full Regenerate'}
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          onClick={() => forceRegenerateStudyNote(c.id)}
-                          disabled={isAutoGenerating}
-                          className="text-xs px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 disabled:opacity-50 min-h-[34px]">
-                          {isAutoGenerating ? 'Generating…' : '⟳ Generate'}
-                        </button>
-                      )}
-                    </div>
+                    <button onClick={() => forceRegenerateStudyNote(c.id)} disabled={isAutoGenerating}
+                      className="text-xs px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 disabled:opacity-50 min-h-[34px]">
+                      {isAutoGenerating ? 'Generating...' : '⟳ Generate'}
+                    </button>
                   </div>
 
                   {/* Extraction status bar — only shown when there are approved contributions */}
@@ -719,7 +737,7 @@ const AdminDashboard = () => {
                   <option value="">Select course...</option>
                   {activeCourses.map(c => <option key={c.id} value={c.id}>{c.code} — {c.title}</option>)}
                 </select>
-                <input type="date" value={examForm.examDate} onChange={e => setExamForm(p => ({ ...p, examDate: e.target.value }))} className="px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground focus:border-primary focus:outline-none" />
+                <input type="date" value={examForm.examDate} min={new Date().toISOString().split('T')[0]} onChange={e => setExamForm(p => ({ ...p, examDate: e.target.value }))} className="px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground focus:border-primary focus:outline-none" />
                 <select value={examForm.examType} onChange={e => setExamForm(p => ({ ...p, examType: e.target.value }))} className="px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground">
                   <option value="main">Main Exam</option>
                   <option value="test">Mid-semester Test</option>
@@ -753,6 +771,118 @@ const AdminDashboard = () => {
                             </p>
                           </div>
                           <button onClick={() => deleteExamDate(e.id)} className="text-xs px-2.5 py-1.5 rounded-lg border border-destructive/40 text-destructive hover:bg-destructive/10 transition-colors min-h-[34px]">Remove</button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+          </div>
+        )}
+
+        {/* ── Academic Calendar ─────────────────────────────────────────────── */}
+        {tab === 'academic-events' && (
+          <div>
+            <div className="card-cyber p-5 mb-6">
+              <div className="flex items-center gap-2 mb-4">
+                <h3 className="font-semibold text-foreground">Add Academic Event</h3>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+                <input
+                  value={evtForm.title}
+                  onChange={e => setEvtForm(p => ({ ...p, title: e.target.value }))}
+                  placeholder="Event title (e.g. Mid-semester Break)"
+                  className="px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground focus:border-primary focus:outline-none sm:col-span-2"
+                />
+                <select
+                  value={evtForm.eventType}
+                  onChange={e => setEvtForm(p => ({ ...p, eventType: e.target.value }))}
+                  className="px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground focus:border-primary focus:outline-none"
+                >
+                  <option value="semester_start">Semester Start</option>
+                  <option value="semester_end">Semester End</option>
+                  <option value="exam_period">Exam Period</option>
+                  <option value="break">Break / Holiday</option>
+                  <option value="holiday">Public Holiday</option>
+                  <option value="registration">Course Registration</option>
+                  <option value="timetable">Timetable Release</option>
+                  <option value="other">Other</option>
+                </select>
+                <input
+                  value={evtForm.yearLevels}
+                  onChange={e => setEvtForm(p => ({ ...p, yearLevels: e.target.value }))}
+                  placeholder="Year levels (e.g. 1,2,3 — blank = all)"
+                  className="px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground focus:border-primary focus:outline-none"
+                />
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs text-muted-foreground ml-1">Start date</label>
+                  <input
+                    type="date"
+                    value={evtForm.startDate}
+                    min={new Date().toISOString().split('T')[0]}
+                    onChange={e => setEvtForm(p => ({ ...p, startDate: e.target.value }))}
+                    className="px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground focus:border-primary focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs text-muted-foreground ml-1">End date (optional)</label>
+                  <input
+                    type="date"
+                    value={evtForm.endDate}
+                    min={evtForm.startDate || new Date().toISOString().split('T')[0]}
+                    onChange={e => setEvtForm(p => ({ ...p, endDate: e.target.value }))}
+                    className="px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground focus:border-primary focus:outline-none"
+                  />
+                </div>
+                <textarea
+                  value={evtForm.description}
+                  onChange={e => setEvtForm(p => ({ ...p, description: e.target.value }))}
+                  placeholder="Description (optional)"
+                  rows={2}
+                  className="px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground focus:border-primary focus:outline-none sm:col-span-2 resize-none"
+                />
+              </div>
+              <button
+                onClick={handleAddAcademicEvent}
+                className="px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-medium min-h-[40px] hover:bg-primary/90 transition-colors"
+              >
+                Save Event
+              </button>
+            </div>
+
+            {evtLoading
+              ? <p className="text-muted-foreground text-sm animate-pulse">Loading…</p>
+              : academicEvents.length === 0
+                ? <p className="text-muted-foreground text-sm">No academic events set yet.</p>
+                : (
+                  <div className="space-y-3">
+                    {academicEvents.map(ev => {
+                      const isPast = new Date(ev.start_date) < new Date();
+                      return (
+                        <div key={ev.id} className={`card-cyber p-4 flex items-start justify-between gap-3 ${isPast ? 'opacity-50' : ''}`}>
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap mb-0.5">
+                              <span className="text-xs text-primary font-medium capitalize">{ev.event_type.replace(/_/g, ' ')}</span>
+                              {ev.year_levels?.length ? (
+                                <span className="text-xs text-muted-foreground">· {ev.year_levels.map(y => `Year ${y}`).join(', ')}</span>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">· All levels</span>
+                              )}
+                            </div>
+                            <p className="text-sm font-medium text-foreground">{ev.title}</p>
+                            {ev.description && <p className="text-xs text-muted-foreground mt-0.5">{ev.description}</p>}
+                            <p className="text-xs text-muted-foreground mt-0.5">
+                              {ev.end_date && ev.end_date !== ev.start_date
+                                ? `${new Date(ev.start_date).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' })} — ${new Date(ev.end_date).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' })}`
+                                : new Date(ev.start_date).toLocaleDateString('en-NG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                              {isPast && ' · Past'}
+                            </p>
+                          </div>
+                          <button
+                            onClick={() => deleteAcademicEvent(ev.id)}
+                            className="text-xs px-2.5 py-1.5 rounded-lg border border-destructive/40 text-destructive hover:bg-destructive/10 transition-colors min-h-[34px] flex-shrink-0"
+                          >
+                            Remove
+                          </button>
                         </div>
                       );
                     })}
