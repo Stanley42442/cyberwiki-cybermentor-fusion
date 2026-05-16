@@ -35,6 +35,7 @@ const Header = () => {
   const navLinks = [
     { to: "/", label: "Home" },
     { to: "/browse", label: "Browse" },
+    { to: "/session", label: "Session" },
     { to: "/search", label: "Search", icon: <Search className="h-3.5 w-3.5" /> },
     { to: "/tutor", label: "AI Tutor", icon: <Brain className="h-3.5 w-3.5" />, highlight: true },
     { to: "/issues", label: "Issues" },
