@@ -220,7 +220,7 @@ Deno.serve(async (req) => {
 
           // For incremental: first send a header event so client can show progress
           if (isIncremental) {
-            controller.enqueue(sse({ type: 'incremental_start', existingNote }));
+            // Incremental mode: client already has existingNote — just stream the delta tokens
           }
 
           // Stream Gemini tokens
@@ -267,7 +267,7 @@ Deno.serve(async (req) => {
             topicsExtracted,
             warnings,
             includedContribIds: allIncludedIds,
-            finalNote: isIncremental ? finalNote : undefined, // only send back for incremental (client needs full note)
+            // finalNote intentionally omitted — client reconstructs it from streamed tokens // only send back for incremental (client needs full note)
           }));
         } catch (e) {
           console.error('[gen-note] stream error:', e);

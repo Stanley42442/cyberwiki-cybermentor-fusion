@@ -178,7 +178,13 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
     if (!changedCourseId || !updated[changedCourseId]) return;
     const note = updated[changedCourseId];
     await supabase.from('study_notes').upsert(
-      { course_id: changedCourseId, content: note.content, source_count: note.sourceCount, generated_at: note.generatedAt },
+      {
+        course_id: changedCourseId,
+        content: note.content,
+        source_count: note.sourceCount,
+        generated_at: note.generatedAt,
+        included_contribution_ids: note.includedContribIds ?? [],
+      },
       { onConflict: 'course_id' }
     );
   }, []);
@@ -606,7 +612,6 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
       const decoder = new TextDecoder();
       let deltaNote = '';
       let generatedAt = '';
-      let finalNote = existingNote.content;
       let includedContribIds: string[] = [...alreadyIncluded];
       let done = false;
 
@@ -624,7 +629,6 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
             } else if (event.type === 'done') {
               generatedAt = event.generatedAt;
               includedContribIds = event.includedContribIds ?? includedContribIds;
-              if (event.finalNote) finalNote = event.finalNote;
               done = true;
               if (event.warnings?.length > 0) {
                 event.warnings.forEach((w: string) => toast.warning(w, { duration: 8000 }));
@@ -639,6 +643,17 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
           }
         }
       }
+
+      // Build the merged note on the client — avoids JSON parsing issues
+      // that occur when finalNote (which may contain code blocks, quotes etc.)
+      // is serialised inside an SSE event.
+      const displayDate = new Date(generatedAt || Date.now()).toLocaleDateString('en-NG', {
+        day: 'numeric', month: 'long', year: 'numeric',
+      });
+      const separator = `\n\n${'═'.repeat(72)}\nSUPPLEMENTARY CONTENT — Updated ${displayDate}\nNew material from: ${newContribs.map(c => c.title).join(', ')}\n${'═'.repeat(72)}\n\n`;
+      const finalNote = deltaNote.trim()
+        ? existingNote.content + separator + deltaNote
+        : existingNote.content;
 
       const approved = contributions.filter(c => c.courseId === courseId && c.status === 'admin_approved');
       const newNotes = {
