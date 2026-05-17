@@ -17,6 +17,80 @@ function slugify(t: string) {
   return t.toLowerCase().replace(/[^a-z0-9\s-]/g, '').replace(/\s+/g, '-').replace(/-+/g, '-').trim();
 }
 
+// ── Chapter boundary detector ─────────────────────────────────────────────────
+// For large documents we split at a natural chapter boundary near the midpoint
+// so each half gets its own full 8192-token output budget.
+// This doubles the total output from ~6,000 words to ~12,000 words.
+function findSplitPoint(content: string): number {
+  const mid = Math.floor(content.length / 2);
+
+  // Walk forward from midpoint looking for a clear chapter/section boundary
+  const after = content.slice(mid);
+  const boundary = after.search(
+    /\n={20,}\n|(?:\n|^)(?:Chapter|CHAPTER)\s+\d+|\n\d+\.\s+[A-Z]/
+  );
+  if (boundary !== -1 && boundary < content.length * 0.35) {
+    return mid + boundary;
+  }
+
+  // Fall back to the nearest double-newline paragraph break
+  const paraBreak = after.indexOf('\n\n');
+  return paraBreak !== -1 ? mid + paraBreak : mid;
+}
+
+// ── Single Gemini streaming call ──────────────────────────────────────────────
+async function* streamOneCall(
+  key: string,
+  system: string,
+  prompt: string,
+  maxTokens: number
+): AsyncGenerator<string> {
+  const MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
+  for (const modelId of MODELS) {
+    try {
+      const r = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:streamGenerateContent?key=${key}&alt=sse`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: system }] },
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { maxOutputTokens: maxTokens, temperature: 0.1 },
+          }),
+        }
+      );
+      if (!r.ok) throw new Error(`${modelId} HTTP ${r.status}: ${await r.text()}`);
+      if (!r.body) throw new Error(`${modelId} returned no stream`);
+
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let yielded = false;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          for (const line of dec.decode(value, { stream: true }).split('\n')) {
+            if (!line.startsWith('data: ')) continue;
+            const raw = line.slice(6).trim();
+            if (!raw || raw === '[DONE]') continue;
+            try {
+              const text = JSON.parse(raw)?.candidates?.[0]?.content?.parts?.[0]?.text;
+              if (text) { yield text; yielded = true; }
+            } catch { /* skip malformed SSE line */ }
+          }
+        }
+        if (yielded) return; // success — don't try next model
+      } finally {
+        reader.releaseLock();
+      }
+    } catch (e) {
+      console.error(`[gen-note] ${modelId} failed:`, (e as Error).message);
+    }
+  }
+  throw new Error('All models failed');
+}
+
 // ── Gemini streaming ──────────────────────────────────────────────────────────
 async function* streamSynthesis(
   key: string,
@@ -29,110 +103,79 @@ async function* streamSynthesis(
   hasSingleStudyNote: boolean
 ): AsyncGenerator<string> {
 
-  // ── System instruction ────────────────────────────────────────────────────
-  // Preservative: explicitly forbid summarising tables, code blocks, chapters.
-  // This fixes the "7 chapters → 5 chapters" lossy compression problem.
   const SYSTEM = `You are a world-class academic textbook author writing for Nigerian university students at the University of Port Harcourt preparing for high-stakes exams.
 
+STRICT OUTPUT RULE: Start your response immediately with the Course Title. Do NOT include any introductory remarks, acknowledgments, confirmations, checklists, repetitions of these instructions, or internal reasoning steps. Do NOT "think out loud." Do NOT write a plan before writing the notes.
+
 CRITICAL PRESERVATION RULES — you MUST follow these exactly:
-1. Do NOT merge, combine, or drop any chapters or major sections from the source material. Preserve every numbered chapter and section heading.
+1. Do NOT merge, combine, or drop any chapters or major sections. Preserve every numbered chapter and section heading.
 2. Recreate every table completely — do not convert a table into a bulleted list. Keep all rows and columns.
 3. Copy all code blocks and scripts exactly as written — do not paraphrase or summarise them.
-4. Do not omit specific tool names, parameter values, function names, or Nigerian-specific references (NDPR, Cybercrimes Act, NCC, etc.).
-5. After each major section, add an EXAM TIP that highlights the most likely exam question from that section.
+4. Do not omit specific tool names, parameter values, functions, or Nigerian references (NDPR, Cybercrimes Act, NCC, etc.).
+5. After each major section, add an EXAM TIP highlighting the most likely exam question.
 6. Use ALL CAPS for major section headings. Use numbered sub-sections (1.1, 1.2 etc.).
 7. Plain text only — no markdown symbols (#, **, *, backticks).
 
 Your writing is thorough, clear, and exam-focused.`;
 
-  const prompt = isIncremental
-    ? `Write a focused supplementary study note for "${courseCode} — ${courseTitle}" at UNIPORT covering ONLY the new material from these recently added contributions.
+  const makeFullPrompt = (content: string, partLabel?: string) => {
+    const partNote = partLabel === 'second part'
+      ? `\nIMPORTANT: Generate ONLY the chapters found in this second part of the material. Do NOT repeat any content from earlier chapters. Begin immediately with the next chapter heading.\n`
+      : partLabel === 'first part'
+      ? `\nIMPORTANT: Generate ONLY the chapters found in this first part of the material. Do NOT add chapters not present below.\n`
+      : '';
+    return `Write comprehensive, textbook-quality study notes for "${courseCode} — ${courseTitle}" at UNIPORT, Nigeria.
+
+Course Description: ${courseDescription || 'Not provided'}
+${partNote}
+SOURCE MATERIAL:
+${content}
+
+Generate the study notes now. Begin immediately with the ${partLabel === 'second part' ? 'next chapter heading.' : 'course title and first chapter heading.'} Cover every topic in the provided material. A student must be able to pass their exam from these notes alone.`;
+  };
+
+  if (isIncremental) {
+    yield* streamOneCall(key, SYSTEM, `Write a focused supplementary study note for "${courseCode} — ${courseTitle}" at UNIPORT covering ONLY the new material from these recently added contributions.
 
 Course Description: ${courseDescription || 'Not provided'}
 
 NEW CONTRIBUTION CONTENT:
 ${allExtractions}
 
-Rules: Same preservation rules as above. Do not repeat content already covered. End with a KEY POINTS SUMMARY.`
+Generate the supplementary content now. Begin immediately with the supplementary section heading. Apply the same formatting and preservation standards. Do not repeat content already covered. End with a KEY POINTS SUMMARY.`, 4096);
+    return;
+  }
 
-    : hasPastQuestions
-    ? `You are examining past exam and test questions for "${courseCode} — ${courseTitle}" at UNIPORT. Your task is NOT to list the questions — instead, write a comprehensive study guide by explaining and providing thorough answers to each topic these questions cover.
+  if (hasPastQuestions) {
+    yield* streamOneCall(key, SYSTEM, `Generate a comprehensive study guide for "${courseCode} — ${courseTitle}" at UNIPORT by explaining and providing thorough model answers for each topic these exam questions cover.
 
 Course Description: ${courseDescription || 'Not provided'}
 
 EXAM QUESTIONS AND MATERIAL:
 ${allExtractions}
 
-For each question or topic area:
-1. Explain the concept thoroughly as if teaching it for the first time.
-2. Provide the model answer a student should give.
-3. Give a Nigerian/African real-world example.
-4. Add an EXAM TIP highlighting common mistakes students make.
-
-End with a KEY POINTS SUMMARY of all topics covered.`
-
-    : `Write a comprehensive, textbook-quality study note for "${courseCode} — ${courseTitle}" at UNIPORT, Nigeria.
-
-Course Description: ${courseDescription || 'Not provided'}
-
-SOURCE MATERIAL FROM STUDENT CONTRIBUTIONS:
-${allExtractions}
-
-Follow the CRITICAL PRESERVATION RULES in your system instructions exactly. Cover EVERY topic. A student must be able to pass their exam from this note alone. End with a KEY POINTS SUMMARY.`;
-
-  // ── Model chain for generation ────────────────────────────────────────────
-  // gemma-4-31b-it: confirmed working, high quality, 1500/day
-  // gemini-3.1-flash-lite: fallback, 500/day
-  const MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
-  const MAX_TOKENS = isIncremental ? 4096 : 8192;
-
-  for (const modelId of MODELS) {
-    try {
-      const r = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:streamGenerateContent?key=${key}&alt=sse`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            system_instruction: { parts: [{ text: SYSTEM }] },
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            generationConfig: {
-              maxOutputTokens: MAX_TOKENS,
-              temperature: 0.1,   // Low temperature = preserves structure, less "creative" loss
-            },
-          }),
-        }
-      );
-      if (!r.ok) throw new Error(`${modelId} HTTP ${r.status}: ${await r.text()}`);
-      if (!r.body) throw new Error(`${modelId} returned no stream`);
-
-      const reader = r.body.getReader();
-      const decoder = new TextDecoder();
-      let yielded = false;
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          for (const line of decoder.decode(value, { stream: true }).split('\n')) {
-            if (!line.startsWith('data: ')) continue;
-            const raw = line.slice(6).trim();
-            if (!raw || raw === '[DONE]') continue;
-            try {
-              const text = JSON.parse(raw)?.candidates?.[0]?.content?.parts?.[0]?.text;
-              if (text) { yield text; yielded = true; }
-            } catch { /* skip malformed line */ }
-          }
-        }
-        if (yielded) return; // success — don't try fallback
-      } finally {
-        reader.releaseLock();
-      }
-    } catch (e) {
-      console.error(`[gen-note] ${modelId} failed:`, (e as Error).message);
-      // fall through to next model
-    }
+Generate the study guide now. Begin immediately with the course title. For each topic: explain the concept thoroughly, provide the model answer, give a Nigerian real-world example, and add an EXAM TIP on common mistakes. End with a KEY POINTS SUMMARY.`, 8192);
+    return;
   }
-  throw new Error('All models failed to generate study note');
+
+  // ── Full generation: 2-pass chunking for large documents ─────────────────
+  // Each pass gets its own 8192-token budget (~6,000 words).
+  // Two passes = ~12,000 words — enough for a 7-chapter technical document.
+  // Observed timing: 7-18s per call, so two sequential calls comfortably fit
+  // within Supabase free tier's ~50s wall-clock limit.
+  const CHUNK_THRESHOLD = 35_000;
+
+  if (allExtractions.length > CHUNK_THRESHOLD) {
+    const split = findSplitPoint(allExtractions);
+    const part1 = allExtractions.slice(0, split).trim();
+    const part2 = allExtractions.slice(split).trim();
+    console.log(`[gen-note] 2-pass: ${allExtractions.length} chars → ${part1.length} + ${part2.length}`);
+    yield* streamOneCall(key, SYSTEM, makeFullPrompt(part1, 'first part'), 8192);
+    yield '\n\n';
+    yield* streamOneCall(key, SYSTEM, makeFullPrompt(part2, 'second part'), 8192);
+  } else {
+    yield* streamOneCall(key, SYSTEM, makeFullPrompt(allExtractions), 8192);
+  }
 }
 
 // ── Gemini non-streaming (topics only) ───────────────────────────────────────
@@ -223,7 +266,12 @@ Deno.serve(async (req) => {
     // study_note, use its content directly — no AI generation needed.
     // This avoids the "summary of a summary" quality loss entirely.
     if (!isIncremental && contribs.length === 1 && contribs[0].contribution_type === 'study_note') {
-      const directContent = (contribs[0].raw_extractions as string) || (contribs[0].content as string) || '';
+      const directContent = contribs[0].contribution_type === 'study_note'
+        // For study guides: always use the original raw content — NOT raw_extractions
+        // which has already been compressed by extract-concepts, losing tables/code.
+        ? ((contribs[0].content as string)?.trim() || (contribs[0].raw_extractions as string) || '')
+        // For other types: prefer the extracted/processed version
+        : ((contribs[0].raw_extractions as string) || (contribs[0].content as string) || '');
       if (directContent.trim()) {
         const generatedAt = new Date().toISOString();
         const { error: saveErr } = await sb.from('study_notes').upsert(
