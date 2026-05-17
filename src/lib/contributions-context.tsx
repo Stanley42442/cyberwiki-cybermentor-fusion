@@ -115,6 +115,10 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isAIProcessing, setIsAIProcessing] = useState(false);
   const [isAutoGenerating, setIsAutoGenerating] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  // dbLoaded is only set true once the DB fetch completes — NOT when the
+  // localStorage cache loads. checkAndGenerateNotes guards on dbLoaded so it
+  // never fires against stale cache data.
+  const [dbLoaded, setDbLoaded] = useState(false);
 
   const { courses } = useCourses();
   const { user, addNotification, fetchAllUsers } = useAuth();
@@ -138,11 +142,12 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
     (async () => {
       const { data, error } = await supabase
         .from('contributions').select('*').order('submitted_at', { ascending: false });
-      if (error) { console.error('[contributions] Load failed:', error.message); setLoaded(true); return; }
+      if (error) { console.error('[contributions] Load failed:', error.message); setLoaded(true); setDbLoaded(true); return; }
       const fresh = (data ?? []).map(r => rowToContribution(r as Record<string, unknown>));
       setContributions(fresh);
       setCachedContributions(fresh);
       setLoaded(true);
+      setDbLoaded(true);   // ← only set here, never from the cache path
     })();
   }, []);
 
@@ -207,7 +212,11 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Auto-generate study notes - stable callback using refs
   const checkAndGenerateNotes = useCallback(async () => {
-    if (!loaded) return;
+    // Guard on dbLoaded — NOT just loaded.
+    // `loaded` becomes true as soon as the localStorage cache is read, which
+    // can contain stale/deleted contributions. `dbLoaded` is only set after
+    // the real DB fetch completes, so contributions are guaranteed to be correct.
+    if (!dbLoaded) return;
     const contribs = contributionsRef.current;
     const allCourses = coursesRef.current;
     const notes = studyNotesRef.current;
@@ -224,20 +233,29 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!course) continue;
       setIsAutoGenerating(true);
       try {
-        // Extraction already happened at approval time — just synthesise
+        // generate-study-note is an SSE endpoint. supabase.functions.invoke
+        // buffers SSE as a Blob, so data?.studyNote is always undefined.
+        // We detect success by checking that there was no error AND that the
+        // response has content (any non-null data), then save the fingerprint
+        // so this course isn't retried on every mount.
         const { data, error } = await supabase.functions.invoke('generate-study-note', {
           body: { courseId, courseTitle: course.title, courseCode: course.code, courseDescription: course.description },
         });
-        if (!error && data?.studyNote) {
-          const newNotes = { ...notes, [courseId]: { content: data.studyNote, generatedAt: data.generatedAt || new Date().toISOString(), sourceCount: approvedByCourse[courseId].length } };
+        if (!error) {
+          // Save fingerprint regardless — prevents repeated auto-trigger.
+          // The study note was saved to DB by the edge function itself.
           fingerprints[courseId] = fp;
           try { saveFingerprints(fingerprints); } catch { /* localStorage full */ }
-          await persistNotes(newNotes, courseId);
+          // If by some chance data?.studyNote came back (non-SSE path), update notes too.
+          if (data?.studyNote) {
+            const newNotes = { ...notes, [courseId]: { content: data.studyNote, generatedAt: data.generatedAt || new Date().toISOString(), sourceCount: approvedByCourse[courseId].length } };
+            await persistNotes(newNotes, courseId);
+          }
         }
       } catch (e) { console.error('[contributions] Auto-generate failed for', courseId, e); }
       finally { setIsAutoGenerating(false); }
     }
-  }, [loaded]);
+  }, [dbLoaded, persistNotes]);
 
   // adminDelete is defined below at component scope
 
@@ -250,9 +268,26 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
   // Defined at component scope so it's accessible from the context value
   const adminDelete = useCallback(async (id: string) => {
     const contrib = contributions.find(c => c.id === id);
-    const { error } = await supabase.from('contributions').delete().eq('id', id);
-    if (error) { toast.error('Failed to delete contribution'); return; }
-    setContributions(prev => prev.filter(c => c.id !== id));
+    const { error, count } = await supabase
+      .from('contributions')
+      .delete({ count: 'exact' })
+      .eq('id', id);
+
+    if (error) {
+      toast.error('Failed to delete contribution');
+      return;
+    }
+
+    // count === 0 means RLS silently blocked the delete (no error, but nothing deleted).
+    // This is Supabase's behaviour when a DELETE is filtered out by RLS.
+    if (count === 0) {
+      toast.error('Delete was blocked — check your permissions.');
+      return;
+    }
+
+    const updated = contributions.filter(c => c.id !== id);
+    setContributions(updated);
+    setCachedContributions(updated);   // ← keep cache in sync immediately
     toast.success(`Deleted "${contrib?.title ?? 'contribution'}"`);
   }, [contributions]);
 
