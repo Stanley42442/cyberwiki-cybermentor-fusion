@@ -67,24 +67,33 @@ Deno.serve(async (req) => {
     const structure = extractHeadings(note);
     const context = structure.trim().length > 100 ? structure : note.slice(0, 4000);
 
-    // Call Gemini (non-streaming — this is a fast, small call)
-    const r = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${KEY}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          system_instruction: { parts: [{ text: 'Return only a valid JSON array. No markdown, no fences, no explanation.' }] },
-          contents: [{
-            role: 'user',
-            parts: [{ text: `Extract the main study topics from this course outline/structure. Return ONLY a raw JSON array:\n[{"name":"Topic Name","slug":"topic-name","description":"One sentence.","order":1,"source_section":"Exact heading from outline"}]\n\nRules:\n- 5-20 topics covering ALL chapters, not just the first one\n- slug must be URL-safe (lowercase, hyphens only)\n- source_section must be the exact heading text as it appears in the outline\n- description is one exam-focused sentence\n\nOUTLINE:\n${context}` }],
-          }],
-          generationConfig: { maxOutputTokens: 800, temperature: 0.1 },
-        }),
+    // Call Gemini — gemma-4-31b-it primary (1500/day), gemini-3.1-flash-lite fallback (500/day)
+    const TOPIC_MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
+    const PROMPT = `Extract the main study topics from this course outline/structure. Return ONLY a raw JSON array:\n[{"name":"Topic Name","slug":"topic-name","description":"One sentence.","order":1,"source_section":"Exact heading from outline"}]\n\nRules:\n- 5-20 topics covering ALL chapters, not just the first one\n- slug must be URL-safe (lowercase, hyphens only)\n- source_section must be the exact heading text as it appears in the outline\n- description is one exam-focused sentence\n\nOUTLINE:\n${context}`;
+
+    let raw = '';
+    for (const modelId of TOPIC_MODELS) {
+      try {
+        const r = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${KEY}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              system_instruction: { parts: [{ text: 'Return only a valid JSON array. No markdown, no fences, no explanation.' }] },
+              contents: [{ role: 'user', parts: [{ text: PROMPT }] }],
+              generationConfig: { maxOutputTokens: 800, temperature: 0.1 },
+            }),
+          }
+        );
+        if (!r.ok) { console.warn(`[extract-topics] ${modelId} HTTP ${r.status}`); continue; }
+        raw = (await r.json())?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+        if (raw) break;
+      } catch (e) {
+        console.warn(`[extract-topics] ${modelId} threw:`, (e as Error).message);
       }
-    );
-    if (!r.ok) throw new Error(`Gemini ${r.status}: ${await r.text()}`);
-    const raw = (await r.json())?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+    }
+    if (!raw) throw new Error('All models returned empty — check API quotas');
 
     const match = raw.match(/\[[\s\S]*\]/);
     if (!match) return new Response(JSON.stringify({ error: 'Gemini returned no JSON', raw }), { status: 500, headers: cors });
