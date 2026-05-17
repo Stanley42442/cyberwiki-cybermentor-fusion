@@ -1,12 +1,16 @@
 // src/lib/extract-document-text.ts
 // Browser-side text extraction — fully self-hosted, no CDN calls.
 //
-// Extracts the FULL document text with no character cap.
-// The edge function handles chunking — the client's job is just to
-// get every word out of the file and send it as the contribution content.
+// Extracts the FULL document text with formatting preserved where possible.
 //
 // PDF  — pdfjs-dist (npm). Worker served from same Vercel deployment.
-// DOCX — mammoth (npm). Bundled by Vite.
+// DOCX — mammoth (npm). Uses convertToHtml to preserve tables and structure,
+//        then converts the HTML to clean plain text with markdown-style tables
+//        so that study_note contributions match the original document as closely
+//        as possible.
+//
+// The safety cap (500,000 chars) only exists to prevent tab memory exhaustion
+// on truly enormous files. No student contribution will hit it.
 
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -14,9 +18,6 @@ import mammoth from 'mammoth';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-// Safety cap — 500,000 chars (~100,000 words, ~200 pages of dense text).
-// Virtually no student contribution will hit this. It only exists to prevent
-// the browser tab from running out of memory on a truly enormous file.
 const SAFETY_CAP = 500_000;
 
 /**
@@ -53,7 +54,6 @@ async function extractPdf(file: File): Promise<string> {
       .trim();
     if (text) parts.push(text);
 
-    // Stop only if we hit the safety cap
     if (parts.join('\n\n').length >= SAFETY_CAP) {
       parts.push(`\n[Safety cap reached — extracted ${i} of ${totalPages} pages]`);
       break;
@@ -64,9 +64,126 @@ async function extractPdf(file: File): Promise<string> {
 }
 
 // ── DOCX ──────────────────────────────────────────────────────────────────────
+// Uses convertToHtml (not extractRawText) so that tables, headings, bold text,
+// and code-like content are preserved in the HTML, which we then convert to
+// a clean plain-text representation that matches the original document's
+// structure rather than just dumping all the words in order.
 async function extractDocx(file: File): Promise<string> {
   const arrayBuffer = await file.arrayBuffer();
-  const result = await mammoth.extractRawText({ arrayBuffer });
-  const text = result.value.replace(/\n{3,}/g, '\n\n').trim();
+
+  // mammoth.convertToHtml preserves structure (tables, headings, lists)
+  const result = await mammoth.convertToHtml({ arrayBuffer });
+  const html = result.value;
+
+  const text = htmlToPlainText(html).trim();
   return text.length > SAFETY_CAP ? text.slice(0, SAFETY_CAP) + '\n[Safety cap reached]' : text;
+}
+
+// ── HTML → Plain text converter ───────────────────────────────────────────────
+// Converts mammoth HTML to clean plain text, preserving:
+//   - Table structure as pipe-delimited rows (Dimension | Col1 | Col2)
+//   - Headings as UPPERCASE lines (matching the study note format)
+//   - Ordered/unordered lists with proper indent
+//   - Paragraphs separated by blank lines
+//   - Bold terms kept as-is (no markdown ** symbols)
+function htmlToPlainText(html: string): string {
+  // We parse the HTML manually using a series of transformations.
+  // DOMParser is available in browser context.
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(html, 'text/html');
+
+  function processNode(node: Node, depth = 0): string {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return node.textContent ?? '';
+    }
+
+    if (node.nodeType !== Node.ELEMENT_NODE) return '';
+
+    const el = node as Element;
+    const tag = el.tagName.toLowerCase();
+    const children = Array.from(el.childNodes);
+
+    // ── Tables ─────────────────────────────────────────────────────────────
+    if (tag === 'table') {
+      const rows: string[][] = [];
+      el.querySelectorAll('tr').forEach(tr => {
+        const cells = Array.from(tr.querySelectorAll('td, th')).map(td =>
+          td.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+        );
+        if (cells.length) rows.push(cells);
+      });
+
+      if (!rows.length) return '';
+
+      // Compute column widths for alignment
+      const colCount = Math.max(...rows.map(r => r.length));
+      const widths: number[] = Array(colCount).fill(0);
+      rows.forEach(row => {
+        row.forEach((cell, i) => { widths[i] = Math.max(widths[i] ?? 0, cell.length); });
+      });
+
+      const formatRow = (row: string[]) =>
+        '| ' + row.map((cell, i) => cell.padEnd(widths[i] ?? 0)).join(' | ') + ' |';
+
+      const headerSep = '| ' + widths.map(w => '-'.repeat(w)).join(' | ') + ' |';
+
+      const lines: string[] = [];
+      lines.push(formatRow(rows[0]));
+      lines.push(headerSep);
+      rows.slice(1).forEach(row => lines.push(formatRow(row)));
+      return '\n' + lines.join('\n') + '\n';
+    }
+
+    if (tag === 'tr' || tag === 'td' || tag === 'th') return ''; // handled by table
+
+    // ── Headings ────────────────────────────────────────────────────────────
+    if (/^h[1-3]$/.test(tag)) {
+      const text = el.textContent?.trim() ?? '';
+      return '\n\n' + (tag === 'h1' ? text.toUpperCase() : text) + '\n';
+    }
+    if (/^h[4-6]$/.test(tag)) {
+      const text = el.textContent?.trim() ?? '';
+      return '\n' + text + '\n';
+    }
+
+    // ── Paragraphs ──────────────────────────────────────────────────────────
+    if (tag === 'p') {
+      const inner = children.map(c => processNode(c, depth)).join('');
+      return inner.trim() ? '\n' + inner.trim() + '\n' : '';
+    }
+
+    // ── Lists ───────────────────────────────────────────────────────────────
+    if (tag === 'ul' || tag === 'ol') {
+      return '\n' + children.map((c, i) => {
+        if ((c as Element).tagName?.toLowerCase() !== 'li') return '';
+        const content = processNode(c, depth + 1).trim();
+        const bullet = tag === 'ol' ? `${i + 1}. ` : '- ';
+        return '  '.repeat(depth) + bullet + content;
+      }).filter(Boolean).join('\n') + '\n';
+    }
+
+    if (tag === 'li') {
+      return children.map(c => processNode(c, depth)).join('');
+    }
+
+    // ── Inline ──────────────────────────────────────────────────────────────
+    if (tag === 'br') return '\n';
+    if (tag === 'strong' || tag === 'b') {
+      return children.map(c => processNode(c, depth)).join('');
+    }
+    if (tag === 'em' || tag === 'i') {
+      return children.map(c => processNode(c, depth)).join('');
+    }
+    if (tag === 'code' || tag === 'pre') {
+      return el.textContent ?? '';
+    }
+
+    // Default: recurse into children
+    return children.map(c => processNode(c, depth)).join('');
+  }
+
+  const raw = processNode(doc.body);
+
+  // Clean up: collapse 3+ consecutive blank lines to 2
+  return raw.replace(/\n{3,}/g, '\n\n').trim();
 }

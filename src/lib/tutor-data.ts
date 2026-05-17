@@ -199,6 +199,7 @@ export interface TopicItem {
   diff: number;
   thmUrl?: string;
   isAILiteracy?: boolean;  // marks topics loaded from ai_literacy_topics table
+  source_section?: string; // heading in the study note where this topic lives (DB topics only)
 }
 
 export interface Domain {
