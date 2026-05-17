@@ -257,7 +257,7 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [contributions]);
 
   const submitContribution = async (contrib: Omit<Contribution, 'id' | 'status' | 'submittedAt' | 'isFastTrack'>) => {
-    // ── Deduplication check ──────────────────────────────────────────────────
+    // ── Deduplication check (local state) ───────────────────────────────────
     // Block if this author already has a contribution for this course with the
     // same title (case-insensitive) OR the same PDF URL (same file re-uploaded).
     const duplicate = contributions.find(c =>
@@ -276,7 +276,26 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
       );
       return;
     }
-    // ────────────────────────────────────────────────────────────────────────
+
+    // ── DB-level dedup check ─────────────────────────────────────────────────
+    // The local state check above covers the common case, but can miss duplicates
+    // if state is stale (e.g. loaded from cache before the latest DB write).
+    // This second check queries the DB directly and is the hard guard.
+    const { data: dbCheck } = await supabase
+      .from('contributions')
+      .select('id, title')
+      .eq('course_id', contrib.courseId)
+      .eq('author_mat_number', contrib.authorMatNumber)
+      .neq('status', 'admin_rejected')
+      .ilike('title', contrib.title.trim())
+      .maybeSingle();
+    if (dbCheck) {
+      toast.error(
+        `A contribution titled "${dbCheck.title}" already exists for this course from your account.`,
+        { duration: 8000 }
+      );
+      return;
+    }
     const isFastTrack = user?.tier === 'trusted_contributor' || user?.tier === 'admin';
     const newContrib: Contribution = { ...contrib, id: crypto.randomUUID(), status: 'under_review', submittedAt: new Date().toISOString(), isFastTrack };
     const withNew = [newContrib, ...contributions];

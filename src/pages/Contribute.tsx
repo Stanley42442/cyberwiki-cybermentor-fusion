@@ -16,7 +16,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { extractTextFromFile } from '@/lib/extract-document-text';
 import { toast } from 'sonner';
 
-const ACCEPTED_FILE_TYPES = '.pdf,.doc,.docx';
+const ACCEPTED_FILE_TYPES = '.pdf,.doc,.docx,.txt';
 const MAX_FILE_MB = 10;
 const MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
 
@@ -46,6 +46,7 @@ const Contribute = () => {
   const [courseId, setCourseId] = useState(searchParams.get('course') || '');
   const [contentType, setContentType] = useState<ContentType>('written');
   const [contributionType, setContributionType] = useState<import('@/lib/placeholder-data').ContributionType>('class_notes');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
@@ -199,9 +200,11 @@ const Contribute = () => {
   // ── Submit ───────────────────────────────────────────────────
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;          // hard guard against double-submit
     const err = validate();
     if (err) { toast.error(err); return; }
 
+    setIsSubmitting(true);
     try {
       let pdfUrl: string | undefined;
       if (contentType === 'pdf' && selectedFile) {
@@ -234,10 +237,12 @@ const Contribute = () => {
       navigate(`/course/${courseId}`);
     } catch (err) {
       toast.error((err as Error).message || 'Submission failed. Please try again.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const canSubmit = !isAIProcessing && !uploading && !isExtracting && !fileError;
+  const canSubmit = !isSubmitting && !isAIProcessing && !uploading && !isExtracting && !fileError;
 
   return (
     <Layout>
@@ -333,17 +338,35 @@ const Contribute = () => {
             <div>
               <label className="text-sm font-medium text-foreground block mb-1.5">
                 Document <span className="text-destructive">*</span>
-                <span className="text-muted-foreground font-normal ml-2">(.pdf, .doc, .docx — max {MAX_FILE_MB}MB)</span>
+                <span className="text-muted-foreground font-normal ml-2">(.pdf, .doc, .docx, .txt — max {MAX_FILE_MB}MB)</span>
               </label>
 
               {!selectedFile ? (
                 <div
                   onClick={() => fileInputRef.current?.click()}
+                  onDragOver={e => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLDivElement).classList.add('border-primary', 'bg-primary/5'); }}
+                  onDragEnter={e => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLDivElement).classList.add('border-primary', 'bg-primary/5'); }}
+                  onDragLeave={e => { e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLDivElement).classList.remove('border-primary', 'bg-primary/5'); }}
+                  onDrop={e => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    (e.currentTarget as HTMLDivElement).classList.remove('border-primary', 'bg-primary/5');
+                    const file = e.dataTransfer.files?.[0];
+                    if (file) {
+                      // Reuse existing file select handler via a synthetic event-like call
+                      const dt = new DataTransfer();
+                      dt.items.add(file);
+                      if (fileInputRef.current) {
+                        fileInputRef.current.files = dt.files;
+                        fileInputRef.current.dispatchEvent(new Event('change', { bubbles: true }));
+                      }
+                    }
+                  }}
                   className="border-2 border-dashed border-border rounded-xl p-8 text-center cursor-pointer hover:border-primary/50 hover:bg-primary/5 transition-all"
                 >
                   <Upload className="w-8 h-8 text-muted-foreground mx-auto mb-2" />
                   <p className="text-sm text-foreground font-medium">Click to upload or drag & drop</p>
-                  <p className="text-xs text-muted-foreground mt-1">PDF, DOC, DOCX up to {MAX_FILE_MB}MB</p>
+                  <p className="text-xs text-muted-foreground mt-1">PDF, DOC, DOCX, TXT up to {MAX_FILE_MB}MB</p>
                   <input
                     ref={fileInputRef}
                     type="file"
