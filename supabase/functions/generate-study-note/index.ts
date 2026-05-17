@@ -189,12 +189,40 @@ async function callGemini(key: string, prompt: string, system: string, maxTokens
   return (await r.json())?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
 }
 
+// ── Heading extractor ─────────────────────────────────────────────────────────
+// Instead of sending the first 6000 chars of a study note (which might be
+// only Chapter 1 of 7), we extract all lines that look like headings.
+// This gives Gemini the complete structure of the document in a fraction of
+// the token budget, so topics from ALL chapters are captured.
+function extractHeadings(note: string): string {
+  const lines = note.split('\n');
+  const headings: string[] = [];
+  for (const line of lines) {
+    const t = line.trim();
+    if (!t || t.length < 3) continue;
+    // Match: ALL-CAPS lines, numbered sections (1.1, 2.3), CHAPTER N, exam tips
+    if (
+      /^[A-Z][A-Z0-9\s\-\/:(),]{8,}$/.test(t) ||          // ALL CAPS heading
+      /^\d+\.\d*\s+[A-Z]/.test(t) ||                       // 1.1 Sub-section
+      /^(?:CHAPTER|Chapter)\s+\d+/i.test(t) ||             // Chapter N
+      /^EXAM TIP/i.test(t)                                  // EXAM TIP
+    ) {
+      headings.push(t);
+    }
+  }
+  // Return at most 4000 chars of headings — more than enough for Gemini
+  return headings.join('\n').slice(0, 4000);
+}
+
 async function extractTopics(key: string, courseId: string, note: string, generatedAt: string, sb: ReturnType<typeof createClient>): Promise<boolean> {
   try {
+    const structure = extractHeadings(note);
+    // Fall back to first 4000 chars if heading extraction yields nothing
+    const context = structure.trim().length > 100 ? structure : note.slice(0, 4000);
     const raw = await callGemini(key,
-      `Extract main topics from this study note. Return ONLY a raw JSON array:\n[{"name":"Topic Name","slug":"topic-name","description":"One sentence.","order":1,"source_section":"Heading"}]\n5-15 topics. URL-safe slugs.\n\n${note.slice(0, 6000)}`,
-      'Return only a valid JSON array. No markdown.',
-      600
+      `Extract the main study topics from this course outline/structure. Return ONLY a raw JSON array with no markdown fences:\n[{"name":"Topic Name","slug":"topic-name","description":"One sentence.","order":1,"source_section":"Exact heading from outline"}]\n\nRules:\n- 5-20 topics covering ALL chapters, not just the first one\n- slug must be URL-safe (lowercase, hyphens only)\n- source_section must be the exact heading text as it appears in the outline\n- description is one exam-focused sentence\n\nOUTLINE:\n${context}`,
+      'Return only a valid JSON array. No markdown, no fences, no explanation.',
+      800
     );
     const match = raw.match(/\[[\s\S]*\]/);
     if (!match) return false;
@@ -204,8 +232,12 @@ async function extractTopics(key: string, courseId: string, note: string, genera
       topics.map(t => ({ course_id: courseId, name: t.name?.trim() || 'Topic', slug: t.slug?.trim() || slugify(t.name || 'topic'), description: t.description?.trim() || null, topic_order: t.order || 0, source_section: t.source_section?.trim() || null, extracted_at: generatedAt })),
       { onConflict: 'course_id,slug' }
     );
+    if (error) console.error('[gen-note] extractTopics upsert error:', error.message);
     return !error;
-  } catch { return false; }
+  } catch (e) {
+    console.error('[gen-note] extractTopics failed:', (e as Error).message);
+    return false;
+  }
 }
 
 // ── SSE helper ────────────────────────────────────────────────────────────────

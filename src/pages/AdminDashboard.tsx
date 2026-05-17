@@ -661,10 +661,31 @@ const AdminDashboard = () => {
                         ? <span className="text-xs text-primary ml-2">Generated {new Date(note.generatedAt).toLocaleDateString()}</span>
                         : <span className="text-xs text-muted-foreground ml-2">Not generated</span>}
                     </div>
-                    <button onClick={() => forceRegenerateStudyNote(c.id)} disabled={isAutoGenerating}
-                      className="text-xs px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 disabled:opacity-50 min-h-[34px]">
-                      {isAutoGenerating ? 'Generating...' : '⟳ Generate'}
-                    </button>
+                    <div className="flex gap-2 flex-wrap">
+                      {/* Extract Topics — available whenever a study note exists */}
+                      {note && (
+                        <button
+                          onClick={async () => {
+                            const { data: { session } } = await supabase.auth.getSession();
+                            const res = await supabase.functions.invoke('extract-topics', {
+                              body: { courseId: c.id },
+                            });
+                            if (res.error) {
+                              toast.error(`Topic extraction failed: ${res.error.message}`);
+                            } else {
+                              toast.success(`Extracted ${res.data?.count ?? 0} topics for ${c.code}`);
+                            }
+                          }}
+                          disabled={isAutoGenerating}
+                          className="text-xs px-3 py-1.5 rounded-lg bg-cyan-500/10 text-cyan-400 hover:bg-cyan-500/20 disabled:opacity-50 min-h-[34px]">
+                          ⬡ Extract Topics
+                        </button>
+                      )}
+                      <button onClick={() => forceRegenerateStudyNote(c.id)} disabled={isAutoGenerating}
+                        className="text-xs px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 disabled:opacity-50 min-h-[34px]">
+                        {isAutoGenerating ? 'Generating...' : '⟳ Generate'}
+                      </button>
+                    </div>
                   </div>
 
                   {/* Extraction status bar — only shown when there are approved contributions */}
