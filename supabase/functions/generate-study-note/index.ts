@@ -179,14 +179,38 @@ Generate the study guide now. Begin immediately with the course title. For each 
 }
 
 // ── Gemini non-streaming (topics only) ───────────────────────────────────────
+// Tries gemini-3.1-flash-lite first (fast, low cost), falls back to
+// gemma-4-31b-it if flash-lite quota is exhausted. Topic extraction runs
+// immediately after a full note generation which may have already burned
+// flash-lite quota — the fallback keeps it working.
 async function callGemini(key: string, prompt: string, system: string, maxTokens: number): Promise<string> {
-  const r = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${key}`,
-    { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ system_instruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: maxTokens, temperature: 0.1 } }) }
-  );
-  if (!r.ok) throw new Error(`Gemini ${r.status}`);
-  return (await r.json())?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+  const MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
+  for (const modelId of MODELS) {
+    try {
+      const r = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${key}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: system }] },
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { maxOutputTokens: maxTokens, temperature: 0.1 },
+          }),
+        }
+      );
+      if (!r.ok) {
+        const body = await r.text();
+        console.warn(`[gen-note] callGemini ${modelId} HTTP ${r.status}: ${body.slice(0, 200)}`);
+        continue; // try next model
+      }
+      const text = (await r.json())?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+      if (text) return text;
+    } catch (e) {
+      console.warn(`[gen-note] callGemini ${modelId} threw:`, (e as Error).message);
+    }
+  }
+  throw new Error('callGemini: all models failed');
 }
 
 // ── Heading extractor ─────────────────────────────────────────────────────────
