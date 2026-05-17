@@ -14,10 +14,14 @@ export interface Course {
   active?: boolean;
 }
 
+export type ContributionType = 'study_note' | 'class_notes' | 'exam_past_questions' | 'assignment' | 'other';
+
 export interface Contribution {
+
   id: string;
   courseId: string;
   contentType: 'written' | 'pdf' | 'video' | 'past-question-tips';
+  contributionType: ContributionType;
   title: string;
   content: string;
   pdfUrl?: string;
@@ -41,7 +45,6 @@ export interface StudyNote {
   content: string;
   generatedAt: string;
   sourceCount: number;
-  includedContribIds?: string[];   // IDs of contributions baked into this note
   syncMetadata?: {
     videoUrl: string;
     timestamps: { time: number; sectionId: string }[];

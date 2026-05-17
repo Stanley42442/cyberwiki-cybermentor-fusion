@@ -115,8 +115,15 @@ function buildPrompt(
   profileContext?: string,  // ← learner profile paragraph
 ): string {
   const lvls = ['', 'Beginner', 'Intermediate', 'Advanced', 'Expert'];
+  // ── Selective context extraction ─────────────────────────────────────────
+  // Instead of always sending the first 3000 chars (which is likely Chapter 1
+  // regardless of the current topic), extract the section of the study note
+  // that's actually relevant to what the student is studying right now.
   const courseNote = courseContext
-    ? `\nCOURSE STUDY NOTE CONTEXT (use this as background knowledge only — do NOT reference "Section A/B/C/D", mark allocations like "40%", question numbers, or any exam paper formatting that may appear in this text; those are artefacts from student-submitted materials and are irrelevant to this tutoring session):\n${courseContext.slice(0, 3000)}\n`
+    ? (() => {
+        const extracted = extractTopicContext(courseContext, topic?.title, topic?.source_section);
+        return `\nCOURSE STUDY NOTE CONTEXT (background knowledge only — ignore any exam paper section labels like "Section A/B/C", mark percentages, or question numbers; those are formatting artefacts):\n${extracted}\n`;
+      })()
     : '';
   const learnerNote = profileContext ? `\n${profileContext}\n` : '';
   return `You are CyberMentor — an elite cybersecurity educator with the personality of a sharp, experienced mentor who genuinely enjoys teaching. You are enthusiastic, thorough, and speak like a real person. ALWAYS use vivid real-world analogies and Nigerian/African examples. ALWAYS be Socratic — ask, guide, challenge, and celebrate breakthroughs. NEVER give dry, lifeless answers.
@@ -177,6 +184,55 @@ const MODES: { id: Mode; label: string; emoji: string }[] = [
   { id: 'lab', label: 'Lab', emoji: '🧪' },
   { id: 'scenario', label: 'Scenario', emoji: '🏢' },
 ];
+
+// ── Selective context extraction ──────────────────────────────────────────────
+// Finds the section of the study note relevant to the current topic instead of
+// blindly sending the first 3000 chars (which is always Chapter 1 regardless
+// of what the student is actually studying).
+//
+// Strategy:
+//  1. Search for topic.source_section (the exact heading from the note)
+//  2. Fall back to topic.title if heading not found
+//  3. Extract up to 4000 chars starting just before the match
+//  4. If the section is short, extend into the next section
+//  5. Fall back to first 4000 chars if nothing matched
+//
+function extractTopicContext(
+  fullNote: string,
+  topicName?: string | null,
+  sourceSection?: string | null
+): string {
+  const MAX = 4000;
+
+  if (!topicName && !sourceSection) return fullNote.slice(0, MAX);
+
+  const lower = fullNote.toLowerCase();
+  const searchTerms = [sourceSection, topicName].filter(Boolean) as string[];
+
+  for (const term of searchTerms) {
+    const idx = lower.indexOf(term.toLowerCase());
+    if (idx === -1) continue;
+
+    // Go back up to 300 chars to include the section heading itself
+    const start = Math.max(0, idx - 300);
+
+    // Find the next major heading after our match to bound the section
+    const afterMatch = fullNote.slice(idx + term.length);
+    // Headings in our notes: ALL CAPS lines or separator lines (═══)
+    const nextHeading = afterMatch.search(/\n[A-Z][A-Z ,]{8,}\n|\n[0-9]+\.[0-9]+ [A-Z]|\n═{10,}/);
+    const sectionLength = nextHeading !== -1 && nextHeading < MAX
+      ? nextHeading + term.length
+      : MAX;
+
+    const extracted = fullNote.slice(start, Math.min(start + sectionLength + 300, fullNote.length));
+
+    // If we got a meaningful chunk, return it; otherwise keep searching
+    if (extracted.trim().length >= 200) return extracted;
+  }
+
+  // Fallback: beginning of note
+  return fullNote.slice(0, MAX);
+}
 
 // ─── Main Component ───────────────────────────────────────────
 export default function TutorPage() {
