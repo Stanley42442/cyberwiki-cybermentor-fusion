@@ -45,6 +45,7 @@ const Contribute = () => {
 
   const [courseId, setCourseId] = useState(searchParams.get('course') || '');
   const [contentType, setContentType] = useState<ContentType>('written');
+  const [contributionType, setContributionType] = useState<import('@/lib/placeholder-data').ContributionType>('class_notes');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
@@ -220,6 +221,7 @@ const Contribute = () => {
       await submitContribution({
         courseId,
         contentType,
+        contributionType,
         title: title.trim(),
         content: effectiveContent,
         pdfUrl: contentType === 'pdf' ? (pdfUrl || uploadedFileUrl) : undefined,
@@ -279,6 +281,39 @@ const Contribute = () => {
             </div>
           </div>
 
+          {/* Contribution type */}
+          <div>
+            <label className="text-sm font-medium text-foreground block mb-1.5">
+              What type of material is this? <span className="text-destructive">*</span>
+            </label>
+            <p className="text-xs text-muted-foreground mb-2">This helps generate better study notes from your contribution.</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {([
+                { value: 'class_notes',         label: '📝 Class Notes',    desc: 'Notes you took during a lecture' },
+                { value: 'study_note',          label: '📖 Study Guide',    desc: 'A full study guide — used directly as-is if only contribution' },
+                { value: 'exam_past_questions', label: '📋 Past Exam/Test', desc: 'Previous exam or test papers' },
+                { value: 'assignment',          label: '📂 Assignment',     desc: 'Coursework or assignments' },
+                { value: 'other',               label: '📎 Other',          desc: 'Any other useful material' },
+              ] as const).map(opt => (
+                <button key={opt.value} type="button" onClick={() => setContributionType(opt.value)}
+                  className={`text-left px-3 py-2.5 rounded-lg border text-sm transition-colors ${
+                    contributionType === opt.value
+                      ? 'border-primary bg-primary/10 text-foreground'
+                      : 'border-border bg-background text-muted-foreground hover:border-primary/40'
+                  }`}>
+                  <div className="font-medium">{opt.label}</div>
+                  <div className="text-xs mt-0.5 opacity-75">{opt.desc}</div>
+                </button>
+              ))}
+            </div>
+            {contributionType === 'study_note' && (
+              <p className="text-xs text-primary mt-2 flex items-start gap-1.5">
+                <span>ℹ</span>
+                <span>If this is the only approved contribution for this course, your guide will be used directly — no AI generation needed.</span>
+              </p>
+            )}
+          </div>
+
           {/* Title */}
           <div>
             <label className="text-sm font-medium text-foreground block mb-1.5">Title <span className="text-destructive">*</span></label>
@@ -291,6 +326,7 @@ const Contribute = () => {
               }
               className="w-full px-4 py-2.5 rounded-lg bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors" />
           </div>
+
 
           {/* ── PDF / DOCX Upload ─────────────────────────────── */}
           {contentType === 'pdf' && (

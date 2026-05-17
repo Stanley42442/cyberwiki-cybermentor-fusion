@@ -24,83 +24,115 @@ async function* streamSynthesis(
   courseTitle: string,
   courseDescription: string,
   allExtractions: string,
-  isIncremental: boolean
+  isIncremental: boolean,
+  hasPastQuestions: boolean,
+  hasSingleStudyNote: boolean
 ): AsyncGenerator<string> {
+
+  // ── System instruction ────────────────────────────────────────────────────
+  // Preservative: explicitly forbid summarising tables, code blocks, chapters.
+  // This fixes the "7 chapters → 5 chapters" lossy compression problem.
+  const SYSTEM = `You are a world-class academic textbook author writing for Nigerian university students at the University of Port Harcourt preparing for high-stakes exams.
+
+CRITICAL PRESERVATION RULES — you MUST follow these exactly:
+1. Do NOT merge, combine, or drop any chapters or major sections from the source material. Preserve every numbered chapter and section heading.
+2. Recreate every table completely — do not convert a table into a bulleted list. Keep all rows and columns.
+3. Copy all code blocks and scripts exactly as written — do not paraphrase or summarise them.
+4. Do not omit specific tool names, parameter values, function names, or Nigerian-specific references (NDPR, Cybercrimes Act, NCC, etc.).
+5. After each major section, add an EXAM TIP that highlights the most likely exam question from that section.
+6. Use ALL CAPS for major section headings. Use numbered sub-sections (1.1, 1.2 etc.).
+7. Plain text only — no markdown symbols (#, **, *, backticks).
+
+Your writing is thorough, clear, and exam-focused.`;
+
   const prompt = isIncremental
-    ? `Write a focused supplementary study note for "${courseCode} — ${courseTitle}" at UNIPORT, Nigeria.
-This note covers ONLY the new material from recently added contributions.
+    ? `Write a focused supplementary study note for "${courseCode} — ${courseTitle}" at UNIPORT covering ONLY the new material from these recently added contributions.
 
 Course Description: ${courseDescription || 'Not provided'}
 
-EXTRACTED CONCEPTS FROM NEW CONTRIBUTIONS:
+NEW CONTRIBUTION CONTENT:
 ${allExtractions}
 
-WRITING REQUIREMENTS:
-1. Write only about the topics in the new contributions above — do not repeat existing material.
-2. Use ALL CAPS for main section headings.
-3. Use numbered sub-sections (1.1, 1.2 etc.)
-4. Define every technical term when first introduced.
-5. Give a real-world Nigerian example for every major concept.
-6. Add an EXAM TIP at the end of each major section.
-7. End with a KEY POINTS SUMMARY bullet list.
-8. No markdown symbols (#, **, *). Plain text only.
-9. Formal academic English.
+Rules: Same preservation rules as above. Do not repeat content already covered. End with a KEY POINTS SUMMARY.`
 
-Write the supplementary content now:`
+    : hasPastQuestions
+    ? `You are examining past exam and test questions for "${courseCode} — ${courseTitle}" at UNIPORT. Your task is NOT to list the questions — instead, write a comprehensive study guide by explaining and providing thorough answers to each topic these questions cover.
+
+Course Description: ${courseDescription || 'Not provided'}
+
+EXAM QUESTIONS AND MATERIAL:
+${allExtractions}
+
+For each question or topic area:
+1. Explain the concept thoroughly as if teaching it for the first time.
+2. Provide the model answer a student should give.
+3. Give a Nigerian/African real-world example.
+4. Add an EXAM TIP highlighting common mistakes students make.
+
+End with a KEY POINTS SUMMARY of all topics covered.`
+
     : `Write a comprehensive, textbook-quality study note for "${courseCode} — ${courseTitle}" at UNIPORT, Nigeria.
 
 Course Description: ${courseDescription || 'Not provided'}
 
-EXTRACTED CONCEPTS FROM ALL CONTRIBUTIONS:
+SOURCE MATERIAL FROM STUDENT CONTRIBUTIONS:
 ${allExtractions}
 
-WRITING REQUIREMENTS:
-1. Cover EVERY topic. Do not drop anything.
-2. Use ALL CAPS for main section headings.
-3. Use numbered sub-sections (1.1, 1.2 etc.)
-4. Define every technical term when first introduced.
-5. Give a real-world Nigerian example for every major concept.
-6. Add an EXAM TIP at the end of each major section.
-7. End with a KEY POINTS SUMMARY bullet list.
-8. No markdown symbols (#, **, *). Plain text only.
-9. Formal academic English. A student must be able to pass from this alone.
+Follow the CRITICAL PRESERVATION RULES in your system instructions exactly. Cover EVERY topic. A student must be able to pass their exam from this note alone. End with a KEY POINTS SUMMARY.`;
 
-Write the complete study note now:`;
+  // ── Model chain for generation ────────────────────────────────────────────
+  // gemma-4-31b-it: confirmed working, high quality, 1500/day
+  // gemini-3.1-flash-lite: fallback, 500/day
+  const MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
+  const MAX_TOKENS = isIncremental ? 4096 : 8192;
 
-  const r = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:streamGenerateContent?key=${key}&alt=sse`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: 'You are a world-class academic textbook author writing for Nigerian university students preparing for high-stakes exams. Your writing is clear, thorough, and exam-focused.' }] },
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { maxOutputTokens: isIncremental ? 4096 : 8192, temperature: 0.7 },
-      }),
-    }
-  );
-  if (!r.ok) throw new Error(`Gemini ${r.status}: ${await r.text()}`);
-  if (!r.body) throw new Error('Gemini returned no stream');
+  for (const modelId of MODELS) {
+    try {
+      const r = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:streamGenerateContent?key=${key}&alt=sse`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: SYSTEM }] },
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: {
+              maxOutputTokens: MAX_TOKENS,
+              temperature: 0.1,   // Low temperature = preserves structure, less "creative" loss
+            },
+          }),
+        }
+      );
+      if (!r.ok) throw new Error(`${modelId} HTTP ${r.status}: ${await r.text()}`);
+      if (!r.body) throw new Error(`${modelId} returned no stream`);
 
-  const reader = r.body.getReader();
-  const decoder = new TextDecoder();
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      for (const line of decoder.decode(value, { stream: true }).split('\n')) {
-        if (!line.startsWith('data: ')) continue;
-        const raw = line.slice(6).trim();
-        if (!raw || raw === '[DONE]') continue;
-        try {
-          const text = JSON.parse(raw)?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (text) yield text;
-        } catch { /* skip malformed line */ }
+      const reader = r.body.getReader();
+      const decoder = new TextDecoder();
+      let yielded = false;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          for (const line of decoder.decode(value, { stream: true }).split('\n')) {
+            if (!line.startsWith('data: ')) continue;
+            const raw = line.slice(6).trim();
+            if (!raw || raw === '[DONE]') continue;
+            try {
+              const text = JSON.parse(raw)?.candidates?.[0]?.content?.parts?.[0]?.text;
+              if (text) { yield text; yielded = true; }
+            } catch { /* skip malformed line */ }
+          }
+        }
+        if (yielded) return; // success — don't try fallback
+      } finally {
+        reader.releaseLock();
       }
+    } catch (e) {
+      console.error(`[gen-note] ${modelId} failed:`, (e as Error).message);
+      // fall through to next model
     }
-  } finally {
-    reader.releaseLock();
   }
+  throw new Error('All models failed to generate study note');
 }
 
 // ── Gemini non-streaming (topics only) ───────────────────────────────────────
@@ -174,18 +206,43 @@ Deno.serve(async (req) => {
 
     // ── Fetch contributions ───────────────────────────────────────────────────
     let query = sb.from('contributions')
-      .select('id, title, raw_extractions, extraction_status, content')
+      .select('id, title, raw_extractions, extraction_status, content, contribution_type')
       .eq('course_id', courseId)
       .eq('status', 'admin_approved');
 
     if (isIncremental) {
-      // Only new contributions
       query = query.in('id', newContribIds);
     }
 
     const { data: contribs, error: fetchErr } = await query;
     if (fetchErr) throw new Error(`Fetch failed: ${fetchErr.message}`);
     if (!contribs?.length) return new Response(JSON.stringify({ error: 'No contributions found.' }), { status: 400, headers: cors });
+
+    // ── Single study_note shortcut ─────────────────────────────────────────
+    // If there is exactly ONE approved contribution and it is typed as a
+    // study_note, use its content directly — no AI generation needed.
+    // This avoids the "summary of a summary" quality loss entirely.
+    if (!isIncremental && contribs.length === 1 && contribs[0].contribution_type === 'study_note') {
+      const directContent = (contribs[0].raw_extractions as string) || (contribs[0].content as string) || '';
+      if (directContent.trim()) {
+        const generatedAt = new Date().toISOString();
+        const { error: saveErr } = await sb.from('study_notes').upsert(
+          { course_id: courseId, content: directContent, generated_at: generatedAt, updated_at: generatedAt, included_contribution_ids: [contribs[0].id] },
+          { onConflict: 'course_id' }
+        );
+        if (saveErr) console.error('[gen-note] save error:', saveErr.message);
+        await extractTopics(KEY, courseId, directContent, generatedAt, sb);
+
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'token', text: directContent })}\n\n`));
+            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'done', generatedAt, topicsExtracted: true, warnings: ['Used study guide directly — no generation needed'], includedContribIds: [contribs[0].id] })}\n\n`));
+            controller.close();
+          },
+        });
+        return new Response(stream, { headers: { ...cors, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } });
+      }
+    }
 
     const ready      = contribs.filter(c => c.extraction_status === 'complete' && c.raw_extractions);
     const inProgress = contribs.filter(c => c.extraction_status === 'in_progress');
@@ -195,15 +252,18 @@ Deno.serve(async (req) => {
     if (legacy.length)     warnings.push(`${legacy.length} legacy contribution(s) used raw content: ${legacy.map(c => c.title).join(', ')}`);
 
     const usable = [
-      ...ready.map(c => ({ id: c.id, title: c.title, text: c.raw_extractions as string })),
-      ...legacy.map(c => ({ id: c.id, title: c.title, text: (c as Record<string, unknown>).content as string ?? '' })),
-      ...inProgress.map(c => ({ id: c.id, title: c.title, text: (c.raw_extractions as string) || ((c as Record<string, unknown>).content as string) || '' })),
+      ...ready.map(c => ({ id: c.id as string, title: c.title as string, text: c.raw_extractions as string, type: c.contribution_type as string })),
+      ...legacy.map(c => ({ id: c.id as string, title: c.title as string, text: (c as Record<string, unknown>).content as string ?? '', type: c.contribution_type as string })),
+      ...inProgress.map(c => ({ id: c.id as string, title: c.title as string, text: (c.raw_extractions as string) || ((c as Record<string, unknown>).content as string) || '', type: c.contribution_type as string })),
     ].filter(c => c.text?.trim());
 
     if (!usable.length) return new Response(JSON.stringify({ error: 'No usable content.' }), { status: 400, headers: cors });
 
+    const hasPastQuestions = usable.some(c => c.type === 'exam_past_questions');
+    const hasSingleStudyNote = !isIncremental && usable.length === 1 && usable[0].type === 'study_note';
+
     const allExtractions = usable
-      .map(c => `=== CONTRIBUTION: ${c.title} ===\n${c.text}`)
+      .map(c => `=== ${c.type?.toUpperCase()?.replace(/_/g, ' ') ?? 'CONTRIBUTION'}: ${c.title} ===\n${c.text}`)
       .join('\n\n' + '='.repeat(60) + '\n\n')
       .slice(0, isIncremental ? 40_000 : 120_000);
 
@@ -224,7 +284,7 @@ Deno.serve(async (req) => {
           }
 
           // Stream Gemini tokens
-          for await (const token of streamSynthesis(KEY, courseCode, courseTitle, courseDescription || '', allExtractions, isIncremental)) {
+          for await (const token of streamSynthesis(KEY, courseCode, courseTitle, courseDescription || '', allExtractions, isIncremental, hasPastQuestions, hasSingleStudyNote)) {
             deltaNote += token;
             controller.enqueue(sse({ type: 'token', text: token }));
           }
