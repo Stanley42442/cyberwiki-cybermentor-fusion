@@ -29,6 +29,7 @@ export async function extractTextFromFile(file: File): Promise<string | null> {
   try {
     if (ext === 'pdf') return await extractPdf(file);
     if (ext === 'docx' || ext === 'doc') return await extractDocx(file);
+    if (ext === 'txt') return await extractTxt(file);
     return null;
   } catch (e) {
     console.warn('[extract-document-text] extraction failed:', e);
@@ -61,6 +62,13 @@ async function extractPdf(file: File): Promise<string> {
   }
 
   return parts.join('\n\n').trim();
+}
+
+// ── TXT ───────────────────────────────────────────────────────────────────────
+async function extractTxt(file: File): Promise<string> {
+  const text = await file.text();
+  const trimmed = text.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return trimmed.length > SAFETY_CAP ? trimmed.slice(0, SAFETY_CAP) + '\n[Safety cap reached]' : trimmed;
 }
 
 // ── DOCX ──────────────────────────────────────────────────────────────────────

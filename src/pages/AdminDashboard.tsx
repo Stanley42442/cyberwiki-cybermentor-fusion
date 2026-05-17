@@ -452,14 +452,25 @@ const AdminDashboard = () => {
                         </div>
                       )}
 
+                      {/* AI rejection reason — shown on ai_rejected */}
+                      {c.status === 'ai_rejected' && c.aiRejectionReason && (
+                        <div className="mb-2 p-2.5 rounded-lg bg-destructive/8 border border-destructive/20">
+                          <p className="text-xs font-medium text-destructive mb-0.5">AI rejection reason:</p>
+                          <p className="text-xs text-muted-foreground">{c.aiRejectionReason}</p>
+                        </div>
+                      )}
+
                       {/* Action buttons */}
                       <div className="flex gap-2 flex-wrap mt-3 pt-3 border-t border-border/50">
-                        {/* Approve actions — only for ai_accepted */}
-                        {c.status === 'ai_accepted' && !isEditing && (
+                        {/* Approve actions — for ai_accepted AND ai_rejected (admin override) */}
+                        {(c.status === 'ai_accepted' || c.status === 'ai_rejected') && !isEditing && (
                           <>
+                            {c.status === 'ai_rejected' && (
+                              <span className="text-[10px] text-amber-400 font-mono self-center mr-1">⚠ AI rejected — review before approving</span>
+                            )}
                             <button onClick={() => adminApprove(c.id, 'accepted_as_is', user.display_name)}
-                              className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs min-h-[34px]">
-                              Approve
+                              className={`px-3 py-1.5 rounded-lg text-primary-foreground text-xs min-h-[34px] ${c.status === 'ai_rejected' ? 'bg-amber-600 hover:bg-amber-500' : 'bg-primary'}`}>
+                              {c.status === 'ai_rejected' ? 'Override & Approve' : 'Approve'}
                             </button>
                             {/* Accept with edits — open editor first, then approve */}
                             <button onClick={() => { setEditTarget(c.id); setEditContent(c.content ?? ''); }}
@@ -486,7 +497,7 @@ const AdminDashboard = () => {
                           </>
                         )}
 
-                        {/* Reject — only for ai_accepted */}
+                        {/* Reject — for ai_accepted; not shown for ai_rejected (already rejected) */}
                         {c.status === 'ai_accepted' && !isEditing && (
                           contribRejectTarget === c.id ? (
                             <div className="flex gap-1">
