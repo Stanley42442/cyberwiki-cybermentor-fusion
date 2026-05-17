@@ -375,7 +375,8 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
             console.error(`[contributions] Extraction batch failed at offset ${offset} for "${contrib.title}":`, error);
             break;
           }
-          console.log(`[contributions] Extraction batch done — offset ${offset}, chunks processed: ${data?.chunksProcessed}/${data?.totalChunks}`);
+          const cumulative = offset + (data?.chunksProcessed ?? 0);
+          console.log(`[contributions] Extraction batch done — offset ${offset}, chunks processed: ${cumulative}/${data?.totalChunks}`);
           done = data?.done ?? true;
           offset = data?.nextBatchOffset ?? offset + 4;
         }

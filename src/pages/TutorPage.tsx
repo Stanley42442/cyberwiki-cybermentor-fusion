@@ -262,6 +262,7 @@ export default function TutorPage() {
   const [error, setError] = useState<string | null>(null);
   const [started, setStarted] = useState(false);
   const [courseContext, setCourseContext] = useState<string | undefined>();
+  const [dbTopics, setDbTopics] = useState<{ id: string; name: string; slug: string; description: string | null; source_section: string | null; topic_order: number }[]>([]);
   const [summarising, setSummarising] = useState(false);
   const [aiUsage, setAiUsage] = useState<AIUsage | null>(null);
 
@@ -324,8 +325,12 @@ export default function TutorPage() {
   useEffect(() => {
     if (!courseId) return;
     (async () => {
-      const { data } = await supabase.from('study_notes').select('content').eq('course_id', courseId).maybeSingle();
-      if (data?.content) setCourseContext(data.content);
+      const [noteRes, topicsRes] = await Promise.all([
+        supabase.from('study_notes').select('content').eq('course_id', courseId).maybeSingle(),
+        supabase.from('course_topics').select('*').eq('course_id', courseId).order('topic_order'),
+      ]);
+      if (noteRes.data?.content) setCourseContext(noteRes.data.content);
+      if (topicsRes.data?.length) setDbTopics(topicsRes.data);
     })();
   }, [courseId]);
 
@@ -637,19 +642,44 @@ export default function TutorPage() {
             </div>
           )}
           <div className="flex-1 overflow-y-auto scrollbar-thin py-1">
-            {DOMAINS.map(domain => (
-              <div key={domain.name}>
-                <div className="px-4 py-2 text-[10px] font-mono tracking-widest text-muted-foreground/70 uppercase border-t border-border mt-1">{domain.name}</div>
-                {domain.topics.map(t => (
-                  <button key={t.id} onClick={() => selectTopic(t)}
-                    className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors min-h-[40px] relative ${topic?.id === t.id ? 'bg-primary/8 text-primary' : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'}`}>
-                    {topic?.id === t.id && <span className="absolute left-0 top-0 bottom-0 w-0.5 bg-primary" />}
-                    <span className="text-sm flex-1 truncate">{t.title}</span>
-                    <span className="flex gap-0.5 flex-shrink-0">{[1,2,3,4,5].map(i => <span key={i} className={`w-1 h-1 rounded-sm ${i <= t.diff ? 'bg-primary' : 'bg-border'}`} />)}</span>
-                  </button>
-                ))}
+            {courseId && dbTopics.length > 0 ? (
+              // Course-specific mode: show DB-extracted topics from the study note
+              <div>
+                <div className="px-4 py-2 text-[10px] font-mono tracking-widest text-muted-foreground/70 uppercase border-t border-border mt-1">Course Topics</div>
+                {dbTopics.map(t => {
+                  const topicItem: TopicItem = { id: t.slug, title: t.name, diff: 2, source_section: t.source_section ?? undefined };
+                  return (
+                    <button key={t.slug} onClick={() => selectTopic(topicItem)}
+                      className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors min-h-[40px] relative ${topic?.id === t.slug ? 'bg-primary/8 text-primary' : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'}`}>
+                      {topic?.id === t.slug && <span className="absolute left-0 top-0 bottom-0 w-0.5 bg-primary" />}
+                      <span className="text-sm flex-1 truncate">{t.name}</span>
+                      {t.description && <span className="text-[10px] text-muted-foreground/50 hidden md:block max-w-[80px] truncate">{t.description}</span>}
+                    </button>
+                  );
+                })}
               </div>
-            ))}
+            ) : courseId && dbTopics.length === 0 ? (
+              // courseId present but topics not extracted yet
+              <div className="px-4 py-6 text-center">
+                <p className="text-xs text-muted-foreground font-mono">No topics extracted yet.</p>
+                <p className="text-xs text-muted-foreground/60 mt-1">Generate a study note first — topics are extracted automatically.</p>
+              </div>
+            ) : (
+              // General mode: show static domain-based topics
+              DOMAINS.map(domain => (
+                <div key={domain.name}>
+                  <div className="px-4 py-2 text-[10px] font-mono tracking-widest text-muted-foreground/70 uppercase border-t border-border mt-1">{domain.name}</div>
+                  {domain.topics.map(t => (
+                    <button key={t.id} onClick={() => selectTopic(t)}
+                      className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors min-h-[40px] relative ${topic?.id === t.id ? 'bg-primary/8 text-primary' : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'}`}>
+                      {topic?.id === t.id && <span className="absolute left-0 top-0 bottom-0 w-0.5 bg-primary" />}
+                      <span className="text-sm flex-1 truncate">{t.title}</span>
+                      <span className="flex gap-0.5 flex-shrink-0">{[1,2,3,4,5].map(i => <span key={i} className={`w-1 h-1 rounded-sm ${i <= t.diff ? 'bg-primary' : 'bg-border'}`} />)}</span>
+                    </button>
+                  ))}
+                </div>
+              ))
+            )}
           </div>
           <div className="px-3 py-3 border-t border-border flex-shrink-0">
             <Link to="/contribute" className="flex items-center gap-2 text-xs text-muted-foreground hover:text-primary transition-colors"><span>📝</span> Contribute course notes</Link>
