@@ -268,26 +268,28 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
   // Defined at component scope so it's accessible from the context value
   const adminDelete = useCallback(async (id: string) => {
     const contrib = contributions.find(c => c.id === id);
-    const { error, count } = await supabase
-      .from('contributions')
-      .delete({ count: 'exact' })
-      .eq('id', id);
 
-    if (error) {
-      toast.error('Failed to delete contribution');
+    // Use the admin-delete edge function (service role key) instead of the
+    // client-side delete. The client-side delete silently fails because
+    // auth.uid() can be null inside RLS for certain operations, meaning
+    // is_admin() always returns false at the DB level even for admin users.
+    const { data, error } = await supabase.functions.invoke('admin-delete', {
+      body: { contributionId: id },
+    });
+
+    if (error || !data?.success) {
+      toast.error(`Failed to delete: ${error?.message ?? data?.error ?? 'Unknown error'}`);
       return;
     }
 
-    // count === 0 means RLS silently blocked the delete (no error, but nothing deleted).
-    // This is Supabase's behaviour when a DELETE is filtered out by RLS.
-    if (count === 0) {
-      toast.error('Delete was blocked — check your permissions.');
+    if (data.deleted === 0) {
+      toast.error('Contribution not found — it may have already been deleted.');
       return;
     }
 
     const updated = contributions.filter(c => c.id !== id);
     setContributions(updated);
-    setCachedContributions(updated);   // ← keep cache in sync immediately
+    setCachedContributions(updated);
     toast.success(`Deleted "${contrib?.title ?? 'contribution'}"`);
   }, [contributions]);
 
