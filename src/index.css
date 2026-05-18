@@ -560,3 +560,113 @@
     border-radius: 6px;
   }
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   CHAPTER & SUBCHAPTER HEADING STYLES
+   Applied by MarkdownRenderer when heading text matches CHAPTER X or X.X
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* ── CHAPTER banner ────────────────────────────────────────────────────── */
+.md-h-chapter {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 3rem;
+  margin-bottom: 1.25rem;
+  padding: 0.85rem 1.1rem;
+  border-radius: 10px;
+  background: linear-gradient(
+    135deg,
+    hsl(var(--md-h1-bar) / 0.18) 0%,
+    hsl(var(--md-h2-border) / 0.12) 100%
+  );
+  border: 1px solid hsl(var(--md-h1-bar) / 0.30);
+  box-shadow: 0 0 24px hsl(var(--md-h1-bar) / 0.10);
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+/* remove top margin when it's the very first element */
+.md-note-body > .md-h-chapter:first-child {
+  margin-top: 0;
+}
+
+.md-h-chapter-label {
+  font-size: 1.15rem;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.md-h-chapter-text {
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: hsl(var(--md-h1-color));
+  text-shadow: 0 0 16px hsl(var(--md-h1-bar) / 0.40);
+  line-height: 1.35;
+}
+
+/* ── Numbered subchapter (2.1, 2.2 …) ─────────────────────────────────── */
+.md-h-subchapter {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  margin-top: 1.75rem;
+  margin-bottom: 0.6rem;
+  padding: 0.45rem 0.85rem 0.45rem 0;
+  border-left: 3px solid hsl(var(--md-h2-border));
+  padding-left: 0.85rem;
+  background: hsl(var(--md-h2-border) / 0.07);
+  border-radius: 0 8px 8px 0;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  flex-wrap: wrap;
+}
+
+/* smaller variant for h3-level subchapters */
+.md-h-subchapter--sm {
+  margin-top: 1.35rem;
+  padding: 0.35rem 0.75rem 0.35rem 0.75rem;
+}
+
+.md-h-subchapter-num {
+  font-family: 'JetBrains Mono', 'Share Tech Mono', monospace;
+  font-size: 0.85em;
+  font-weight: 800;
+  color: hsl(var(--md-h1-bar));
+  background: hsl(var(--md-h1-bar) / 0.12);
+  border: 1px solid hsl(var(--md-h1-bar) / 0.25);
+  border-radius: 5px;
+  padding: 0.05em 0.45em;
+  flex-shrink: 0;
+  letter-spacing: 0.02em;
+}
+
+.md-h-subchapter-title {
+  font-size: 1.025rem;
+  font-weight: 700;
+  color: hsl(var(--md-h2-color));
+  letter-spacing: 0.03em;
+  line-height: 1.35;
+}
+.md-h-subchapter--sm .md-h-subchapter-title {
+  font-size: 0.9375rem;
+}
+
+/* ── Mobile ─────────────────────────────────────────────────────────────── */
+@media (max-width: 640px) {
+  .md-h-chapter {
+    margin-top: 2.25rem;
+    padding: 0.7rem 0.85rem;
+    border-radius: 8px;
+  }
+  .md-h-chapter-text {
+    font-size: 0.9rem;
+    letter-spacing: 0.04em;
+  }
+  .md-h-subchapter {
+    padding: 0.35rem 0.65rem;
+  }
+  .md-h-subchapter-title {
+    font-size: 0.9rem;
+  }
+}

@@ -46,7 +46,9 @@ const SyncPlayer: React.FC<SyncPlayerProps> = ({ content, syncMetadata }) => {
 
   if (!videoId) {
     return (
-      <div className="max-w-4xl mx-auto">
+      // px-4 ensures equal left/right breathing room on mobile,
+      // even when the parent container's padding has been consumed by flex gaps.
+      <div className="max-w-4xl mx-auto px-1 sm:px-0">
         <MarkdownRenderer content={content} />
       </div>
     );
