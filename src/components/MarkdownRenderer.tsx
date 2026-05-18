@@ -4,6 +4,8 @@
 //   - LaTeX math via KaTeX (inline $...$ and display $$...$$)
 //   - Mermaid diagrams (```mermaid blocks)
 //   - Timestamp links [MM:SS] for video sync
+//   - Rich heading hierarchy with colors + spacing
+//   - Beautiful table styling (themed for dark + light mode)
 
 import React, { useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -17,20 +19,15 @@ interface MarkdownRendererProps {
   onTimestampClick?: (seconds: number) => void;
 }
 
-
 const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, onTimestampClick }) => {
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Process timestamps like [MM:SS] into clickable elements
   const processedContent = content.replace(/\[(\d{1,2}:\d{2})\]/g, (match, time) => {
     return `<timestamp-btn data-time="${time}">${time}</timestamp-btn>`;
   });
 
   useEffect(() => {
     if (containerRef.current) {
-      // Render mermaid diagrams — lazy-loaded to keep the main bundle small.
-      // The ~500 kB mermaid library is only fetched if this note actually
-      // contains a mermaid block.
       const mermaidBlocks = containerRef.current.querySelectorAll('.language-mermaid');
       if (mermaidBlocks.length > 0) {
         import('mermaid').then(({ default: mermaid }) => {
@@ -47,11 +44,10 @@ const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, onTimestam
         });
       }
 
-      // Attach timestamp click handlers
       const buttons = containerRef.current.querySelectorAll('timestamp-btn');
       buttons.forEach(btn => {
         const el = btn as HTMLElement;
-        el.style.cssText = 'cursor:pointer;display:inline-flex;align-items:center;padding:2px 8px;border-radius:4px;font-size:12px;font-family:JetBrains Mono,monospace;background:hsl(145 80% 50% / 0.15);color:hsl(145 80% 50%);border:1px solid hsl(145 80% 50% / 0.3);margin:0 2px;';
+        el.style.cssText = 'cursor:pointer;display:inline-flex;align-items:center;padding:2px 8px;border-radius:4px;font-size:12px;font-family:JetBrains Mono,monospace;background:hsl(192 100% 50% / 0.15);color:hsl(192 100% 50%);border:1px solid hsl(192 100% 50% / 0.3);margin:0 2px;';
         el.onclick = () => {
           const time = el.getAttribute('data-time');
           if (time && onTimestampClick) {
@@ -65,17 +61,91 @@ const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, onTimestam
   }, [content, onTimestampClick]);
 
   return (
-    <div ref={containerRef} className="prose prose-invert max-w-none prose-headings:text-primary prose-a:text-primary prose-code:text-primary/80 prose-pre:bg-secondary">
+    <div ref={containerRef} className="md-note-body">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[rehypeKatex]}
         components={{
-          code({ className, children, ...props }) {
+          h1({ children }) {
             return (
-              <code className={`${className || ''} font-mono-cyber text-sm`} {...props}>
+              <h1 className="md-h1">
+                <span className="md-h1-marker" aria-hidden="true">▐</span>
                 {children}
-              </code>
+              </h1>
             );
+          },
+          h2({ children }) {
+            return <h2 className="md-h2">{children}</h2>;
+          },
+          h3({ children }) {
+            return (
+              <h3 className="md-h3">
+                <span className="md-h3-dot" aria-hidden="true">◆</span>
+                {children}
+              </h3>
+            );
+          },
+          h4({ children }) {
+            return <h4 className="md-h4">{children}</h4>;
+          },
+          p({ children }) {
+            return <p className="md-p">{children}</p>;
+          },
+          ul({ children }) {
+            return <ul className="md-ul">{children}</ul>;
+          },
+          ol({ children }) {
+            return <ol className="md-ol">{children}</ol>;
+          },
+          li({ children }) {
+            return <li className="md-li">{children}</li>;
+          },
+          code({ className, children, ...props }) {
+            const isBlock = className?.includes('language-');
+            if (isBlock) {
+              return <code className={`${className || ''} md-code-block`} {...props}>{children}</code>;
+            }
+            return <code className="md-code-inline" {...props}>{children}</code>;
+          },
+          pre({ children }) {
+            return <pre className="md-pre">{children}</pre>;
+          },
+          table({ children }) {
+            return (
+              <div className="md-table-wrapper">
+                <table className="md-table">{children}</table>
+              </div>
+            );
+          },
+          thead({ children }) {
+            return <thead className="md-thead">{children}</thead>;
+          },
+          tbody({ children }) {
+            return <tbody className="md-tbody">{children}</tbody>;
+          },
+          tr({ children }) {
+            return <tr className="md-tr">{children}</tr>;
+          },
+          th({ children }) {
+            return <th className="md-th">{children}</th>;
+          },
+          td({ children }) {
+            return <td className="md-td">{children}</td>;
+          },
+          blockquote({ children }) {
+            return <blockquote className="md-blockquote">{children}</blockquote>;
+          },
+          hr() {
+            return <hr className="md-hr" />;
+          },
+          a({ href, children }) {
+            return <a href={href} target="_blank" rel="noopener noreferrer" className="md-link">{children}</a>;
+          },
+          strong({ children }) {
+            return <strong className="md-strong">{children}</strong>;
+          },
+          em({ children }) {
+            return <em className="md-em">{children}</em>;
           },
         }}
       >

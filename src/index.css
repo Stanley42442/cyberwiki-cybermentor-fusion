@@ -5,7 +5,7 @@
 @tailwind utilities;
 
 @layer base {
-  /* Force dark mode — cybersecurity platform, cyan/navy palette */
+  /* ── Dark mode (default) — cybersecurity platform, cyan/navy palette ── */
   :root {
     --background: 217 62% 8%;
     --foreground: 210 25% 90%;
@@ -39,9 +39,30 @@
     --sidebar-accent-foreground: 210 25% 90%;
     --sidebar-border: 217 50% 15%;
     --sidebar-ring: 192 100% 50%;
+
+    /* ── Study note heading palette (dark mode) ── */
+    --md-h1-color: 192 100% 65%;      /* bright cyan */
+    --md-h1-bar: 192 100% 50%;
+    --md-h2-color: 165 80% 55%;       /* teal-green */
+    --md-h2-border: 165 80% 40%;
+    --md-h3-color: 210 100% 72%;      /* periwinkle blue */
+    --md-h3-dot: 210 100% 65%;
+    --md-h4-color: 280 60% 72%;       /* soft purple */
+    --md-strong-color: 192 100% 75%;
+    --md-code-bg: 217 50% 14%;
+    --md-code-color: 165 80% 60%;
+    --md-table-header-bg: 192 100% 50% / 0.12;
+    --md-table-row-alt: 217 50% 13% / 0.6;
+    --md-table-border: 217 45% 22%;
+    --md-blockquote-border: 192 100% 50%;
+    --md-blockquote-bg: 192 100% 50% / 0.06;
+    --md-hr-color: 217 45% 22%;
+    --md-link-color: 192 100% 60%;
+    --md-body-color: 210 18% 82%;
+    --md-em-color: 40 95% 68%;        /* warm amber for emphasis */
   }
 
-  /* Light mode variant — primary stays cyan */
+  /* ── Light mode variant ── */
   .light {
     --background: 210 30% 97%;
     --foreground: 217 55% 10%;
@@ -49,27 +70,48 @@
     --card-foreground: 217 55% 10%;
     --popover: 210 30% 94%;
     --popover-foreground: 217 55% 10%;
-    --primary: 192 90% 42%;
+    --primary: 192 90% 38%;
     --primary-foreground: 0 0% 100%;
     --secondary: 210 20% 88%;
     --secondary-foreground: 217 30% 30%;
     --muted: 210 20% 90%;
     --muted-foreground: 215 15% 45%;
-    --accent: 192 90% 42%;
+    --accent: 192 90% 38%;
     --accent-foreground: 0 0% 100%;
     --destructive: 0 84% 60%;
     --destructive-foreground: 210 40% 98%;
     --border: 210 20% 82%;
     --input: 210 20% 82%;
-    --ring: 192 90% 42%;
+    --ring: 192 90% 38%;
     --sidebar-background: 210 30% 94%;
     --sidebar-foreground: 217 55% 10%;
-    --sidebar-primary: 192 90% 42%;
+    --sidebar-primary: 192 90% 38%;
     --sidebar-primary-foreground: 0 0% 100%;
     --sidebar-accent: 210 20% 88%;
     --sidebar-accent-foreground: 217 55% 10%;
     --sidebar-border: 210 20% 82%;
-    --sidebar-ring: 192 90% 42%;
+    --sidebar-ring: 192 90% 38%;
+
+    /* ── Study note heading palette (light mode) ── */
+    --md-h1-color: 192 90% 28%;       /* deep teal */
+    --md-h1-bar: 192 90% 38%;
+    --md-h2-color: 155 70% 28%;       /* forest green */
+    --md-h2-border: 155 70% 38%;
+    --md-h3-color: 220 80% 42%;       /* royal blue */
+    --md-h3-dot: 220 80% 50%;
+    --md-h4-color: 270 50% 45%;       /* purple */
+    --md-strong-color: 192 90% 28%;
+    --md-code-bg: 210 25% 88%;
+    --md-code-color: 155 70% 30%;
+    --md-table-header-bg: 192 90% 38% / 0.1;
+    --md-table-row-alt: 210 20% 93%;
+    --md-table-border: 210 20% 78%;
+    --md-blockquote-border: 192 90% 38%;
+    --md-blockquote-bg: 192 90% 38% / 0.06;
+    --md-hr-color: 210 20% 80%;
+    --md-link-color: 192 90% 32%;
+    --md-body-color: 217 30% 22%;
+    --md-em-color: 30 80% 40%;
   }
 }
 
@@ -169,5 +211,280 @@
   @keyframes blink-red {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.3; }
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   STUDY NOTE MARKDOWN STYLES
+   All .md-* classes are used by MarkdownRenderer.tsx.
+   CSS variables switch automatically between dark/light via :root and .light.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.md-note-body {
+  color: hsl(var(--md-body-color));
+  font-size: 0.9375rem;   /* 15px — more comfortable reading size */
+  line-height: 1.85;
+  max-width: 100%;
+}
+
+/* ── H1 — chapter / top-level heading ─────────────────────────────────── */
+.md-h1 {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 1.45rem;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  color: hsl(var(--md-h1-color));
+  margin-top: 2.5rem;
+  margin-bottom: 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid hsl(var(--md-h1-bar) / 0.25);
+  text-shadow: 0 0 20px hsl(var(--md-h1-color) / 0.35);
+}
+.md-note-body > :first-child.md-h1 {
+  margin-top: 0;
+}
+.md-h1-marker {
+  color: hsl(var(--md-h1-bar));
+  font-size: 1.6rem;
+  line-height: 1;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+/* ── H2 — section heading ──────────────────────────────────────────────── */
+.md-h2 {
+  font-size: 1.175rem;
+  font-weight: 700;
+  color: hsl(var(--md-h2-color));
+  margin-top: 2rem;
+  margin-bottom: 0.65rem;
+  padding-left: 0.85rem;
+  border-left: 3px solid hsl(var(--md-h2-border));
+  background: hsl(var(--md-h2-border) / 0.05);
+  border-radius: 0 6px 6px 0;
+  padding-top: 0.3rem;
+  padding-bottom: 0.3rem;
+}
+
+/* ── H3 — sub-section ──────────────────────────────────────────────────── */
+.md-h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 1.025rem;
+  font-weight: 600;
+  color: hsl(var(--md-h3-color));
+  margin-top: 1.6rem;
+  margin-bottom: 0.5rem;
+}
+.md-h3-dot {
+  font-size: 0.5rem;
+  color: hsl(var(--md-h3-dot));
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+
+/* ── H4 — minor sub-heading ────────────────────────────────────────────── */
+.md-h4 {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: hsl(var(--md-h4-color));
+  margin-top: 1.25rem;
+  margin-bottom: 0.4rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+/* ── Paragraphs ────────────────────────────────────────────────────────── */
+.md-p {
+  margin-top: 0;
+  margin-bottom: 1rem;
+  color: hsl(var(--md-body-color));
+  line-height: 1.85;
+}
+
+/* ── Lists ─────────────────────────────────────────────────────────────── */
+.md-ul {
+  list-style: none;
+  padding-left: 1.25rem;
+  margin-bottom: 1rem;
+}
+.md-ul > .md-li {
+  position: relative;
+  padding-left: 1rem;
+  margin-bottom: 0.45rem;
+}
+.md-ul > .md-li::before {
+  content: '›';
+  position: absolute;
+  left: -0.1rem;
+  color: hsl(var(--md-h2-border));
+  font-weight: 700;
+  font-size: 1.1em;
+}
+
+.md-ol {
+  list-style: decimal;
+  padding-left: 1.75rem;
+  margin-bottom: 1rem;
+}
+.md-ol > .md-li {
+  padding-left: 0.3rem;
+  margin-bottom: 0.45rem;
+}
+.md-ol > .md-li::marker {
+  color: hsl(var(--md-h3-dot));
+  font-weight: 600;
+}
+
+.md-li {
+  line-height: 1.75;
+  color: hsl(var(--md-body-color));
+}
+
+/* ── Inline code ───────────────────────────────────────────────────────── */
+.md-code-inline {
+  font-family: 'JetBrains Mono', 'Share Tech Mono', monospace;
+  font-size: 0.84em;
+  padding: 0.15em 0.45em;
+  border-radius: 4px;
+  background: hsl(var(--md-code-bg));
+  color: hsl(var(--md-code-color));
+  border: 1px solid hsl(var(--md-code-color) / 0.2);
+}
+
+/* ── Code blocks ───────────────────────────────────────────────────────── */
+.md-pre {
+  background: hsl(var(--md-code-bg));
+  border: 1px solid hsl(var(--md-table-border));
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  overflow-x: auto;
+  margin-bottom: 1.25rem;
+  font-size: 0.85rem;
+  line-height: 1.65;
+}
+.md-pre > .md-code-block {
+  font-family: 'JetBrains Mono', 'Share Tech Mono', monospace;
+  color: hsl(var(--md-code-color));
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: inherit;
+}
+
+/* ── Tables ────────────────────────────────────────────────────────────── */
+.md-table-wrapper {
+  overflow-x: auto;
+  margin-bottom: 1.5rem;
+  border-radius: 10px;
+  border: 1px solid hsl(var(--md-table-border));
+  /* Subtle scroll hint on mobile */
+  -webkit-overflow-scrolling: touch;
+}
+.md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  min-width: 400px;         /* prevents collapse on tiny screens */
+}
+.md-thead {
+  background: hsl(var(--md-table-header-bg));
+}
+.md-th {
+  padding: 0.65rem 1rem;
+  text-align: left;
+  font-weight: 700;
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: hsl(var(--md-h1-color));
+  border-bottom: 2px solid hsl(var(--md-h1-bar) / 0.35);
+  white-space: nowrap;
+}
+.md-tbody > .md-tr:nth-child(even) {
+  background: hsl(var(--md-table-row-alt));
+}
+.md-tr {
+  border-bottom: 1px solid hsl(var(--md-table-border));
+  transition: background 0.15s;
+}
+.md-tr:hover {
+  background: hsl(var(--md-h2-border) / 0.06) !important;
+}
+.md-td {
+  padding: 0.6rem 1rem;
+  color: hsl(var(--md-body-color));
+  vertical-align: top;
+  line-height: 1.6;
+}
+
+/* ── Blockquotes ───────────────────────────────────────────────────────── */
+.md-blockquote {
+  border-left: 3px solid hsl(var(--md-blockquote-border));
+  background: hsl(var(--md-blockquote-bg));
+  border-radius: 0 8px 8px 0;
+  padding: 0.65rem 1rem;
+  margin: 1rem 0 1.25rem;
+  color: hsl(var(--md-body-color) / 0.8);
+  font-style: italic;
+}
+.md-blockquote .md-p:last-child {
+  margin-bottom: 0;
+}
+
+/* ── Horizontal rule ───────────────────────────────────────────────────── */
+.md-hr {
+  border: none;
+  border-top: 1px solid hsl(var(--md-hr-color));
+  margin: 2rem 0;
+  opacity: 0.5;
+}
+
+/* ── Links ─────────────────────────────────────────────────────────────── */
+.md-link {
+  color: hsl(var(--md-link-color));
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: hsl(var(--md-link-color) / 0.4);
+  transition: color 0.15s, text-decoration-color 0.15s;
+}
+.md-link:hover {
+  text-decoration-color: hsl(var(--md-link-color));
+}
+
+/* ── Strong / Em ───────────────────────────────────────────────────────── */
+.md-strong {
+  font-weight: 700;
+  color: hsl(var(--md-strong-color));
+}
+.md-em {
+  font-style: italic;
+  color: hsl(var(--md-em-color));
+}
+
+/* ── Mobile adjustments ────────────────────────────────────────────────── */
+@media (max-width: 640px) {
+  .md-note-body {
+    font-size: 0.9rem;
+    line-height: 1.8;
+  }
+  .md-h1 {
+    font-size: 1.2rem;
+    margin-top: 2rem;
+  }
+  .md-h2 {
+    font-size: 1.05rem;
+  }
+  .md-h3 {
+    font-size: 0.95rem;
+  }
+  .md-th,
+  .md-td {
+    padding: 0.5rem 0.65rem;
+    font-size: 0.8rem;
   }
 }

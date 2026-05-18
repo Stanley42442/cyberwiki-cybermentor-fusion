@@ -1,6 +1,7 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Search, Bell, LogOut, User, Menu, X, Brain, Sparkles } from "lucide-react";
+import { Search, Bell, LogOut, User, Menu, X, Brain, Sparkles, Sun, Moon } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { useTheme } from "@/lib/theme-context";
 import { useState, useRef, useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 
@@ -8,6 +9,7 @@ const Header = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout, notifications, unreadCount, markNotificationRead } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const [showNotifications, setShowNotifications] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -96,6 +98,16 @@ const Header = () => {
         </div>
 
         <div className="flex items-center gap-3">
+          {/* Theme toggle */}
+          <button
+            onClick={toggleTheme}
+            className="p-2 text-muted-foreground hover:text-foreground transition-colors rounded-lg hover:bg-secondary/60"
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
+          >
+            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+
           {user && (
             <div className="relative" ref={notifRef}>
               <button
@@ -215,6 +227,17 @@ const Header = () => {
                   {link.highlight && <span className="ml-auto px-1.5 py-0.5 text-[10px] font-mono rounded bg-primary/15 text-primary border border-primary/25">AI</span>}
                 </Link>
               ))}
+
+              <div className="border-t border-border my-2" />
+
+              {/* Theme toggle row in mobile menu */}
+              <button
+                onClick={toggleTheme}
+                className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm text-muted-foreground hover:bg-secondary/50 hover:text-foreground min-h-[44px]"
+              >
+                {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                {theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              </button>
 
               <div className="border-t border-border my-2" />
 
