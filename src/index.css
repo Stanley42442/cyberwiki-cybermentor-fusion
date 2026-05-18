@@ -563,110 +563,113 @@
 
 /* ══════════════════════════════════════════════════════════════════════════
    CHAPTER & SUBCHAPTER HEADING STYLES
-   Applied by MarkdownRenderer when heading text matches CHAPTER X or X.X
+   Chapter  → bold + primary color + solid background highlight
+   Subchapter → bold + underlined + no color (inherits body text)
    ══════════════════════════════════════════════════════════════════════════ */
 
-/* ── CHAPTER banner ────────────────────────────────────────────────────── */
+/* ── CHAPTER — solid colored banner, impossible to miss ───────────────── */
 .md-h-chapter {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  margin-top: 3rem;
-  margin-bottom: 1.25rem;
-  padding: 0.85rem 1.1rem;
-  border-radius: 10px;
-  background: linear-gradient(
-    135deg,
-    hsl(var(--md-h1-bar) / 0.18) 0%,
-    hsl(var(--md-h2-border) / 0.12) 100%
-  );
-  border: 1px solid hsl(var(--md-h1-bar) / 0.30);
-  box-shadow: 0 0 24px hsl(var(--md-h1-bar) / 0.10);
+  gap: 0.65rem;
+  margin-top: 2.75rem;
+  margin-bottom: 1.1rem;
+  padding: 0.8rem 1rem;
+  border-radius: 8px;
+  /* Solid background that works in both modes */
+  background-color: hsl(var(--primary) / 0.15);
+  border-left: 4px solid hsl(var(--primary));
   overflow-wrap: break-word;
   word-break: break-word;
 }
-/* remove top margin when it's the very first element */
 .md-note-body > .md-h-chapter:first-child {
   margin-top: 0;
 }
 
 .md-h-chapter-label {
-  font-size: 1.15rem;
+  font-size: 1.1rem;
   flex-shrink: 0;
   line-height: 1;
 }
 
 .md-h-chapter-text {
-  font-size: 1.05rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  color: hsl(var(--md-h1-color));
-  text-shadow: 0 0 16px hsl(var(--md-h1-bar) / 0.40);
+  font-size: 1.075rem;
+  font-weight: 900;              /* heaviest weight — stands out immediately */
+  letter-spacing: 0.05em;
   line-height: 1.35;
+  /* Use the primary token — vivid cyan in dark, deep teal in light */
+  color: hsl(var(--primary));
+  overflow-wrap: break-word;
+  word-break: break-word;
 }
 
-/* ── Numbered subchapter (2.1, 2.2 …) ─────────────────────────────────── */
+/* Extra contrast in light mode where primary is a darker teal */
+html.light .md-h-chapter-text {
+  color: hsl(192 90% 30%);
+}
+html.light .md-h-chapter {
+  background-color: hsl(192 90% 38% / 0.10);
+  border-left-color: hsl(192 90% 38%);
+}
+
+/* ── SUBCHAPTER — bold + underlined, no color ─────────────────────────── */
 .md-h-subchapter {
   display: flex;
   align-items: baseline;
-  gap: 0.55rem;
-  margin-top: 1.75rem;
-  margin-bottom: 0.6rem;
-  padding: 0.45rem 0.85rem 0.45rem 0;
-  border-left: 3px solid hsl(var(--md-h2-border));
-  padding-left: 0.85rem;
-  background: hsl(var(--md-h2-border) / 0.07);
-  border-radius: 0 8px 8px 0;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  margin-top: 1.65rem;
+  margin-bottom: 0.55rem;
   overflow-wrap: break-word;
   word-break: break-word;
-  flex-wrap: wrap;
+  /* No background, no border — clean and readable */
 }
 
-/* smaller variant for h3-level subchapters */
 .md-h-subchapter--sm {
-  margin-top: 1.35rem;
-  padding: 0.35rem 0.75rem 0.35rem 0.75rem;
+  margin-top: 1.25rem;
 }
 
 .md-h-subchapter-num {
   font-family: 'JetBrains Mono', 'Share Tech Mono', monospace;
-  font-size: 0.85em;
+  font-size: 1rem;
   font-weight: 800;
-  color: hsl(var(--md-h1-bar));
-  background: hsl(var(--md-h1-bar) / 0.12);
-  border: 1px solid hsl(var(--md-h1-bar) / 0.25);
-  border-radius: 5px;
-  padding: 0.05em 0.45em;
+  /* Same color as title text — no extra accent */
+  color: inherit;
   flex-shrink: 0;
-  letter-spacing: 0.02em;
 }
 
 .md-h-subchapter-title {
-  font-size: 1.025rem;
+  font-size: 1rem;
   font-weight: 700;
-  color: hsl(var(--md-h2-color));
-  letter-spacing: 0.03em;
+  /* Inherits body foreground — no color per user request */
+  color: hsl(var(--foreground));
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 2px;
+  letter-spacing: 0.02em;
   line-height: 1.35;
 }
 .md-h-subchapter--sm .md-h-subchapter-title {
   font-size: 0.9375rem;
+  font-weight: 700;
+  text-decoration-thickness: 1.5px;
 }
 
-/* ── Mobile ─────────────────────────────────────────────────────────────── */
+/* ── Mobile tweaks ──────────────────────────────────────────────────────── */
 @media (max-width: 640px) {
   .md-h-chapter {
-    margin-top: 2.25rem;
-    padding: 0.7rem 0.85rem;
-    border-radius: 8px;
+    margin-top: 2.1rem;
+    padding: 0.65rem 0.8rem;
+    gap: 0.5rem;
   }
   .md-h-chapter-text {
-    font-size: 0.9rem;
-    letter-spacing: 0.04em;
-  }
-  .md-h-subchapter {
-    padding: 0.35rem 0.65rem;
+    font-size: 0.9375rem;
+    letter-spacing: 0.03em;
   }
   .md-h-subchapter-title {
+    font-size: 0.9rem;
+  }
+  .md-h-subchapter-num {
     font-size: 0.9rem;
   }
 }
