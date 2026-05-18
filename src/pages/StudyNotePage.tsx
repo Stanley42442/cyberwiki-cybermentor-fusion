@@ -37,7 +37,7 @@ const StudyNotePage = () => {
         <p>Generated: {new Date(note.generatedAt).toLocaleDateString()} · Sources: {note.sourceCount}</p>
       </div>
 
-      <div className="container mx-auto px-4 py-8">
+      <div className="container mx-auto px-4 sm:px-6 py-6 sm:py-8 max-w-4xl">
         <div className="flex items-center justify-between mb-6">
           <Link to={`/course/${course.id}`} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors">
             <ArrowLeft className="h-4 w-4" /> {course.code}
@@ -54,8 +54,8 @@ const StudyNotePage = () => {
           </p>
         </div>
 
-        <div className="flex gap-6">
-          <div className="flex-1">
+        <div className="flex flex-col xl:flex-row gap-6">
+          <div className="flex-1 min-w-0">
             <SyncPlayer content={note.content} syncMetadata={note.syncMetadata} />
           </div>
           <StudyNoteTOC content={note.content} />
