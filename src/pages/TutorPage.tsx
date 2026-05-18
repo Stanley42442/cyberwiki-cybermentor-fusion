@@ -836,11 +836,11 @@ export default function TutorPage() {
                     </div>
                   )}
                   {messages.filter(m => !m.isSummary).map((m, i) => (
-                    <div key={i} className={`flex gap-3 ${m.role === 'user' ? 'flex-row-reverse' : 'flex-row'}`}>
+                    <div key={i} className={`flex gap-3 ${m.role === 'user' ? 'flex-row-reverse' : 'flex-row'} min-w-0`}>
                       <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm flex-shrink-0 ${m.role === 'assistant' ? 'bg-primary/15 border border-primary/25 text-primary' : 'bg-secondary border border-border text-muted-foreground text-xs font-mono'}`}>
                         {m.role === 'assistant' ? '🛡' : user?.display_name?.charAt(0).toUpperCase() ?? 'U'}
                       </div>
-                      <div className={`max-w-[85%] ${m.role === 'assistant' ? 'tutor-bubble-ai' : 'tutor-bubble-user'}`} dangerouslySetInnerHTML={{ __html: renderMD(m.content) }} />
+                      <div className={`min-w-0 max-w-[85%] ${m.role === 'assistant' ? 'tutor-bubble-ai' : 'tutor-bubble-user'}`} dangerouslySetInnerHTML={{ __html: renderMD(m.content) }} />
                     </div>
                   ))}
                   {(loading || summarising) && <div className="flex gap-3"><div className="w-8 h-8 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-sm flex-shrink-0">🛡</div><div className="tutor-bubble-ai flex items-center gap-1.5"><span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" /></div></div>}
@@ -852,13 +852,15 @@ export default function TutorPage() {
                     <div className="flex gap-2 items-end">
                       <textarea ref={taRef} rows={1} value={input}
                         placeholder={mode === 'lab' ? 'Paste your terminal output...' : mode === 'scenario' ? 'Your analysis...' : 'Answer or ask anything...'}
-                        className="flex-1 bg-background border border-border rounded-xl px-4 py-3 text-sm text-foreground resize-none min-h-[46px] max-h-[120px] outline-none focus:border-primary/50 transition-colors"
+                        className="flex-1 min-w-0 bg-background border border-border rounded-xl px-3 py-3 text-sm text-foreground resize-none min-h-[46px] max-h-[120px] outline-none focus:border-primary/50 transition-colors"
                         onChange={e => { setInput(e.target.value); if (taRef.current) { taRef.current.style.height = 'auto'; taRef.current.style.height = Math.min(taRef.current.scrollHeight, 120) + 'px'; } }}
                         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
                       <button onClick={send} disabled={loading || !input.trim()} className="w-11 h-11 flex-shrink-0 bg-primary rounded-xl flex items-center justify-center hover:bg-primary/90 disabled:opacity-30"><Send className="h-4 w-4 text-primary-foreground" /></button>
                     </div>
                     <AIMessageCounter usage={aiUsage} tier={user?.tier} subscriptionExpiresAt={(user as Record<string, unknown> | null)?.subscription_expires_at as string | null} />
-                    <p className="text-[11px] font-mono text-muted-foreground mt-1 px-1">ENTER send · SHIFT+ENTER new line · type "quiz me", "exam", "lab", "scenario" to switch modes</p>
+                    {/* Desktop hint only — too long for mobile */}
+                    <p className="hidden sm:block text-[11px] font-mono text-muted-foreground mt-1 px-1">ENTER send · SHIFT+ENTER new line · type "quiz me", "exam", "lab", "scenario" to switch modes</p>
+                    <p className="sm:hidden text-[11px] font-mono text-muted-foreground mt-1 px-1">ENTER to send · SHIFT+ENTER new line</p>
                   </div>
                 )}
               </>
