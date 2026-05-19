@@ -16,10 +16,12 @@ interface MarkdownRendererProps {
 }
 
 // ── Pattern matching on raw lines ────────────────────────────────────────
-// CHAPTER 1, CHAPTER TWO, CH. 3 — any heading level (# or ##)
-const CHAPTER_LINE = /^#{1,2}\s+(CHAPTER\s+[\dIVXivx]+[^\n]*)/i;
-// 1.1, 2.3, 10.5 — any heading level (# through ###)
-const SUBCHAPTER_LINE = /^#{1,3}\s+(\d+\.\d+\s*[^\n]*)/;
+// CHAPTER heading — optional ## prefix, handles both markdown and plain text notes
+const CHAPTER_LINE = /^(?:#{1,2}\s+)?(CHAPTER\s+[\dIVXivx]+[^\n]*)/i;
+// Subchapter with ## prefix: "## 1.1 ANYTHING"
+const SUBCHAPTER_LINE_MD = /^#{1,3}\s+(\d+\.\d+\s+[^\n]*)/;
+// Subchapter plain text: "1.1 ANYTHING IN ALL CAPS" (no lowercase = heading, not body text)
+const SUBCHAPTER_LINE_PLAIN = /^(\d+\.\d+\s+[A-Z0-9][A-Z0-9\s\(\)\-\:\,\/\.\'\"!?]{1,120})$/;
 
 type Chunk =
   | { kind: 'md';         text: string }
@@ -31,8 +33,10 @@ function splitContent(raw: string): Chunk[] {
   let buf = '';
 
   for (const line of raw.split('\n')) {
-    const chM = line.match(CHAPTER_LINE);
-    const subM = line.match(SUBCHAPTER_LINE);
+    const chM    = line.match(CHAPTER_LINE);
+    const subMD  = line.match(SUBCHAPTER_LINE_MD);
+    const subTxt = line.match(SUBCHAPTER_LINE_PLAIN);
+    const subM   = subMD || subTxt;
 
     if (chM) {
       if (buf.trim()) { chunks.push({ kind: 'md', text: buf }); buf = ''; }
