@@ -2,6 +2,7 @@
 import { useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
+import { AnimatePresence, motion } from "framer-motion";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -34,64 +35,78 @@ import SubscribePage from "./pages/SubscribePage";
 import SessionPage from "./pages/SessionPage";
 import ResetPassword from "./pages/ResetPassword";
 
-// ── PostHog SPA page tracker ───────────────────────────────────────────────
-// React Router never causes a real page load, so PostHog can't auto-detect
-// navigation. This component fires $pageleave + $pageview on every route change.
 function PostHogPageTracker() {
   const location = useLocation();
   useEffect(() => {
-    // Capture the new page view on every route change
     posthog.capture("$pageview", { $current_url: window.location.href });
   }, [location.pathname, location.search]);
   return null;
+}
+
+// ── Animated route wrapper — fast 150ms fade + tiny upward slide ─────────
+function AnimatedRoutes() {
+  const location = useLocation();
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div
+        key={location.pathname}
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -4 }}
+        transition={{ duration: 0.15, ease: [0.25, 0.46, 0.45, 0.94] }}
+        style={{ display: "contents" }}
+      >
+        <Routes location={location}>
+          <Route path="/"                          element={<Index />} />
+          <Route path="/browse"                    element={<Browse />} />
+          <Route path="/year/:level"               element={<YearLevel />} />
+          <Route path="/search"                    element={<Search />} />
+          <Route path="/course/:id"                element={<CoursePage />} />
+          <Route path="/course/:id/study-note"     element={<StudyNotePage />} />
+          <Route path="/course/:id/past-questions" element={<PastQuestionsPage />} />
+          <Route path="/course/:id/tutor"          element={<CourseTutorPage />} />
+          <Route path="/contribute"                element={<Contribute />} />
+          <Route path="/leaderboard"               element={<Leaderboard />} />
+          <Route path="/profile"                   element={<Profile />} />
+          <Route path="/login"                     element={<Login />} />
+          <Route path="/signup"                    element={<Signup />} />
+          <Route path="/reset-password"            element={<ResetPassword />} />
+          <Route path="/admin"                     element={<AdminDashboard />} />
+          <Route path="/issues"                    element={<IssuesPage />} />
+          <Route path="/tutor"                     element={<TutorSelectPage />} />
+          <Route path="/tutor/career"              element={<TutorPage />} />
+          <Route path="/dept/:deptId"              element={<DeptLandingPage />} />
+          <Route path="/subscribe"                 element={<SubscribePage />} />
+          <Route path="/session"                   element={<SessionPage />} />
+          <Route path="*"                          element={<NotFound />} />
+        </Routes>
+      </motion.div>
+    </AnimatePresence>
+  );
 }
 
 const queryClient = new QueryClient();
 
 const App = () => (
   <ErrorBoundary>
-  <QueryClientProvider client={queryClient}>
-    <ThemeProvider>
-      <TooltipProvider>
-        <Toaster />
-        <Sonner />
-        <BrowserRouter>
-          {/* Must be inside BrowserRouter so useLocation works */}
-          <PostHogPageTracker />
-          <AuthProvider>
-            <CoursesProvider>
-              <ContributionsProvider>
-                <Routes>
-                  <Route path="/"                         element={<Index />} />
-                  <Route path="/browse"                   element={<Browse />} />
-                  <Route path="/year/:level"              element={<YearLevel />} />
-                  <Route path="/search"                   element={<Search />} />
-                  <Route path="/course/:id"               element={<CoursePage />} />
-                  <Route path="/course/:id/study-note"    element={<StudyNotePage />} />
-                  <Route path="/course/:id/past-questions" element={<PastQuestionsPage />} />
-                  <Route path="/course/:id/tutor"         element={<CourseTutorPage />} />
-                  <Route path="/contribute"               element={<Contribute />} />
-                  <Route path="/leaderboard"              element={<Leaderboard />} />
-                  <Route path="/profile"                  element={<Profile />} />
-                  <Route path="/login"                    element={<Login />} />
-                  <Route path="/signup"                   element={<Signup />} />
-                  <Route path="/reset-password"           element={<ResetPassword />} />
-                  <Route path="/admin"                    element={<AdminDashboard />} />
-                  <Route path="/issues"                   element={<IssuesPage />} />
-                  <Route path="/tutor"                    element={<TutorSelectPage />} />
-                  <Route path="/tutor/career"             element={<TutorPage />} />
-                  <Route path="/dept/:deptId"             element={<DeptLandingPage />} />
-                  <Route path="/subscribe"               element={<SubscribePage />} />
-                  <Route path="/session"                 element={<SessionPage />} />
-                  <Route path="*"                         element={<NotFound />} />
-                </Routes>
-              </ContributionsProvider>
-            </CoursesProvider>
-          </AuthProvider>
-        </BrowserRouter>
-      </TooltipProvider>
-    </ThemeProvider>
-  </QueryClientProvider>
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider>
+        <TooltipProvider>
+          <Toaster />
+          <Sonner />
+          <BrowserRouter>
+            <PostHogPageTracker />
+            <AuthProvider>
+              <CoursesProvider>
+                <ContributionsProvider>
+                  <AnimatedRoutes />
+                </ContributionsProvider>
+              </CoursesProvider>
+            </AuthProvider>
+          </BrowserRouter>
+        </TooltipProvider>
+      </ThemeProvider>
+    </QueryClientProvider>
   </ErrorBoundary>
 );
 

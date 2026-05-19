@@ -269,10 +269,6 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
   const adminDelete = useCallback(async (id: string) => {
     const contrib = contributions.find(c => c.id === id);
 
-    // Use the admin-delete edge function (service role key) instead of the
-    // client-side delete. The client-side delete silently fails because
-    // auth.uid() can be null inside RLS for certain operations, meaning
-    // is_admin() always returns false at the DB level even for admin users.
     const { data, error } = await supabase.functions.invoke('admin-delete', {
       body: { contributionId: id },
     });
@@ -291,6 +287,21 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
     setContributions(updated);
     setCachedContributions(updated);
     toast.success(`Deleted "${contrib?.title ?? 'contribution'}"`);
+
+    // If this was the last contribution for a course, also delete its study note
+    // so the old note doesn't persist when a new one is generated later.
+    if (contrib) {
+      const remainingForCourse = updated.filter(c => c.courseId === contrib.courseId);
+      if (remainingForCourse.length === 0) {
+        await supabase.from('study_notes').delete().eq('course_id', contrib.courseId);
+        setStudyNotes(prev => {
+          const next = { ...prev };
+          delete next[contrib.courseId];
+          return next;
+        });
+        console.log(`[adminDelete] Cleared study note for ${contrib.courseId} — no contributions remain`);
+      }
+    }
   }, [contributions]);
 
   const submitContribution = async (contrib: Omit<Contribution, 'id' | 'status' | 'submittedAt' | 'isFastTrack'>) => {
@@ -588,6 +599,23 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
         const fps = loadFingerprints();
         fps[courseId] = generateFingerprint(approved);
         try { saveFingerprints(fps); } catch { /* localStorage full */ }
+
+        // Re-fetch study notes from DB so UI reflects what was actually saved,
+        // not stale client-side state (fixes "old note persists" after delete + regen).
+        const { data: freshNotes } = await supabase.from('study_notes').select('*');
+        if (freshNotes) {
+          const mapped: Record<string, StudyNote> = {};
+          for (const n of freshNotes) {
+            mapped[n.course_id] = {
+              content: n.content,
+              generatedAt: n.generated_at,
+              sourceCount: n.source_count ?? 0,
+              syncMetadata: n.sync_metadata,
+              includedContribIds: n.included_contrib_ids ?? [],
+            };
+          }
+          setStudyNotes(mapped);
+        }
       }
     } catch (e) {
       console.error('[contributions] Force generate failed:', e);

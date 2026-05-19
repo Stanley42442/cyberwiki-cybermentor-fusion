@@ -1,11 +1,32 @@
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import Layout from "@/components/Layout";
 import { useCourses } from "@/lib/courses-context";
 import { useContributions } from "@/lib/contributions-context";
 import { yearLevelMeta } from "@/lib/placeholder-data";
-import { motion } from "framer-motion";
+import { motion, useMotionValue, useSpring, useTransform, AnimatePresence } from "framer-motion";
+
+function TiltCard({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  const x = useMotionValue(0);
+  const y = useMotionValue(0);
+  const rotateX = useSpring(useTransform(y, [-0.5, 0.5], [5, -5]), { stiffness: 260, damping: 26 });
+  const rotateY = useSpring(useTransform(x, [-0.5, 0.5], [-5, 5]), { stiffness: 260, damping: 26 });
+  const onMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    x.set((e.clientX - r.left) / r.width - 0.5);
+    y.set((e.clientY - r.top) / r.height - 0.5);
+  }, [x, y]);
+  const onLeave = useCallback(() => { x.set(0); y.set(0); }, [x, y]);
+  return (
+    <motion.div className={className} style={{ rotateX, rotateY, transformPerspective: 800 }} onMouseMove={onMove} onMouseLeave={onLeave}>
+      {children}
+    </motion.div>
+  );
+}
+
+const stagger = { hidden: {}, visible: { transition: { staggerChildren: 0.07 } } };
+const fadeUp  = { hidden: { opacity: 0, y: 20 }, visible: { opacity: 1, y: 0, transition: { duration: 0.45 } } };
 
 const YearLevel = () => {
   const { level } = useParams();
@@ -44,27 +65,33 @@ const YearLevel = () => {
           ))}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {filtered.map((course, i) => {
+        <motion.div
+          className="grid grid-cols-1 md:grid-cols-2 gap-4"
+          variants={stagger} initial="hidden"
+          whileInView="visible" viewport={{ once: true, margin: "-30px" }}
+        >
+          {filtered.map((course) => {
             const contribCount = contributions.filter(c => c.courseId === course.id).length;
             return (
-              <motion.div key={course.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}>
-                <Link to={`/course/${course.id}`} className="card-cyber p-5 block">
-                  <div className="flex items-center gap-2 mb-2">
-                    <span className="badge-code">{course.code}</span>
-                    <span className="badge-semester">Sem {course.semester}</span>
-                  </div>
-                  <h3 className="font-semibold text-foreground mb-1">{course.title}</h3>
-                  <p className="text-sm text-muted-foreground mb-2">{course.description}</p>
-                  <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                    <span>{course.contributorCount} contributors</span>
-                    <span>{contribCount} contributions</span>
-                  </div>
-                </Link>
+              <motion.div key={course.id} variants={fadeUp}>
+                <TiltCard>
+                  <Link to={`/course/${course.id}`} className="card-cyber p-5 block h-full">
+                    <div className="flex items-center gap-2 mb-2">
+                      <span className="badge-code">{course.code}</span>
+                      <span className="badge-semester">Sem {course.semester}</span>
+                    </div>
+                    <h3 className="font-semibold text-foreground mb-1">{course.title}</h3>
+                    <p className="text-sm text-muted-foreground mb-2">{course.description}</p>
+                    <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                      <span>{course.contributorCount} contributors</span>
+                      <span>{contribCount} contributions</span>
+                    </div>
+                  </Link>
+                </TiltCard>
               </motion.div>
             );
           })}
-        </div>
+        </motion.div>
       </div>
     </Layout>
   );

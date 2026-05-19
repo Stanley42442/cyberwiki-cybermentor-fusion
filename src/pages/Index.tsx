@@ -13,6 +13,7 @@ import {
   useInView,
 } from "framer-motion";
 import { useRef, useEffect, useState, useCallback } from "react";
+import { useTheme } from "@/lib/theme-context";
 
 // ── Count-up hook (rAF-based, fires once on first viewport entry) ────────
 function useCountUp(target: number, duration = 1400) {
@@ -121,7 +122,12 @@ const Index = () => {
   const contributorCount  = useCountUp(totalContributors);
   const noteCount         = useCountUp(totalNotes);
 
-  // Parallax refs
+  const { theme } = useTheme();
+
+  // Hero background switches based on mode
+  const heroBg = theme === "light"
+    ? "linear-gradient(to bottom, rgba(220,235,255,0.45), rgba(240,248,255,0.88)), url('/herosection-light.webp')"
+    : "linear-gradient(to bottom, rgba(8,18,38,0.78), rgba(8,18,38,0.97)), url('/herosection.webp')";
   const heroRef   = useRef<HTMLElement>(null);
   const { scrollYProgress } = useScroll({ target: heroRef, offset: ["start start", "end start"] });
   const bgY       = useTransform(scrollYProgress, [0, 1], ["0%", "28%"]);
@@ -140,7 +146,7 @@ const Index = () => {
         <motion.div
           className="absolute inset-0 bg-cover bg-center scanlines"
           style={{
-            backgroundImage: "linear-gradient(to bottom, rgba(8,18,38,0.78), rgba(8,18,38,0.97)), url('/herosection.webp')",
+            backgroundImage: heroBg,
             y: bgY,
             scale: 1.12,
           }}
