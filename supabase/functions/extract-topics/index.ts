@@ -74,23 +74,37 @@ Deno.serve(async (req) => {
     let raw = '';
     for (const modelId of TOPIC_MODELS) {
       try {
-        const r = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${KEY}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              system_instruction: { parts: [{ text: 'Return only a valid JSON array. No markdown, no fences, no explanation.' }] },
-              contents: [{ role: 'user', parts: [{ text: PROMPT }] }],
-              generationConfig: { maxOutputTokens: 800, temperature: 0.1 },
-            }),
-          }
-        );
+        // 18 s timeout — Supabase Edge Functions have a hard limit and Gemini
+        // sometimes hangs on quota exhaustion without returning an error.
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 18_000);
+        let r: Response;
+        try {
+          r = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${KEY}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                system_instruction: { parts: [{ text: 'Return only a valid JSON array. No markdown, no fences, no explanation.' }] },
+                contents: [{ role: 'user', parts: [{ text: PROMPT }] }],
+                generationConfig: { maxOutputTokens: 800, temperature: 0.1 },
+              }),
+              signal: ctrl.signal,
+            }
+          );
+        } finally {
+          clearTimeout(timer);
+        }
         if (!r.ok) { console.warn(`[extract-topics] ${modelId} HTTP ${r.status}`); continue; }
         raw = (await r.json())?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
         if (raw) break;
       } catch (e) {
-        console.warn(`[extract-topics] ${modelId} threw:`, (e as Error).message);
+        const msg = (e as Error).message;
+        console.warn(`[extract-topics] ${modelId} threw: ${msg}`);
+        if (msg.includes('aborted') || msg.includes('AbortError')) {
+          console.warn(`[extract-topics] ${modelId} timed out after 18s — trying next model`);
+        }
       }
     }
     if (!raw) throw new Error('All models returned empty — check API quotas');
