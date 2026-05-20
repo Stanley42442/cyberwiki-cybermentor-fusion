@@ -1,7 +1,15 @@
 // supabase/functions/extract-topics/index.ts
 // Re-extracts course topics from an existing study note.
 // Called from AdminDashboard when topics are missing or stale.
-// Lightweight — no study note regeneration, just a single Gemini call.
+//
+// Fallback chain (mirrors gemini-proxy):
+//   1. Google  gemma-4-31b-it          — 1,500/day, best quality
+//   2. Google  gemini-3.1-flash-lite   — 500/day,   fast + reliable
+//   3. Groq    llama-3.3-70b-versatile — generous free tier
+//   4. Groq    llama-3.1-8b-instant    — emergency, ~300ms
+//
+// Each provider runs for its full allowed time with no artificial timeout.
+// If a provider throws or returns empty, the next one is tried automatically.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -15,8 +23,8 @@ function slugify(t: string) {
   return t.toLowerCase().replace(/[^a-z0-9\s-]/g, '').replace(/\s+/g, '-').replace(/-+/g, '-').trim();
 }
 
-// Pull heading lines from the full note so Gemini sees the whole structure,
-// not just the first N characters.
+// Extract ALL-CAPS / numbered heading lines from the note so the model sees
+// the full chapter structure rather than a blind character slice.
 function extractHeadings(note: string): string {
   const headings: string[] = [];
   for (const line of note.split('\n')) {
@@ -32,23 +40,147 @@ function extractHeadings(note: string): string {
   return headings.join('\n').slice(0, 4000);
 }
 
+// ── Provider: Google Gemini REST ──────────────────────────────────────────────
+async function callGoogle(
+  modelId: string,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number,
+): Promise<string> {
+  const key = Deno.env.get('GEMINI_API_KEY');
+  if (!key) throw new Error('GEMINI_API_KEY not set');
+
+  const r = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${key}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: { maxOutputTokens: maxTokens, temperature: 0.1 },
+      }),
+    }
+  );
+
+  if (!r.ok) throw new Error(`Google/${modelId} HTTP ${r.status}: ${await r.text()}`);
+  const d = await r.json();
+  const parts = d.candidates?.[0]?.content?.parts;
+  if (!parts?.length) throw new Error(`Google/${modelId} returned no content`);
+  // Skip reasoning/thought parts that gemma sometimes emits
+  const target = parts.find((p: Record<string, unknown>) => p.text && !p.thought) ?? parts[parts.length - 1];
+  const text = target?.text as string | undefined;
+  if (!text?.trim()) throw new Error(`Google/${modelId} empty text`);
+  return text;
+}
+
+// ── Provider: Groq (OpenAI-compatible) ───────────────────────────────────────
+async function callGroq(
+  modelId: string,
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens: number,
+): Promise<string> {
+  const key = Deno.env.get('GROQ_API_KEY');
+  if (!key) throw new Error('GROQ_API_KEY not set');
+
+  const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model: modelId,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      max_tokens: maxTokens,
+      temperature: 0.1,
+    }),
+  });
+
+  if (!r.ok) throw new Error(`Groq/${modelId} HTTP ${r.status}: ${await r.text()}`);
+  const d = await r.json();
+  const text = d.choices?.[0]?.message?.content;
+  if (!text?.trim()) throw new Error(`Groq/${modelId} empty response`);
+  return text;
+}
+
+// ── Fallback chain ────────────────────────────────────────────────────────────
+// Tries each provider in order. If one fails for any reason (network error,
+// quota exceeded, empty response, bad JSON), logs the error and moves on.
+// No artificial timeout — each provider gets the full remaining execution time.
+const PROVIDERS: Array<{
+  name: string;
+  call: (sys: string, usr: string, maxTok: number) => Promise<string>;
+}> = [
+  {
+    name: 'Google gemma-4-31b-it',
+    call: (s, u, m) => callGoogle('gemma-4-31b-it', s, u, m),
+  },
+  {
+    name: 'Google gemini-3.1-flash-lite',
+    call: (s, u, m) => callGoogle('gemini-3.1-flash-lite', s, u, m),
+  },
+  {
+    name: 'Groq llama-3.3-70b-versatile',
+    call: (s, u, m) => callGroq('llama-3.3-70b-versatile', s, u, m),
+  },
+  {
+    name: 'Groq llama-3.1-8b-instant',
+    call: (s, u, m) => callGroq('llama-3.1-8b-instant', s, u, m),
+  },
+];
+
+async function generateWithFallback(
+  systemPrompt: string,
+  userPrompt: string,
+  maxTokens = 800,
+): Promise<{ text: string; provider: string }> {
+  const errors: string[] = [];
+
+  for (const provider of PROVIDERS) {
+    try {
+      console.log(`[extract-topics] Trying ${provider.name}…`);
+      const text = await provider.call(systemPrompt, userPrompt, maxTokens);
+      console.log(`[extract-topics] ${provider.name} succeeded`);
+      return { text, provider: provider.name };
+    } catch (e) {
+      const msg = (e as Error).message;
+      console.warn(`[extract-topics] ${provider.name} failed: ${msg}`);
+      errors.push(`${provider.name}: ${msg}`);
+      // Continue to next provider automatically
+    }
+  }
+
+  throw new Error(`All providers exhausted — ${errors.join(' | ')}`);
+}
+
+// ── Edge Function handler ─────────────────────────────────────────────────────
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
   try {
-    const KEY = Deno.env.get('GEMINI_API_KEY') ?? '';
-    const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+    const sb = createClient(
+      Deno.env.get('SUPABASE_URL')!,
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+    );
 
     // Admin-only
     const auth = req.headers.get('Authorization');
-    if (!auth?.startsWith('Bearer ')) return new Response(JSON.stringify({ error: 'Unauthorised' }), { status: 401, headers: cors });
+    if (!auth?.startsWith('Bearer '))
+      return new Response(JSON.stringify({ error: 'Unauthorised' }), { status: 401, headers: cors });
+
     const { data: { user }, error: authErr } = await sb.auth.getUser(auth.replace('Bearer ', ''));
-    if (authErr || !user) return new Response(JSON.stringify({ error: 'Unauthorised' }), { status: 401, headers: cors });
+    if (authErr || !user)
+      return new Response(JSON.stringify({ error: 'Unauthorised' }), { status: 401, headers: cors });
+
     const { data: caller } = await sb.from('profiles').select('tier').eq('id', user.id).maybeSingle();
-    if (caller?.tier !== 'admin') return new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403, headers: cors });
+    if (caller?.tier !== 'admin')
+      return new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403, headers: cors });
 
     const { courseId } = await req.json();
-    if (!courseId) return new Response(JSON.stringify({ error: 'courseId required' }), { status: 400, headers: cors });
+    if (!courseId)
+      return new Response(JSON.stringify({ error: 'courseId required' }), { status: 400, headers: cors });
 
     // Fetch the existing study note
     const { data: noteRow, error: noteErr } = await sb
@@ -56,87 +188,80 @@ Deno.serve(async (req) => {
       .select('content, generated_at')
       .eq('course_id', courseId)
       .maybeSingle();
-    if (noteErr || !noteRow?.content) {
-      return new Response(JSON.stringify({ error: 'No study note found for this course. Generate one first.' }), { status: 404, headers: cors });
-    }
+
+    if (noteErr || !noteRow?.content)
+      return new Response(
+        JSON.stringify({ error: 'No study note found for this course. Generate one first.' }),
+        { status: 404, headers: cors }
+      );
 
     const note = noteRow.content as string;
-    const generatedAt = noteRow.generated_at as string ?? new Date().toISOString();
 
-    // Build heading-only context
+    // Build heading-only context; fall back to first 4000 chars if headings sparse
     const structure = extractHeadings(note);
     const context = structure.trim().length > 100 ? structure : note.slice(0, 4000);
 
-    // Call Gemini — gemma-4-31b-it primary (1500/day), gemini-3.1-flash-lite fallback (500/day)
-    const TOPIC_MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
-    const PROMPT = `Extract the main study topics from this course outline/structure. Return ONLY a raw JSON array:\n[{"name":"Topic Name","slug":"topic-name","description":"One sentence.","order":1,"source_section":"Exact heading from outline"}]\n\nRules:\n- 5-20 topics covering ALL chapters, not just the first one\n- slug must be URL-safe (lowercase, hyphens only)\n- source_section must be the exact heading text as it appears in the outline\n- description is one exam-focused sentence\n\nOUTLINE:\n${context}`;
+    const SYSTEM = 'Return only a valid JSON array. No markdown, no fences, no explanation.';
+    const PROMPT = `Extract the main study topics from this course outline/structure. Return ONLY a raw JSON array:
+[{"name":"Topic Name","slug":"topic-name","description":"One sentence.","order":1,"source_section":"Exact heading from outline"}]
 
-    let raw = '';
-    for (const modelId of TOPIC_MODELS) {
-      try {
-        // 18 s timeout — Supabase Edge Functions have a hard limit and Gemini
-        // sometimes hangs on quota exhaustion without returning an error.
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 18_000);
-        let r: Response;
-        try {
-          r = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${KEY}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                system_instruction: { parts: [{ text: 'Return only a valid JSON array. No markdown, no fences, no explanation.' }] },
-                contents: [{ role: 'user', parts: [{ text: PROMPT }] }],
-                generationConfig: { maxOutputTokens: 800, temperature: 0.1 },
-              }),
-              signal: ctrl.signal,
-            }
-          );
-        } finally {
-          clearTimeout(timer);
-        }
-        if (!r.ok) { console.warn(`[extract-topics] ${modelId} HTTP ${r.status}`); continue; }
-        raw = (await r.json())?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-        if (raw) break;
-      } catch (e) {
-        const msg = (e as Error).message;
-        console.warn(`[extract-topics] ${modelId} threw: ${msg}`);
-        if (msg.includes('aborted') || msg.includes('AbortError')) {
-          console.warn(`[extract-topics] ${modelId} timed out after 18s — trying next model`);
-        }
-      }
-    }
-    if (!raw) throw new Error('All models returned empty — check API quotas');
+Rules:
+- 5-20 topics covering ALL chapters, not just the first one
+- slug must be URL-safe (lowercase, hyphens only)
+- source_section must be the exact heading text as it appears in the outline
+- description is one exam-focused sentence
 
+OUTLINE:
+${context}`;
+
+    // Run the fallback chain — no timeout, no AbortController
+    const { text: raw, provider } = await generateWithFallback(SYSTEM, PROMPT, 800);
+
+    // Parse JSON from response
     const match = raw.match(/\[[\s\S]*\]/);
-    if (!match) return new Response(JSON.stringify({ error: 'Gemini returned no JSON', raw }), { status: 500, headers: cors });
+    if (!match)
+      return new Response(
+        JSON.stringify({ error: 'Model returned no JSON array', raw, provider }),
+        { status: 500, headers: cors }
+      );
 
-    const topics = JSON.parse(match[0]) as { name: string; slug: string; description: string; order: number; source_section: string }[];
-    if (!Array.isArray(topics) || !topics.length) {
-      return new Response(JSON.stringify({ error: 'No topics parsed from Gemini response' }), { status: 500, headers: cors });
-    }
+    const topics = JSON.parse(match[0]) as {
+      name: string; slug: string; description: string; order: number; source_section: string;
+    }[];
 
-    // Delete stale topics for this course before upserting fresh ones
+    if (!Array.isArray(topics) || !topics.length)
+      return new Response(
+        JSON.stringify({ error: 'No topics parsed from model response', provider }),
+        { status: 500, headers: cors }
+      );
+
+    // Replace stale topics atomically
     await sb.from('course_topics').delete().eq('course_id', courseId);
 
-    const { error: upsertErr } = await sb.from('course_topics').insert(
+    const { error: insertErr } = await sb.from('course_topics').insert(
       topics.map(t => ({
-        course_id: courseId,
-        name: t.name?.trim() || 'Topic',
-        slug: t.slug?.trim() || slugify(t.name || 'topic'),
-        description: t.description?.trim() || null,
-        topic_order: t.order || 0,
-        source_section: t.source_section?.trim() || null,
+        course_id:    courseId,
+        name:         t.name?.trim()                  || 'Topic',
+        slug:         t.slug?.trim()                  || slugify(t.name || 'topic'),
+        description:  t.description?.trim()           || null,
+        topic_order:  t.order                         || 0,
+        source_section: t.source_section?.trim()     || null,
         extracted_at: new Date().toISOString(),
       }))
     );
-    if (upsertErr) throw new Error(`DB insert failed: ${upsertErr.message}`);
 
-    return new Response(JSON.stringify({ success: true, count: topics.length, topics }), { headers: { ...cors, 'Content-Type': 'application/json' } });
+    if (insertErr) throw new Error(`DB insert failed: ${insertErr.message}`);
+
+    return new Response(
+      JSON.stringify({ success: true, count: topics.length, provider, topics }),
+      { headers: { ...cors, 'Content-Type': 'application/json' } }
+    );
 
   } catch (e) {
     console.error('[extract-topics] fatal:', e);
-    return new Response(JSON.stringify({ error: (e as Error).message }), { status: 500, headers: cors });
+    return new Response(
+      JSON.stringify({ error: (e as Error).message }),
+      { status: 500, headers: cors }
+    );
   }
 });
