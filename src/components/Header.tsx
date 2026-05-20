@@ -13,14 +13,18 @@ const Header = () => {
   const [showNotifications, setShowNotifications] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [navHidden, setNavHidden] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
+  const lastScrollY = useRef(0);
+  const ticking = useRef(false);
 
   const isActive = (path: string) =>
     path === '/tutor'
       ? location.pathname.startsWith('/tutor')
       : location.pathname === path;
 
+  // Close dropdowns on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) setShowNotifications(false);
@@ -30,7 +34,43 @@ const Header = () => {
     return () => document.removeEventListener('mousedown', handler);
   }, []);
 
+  // Close drawer on route change
   useEffect(() => { setMobileOpen(false); }, [location.pathname]);
+
+  // Body scroll lock when drawer is open
+  useEffect(() => {
+    if (mobileOpen) {
+      document.body.style.overflow = 'hidden';
+      document.body.style.touchAction = 'none';
+    } else {
+      document.body.style.overflow = '';
+      document.body.style.touchAction = '';
+    }
+    return () => {
+      document.body.style.overflow = '';
+      document.body.style.touchAction = '';
+    };
+  }, [mobileOpen]);
+
+  // Auto-hide nav on scroll down, show on scroll up
+  useEffect(() => {
+    const onScroll = () => {
+      if (ticking.current) return;
+      ticking.current = true;
+      requestAnimationFrame(() => {
+        const current = window.scrollY;
+        if (current > lastScrollY.current + 6 && current > 80) {
+          setNavHidden(true);
+        } else if (current < lastScrollY.current - 4) {
+          setNavHidden(false);
+        }
+        lastScrollY.current = current;
+        ticking.current = false;
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   const userNotifications = notifications.filter(n => n.userId === user?.mat_number || n.userId === user?.id);
 
@@ -45,7 +85,10 @@ const Header = () => {
   ];
 
   return (
-    <nav className="sticky top-0 z-50 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+    <nav
+      className="sticky top-0 z-50 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 transition-transform duration-300"
+      style={{ transform: navHidden ? 'translateY(-100%)' : 'translateY(0)' }}
+    >
       <div className="container mx-auto flex h-14 items-center justify-between px-4">
         {/* Logo */}
         <Link to="/" className="flex items-center gap-2 flex-shrink-0">
@@ -213,7 +256,7 @@ const Header = () => {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.22 }}
-              className="fixed inset-0 z-[998] bg-black/60 backdrop-blur-sm md:hidden"
+              className="fixed inset-0 z-[9998] bg-black/60 backdrop-blur-sm md:hidden"
               onClick={() => setMobileOpen(false)}
             />
 
@@ -224,7 +267,7 @@ const Header = () => {
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
               transition={{ type: "spring", stiffness: 320, damping: 32 }}
-              className="fixed top-0 right-0 z-[999] w-[78vw] max-w-[320px] bg-background border-l border-border shadow-2xl md:hidden"
+              className="fixed top-0 right-0 z-[9999] w-[78vw] max-w-[320px] bg-background border-l border-border shadow-2xl md:hidden"
               style={{ height: "100dvh", display: "flex", flexDirection: "column" }}
             >
               {/* Drawer header */}
