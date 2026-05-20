@@ -224,7 +224,8 @@ const Header = () => {
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
               transition={{ type: "spring", stiffness: 320, damping: 32 }}
-              className="fixed top-0 right-0 bottom-0 z-[999] w-[78vw] max-w-[320px] bg-background border-l border-border shadow-2xl flex flex-col md:hidden"
+              className="fixed top-0 right-0 z-[999] w-[78vw] max-w-[320px] bg-background border-l border-border shadow-2xl md:hidden"
+              style={{ height: "100dvh", display: "flex", flexDirection: "column" }}
             >
               {/* Drawer header */}
               <div className="flex items-center justify-between px-4 h-14 border-b border-border flex-shrink-0">
@@ -244,7 +245,7 @@ const Header = () => {
               </div>
 
               {/* Drawer nav links — scrollable */}
-              <div className="flex-1 overflow-y-auto py-2 px-3 space-y-0.5">
+              <div className="overflow-y-auto py-2 px-3 space-y-0.5" style={{ flex: "1 1 0", minHeight: 0 }}>
                 {navLinks.map(link => (
                   <Link
                     key={link.to}
