@@ -391,7 +391,6 @@ const Header = () => {
           </>
         )}
       </AnimatePresence>
-    </nav>
     </>
   );
 };
