@@ -202,72 +202,143 @@ const Header = () => {
         </div>
       </div>
 
-      {/* Mobile menu */}
+      {/* Mobile drawer — rendered outside the nav so it overlays the full page */}
       <AnimatePresence>
         {mobileOpen && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            className="md:hidden overflow-hidden border-t border-border bg-background"
-          >
-            <div className="px-4 py-3 space-y-1">
-              {navLinks.map(link => (
-                <Link
-                  key={link.to}
-                  to={link.to}
-                  className={`flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm transition-colors min-h-[44px] ${
-                    isActive(link.to)
-                      ? "bg-primary/10 text-primary font-medium"
-                      : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground"
-                  }`}
-                >
-                  {link.icon} {link.label}
-                  {link.highlight && <span className="ml-auto px-1.5 py-0.5 text-[10px] font-mono rounded bg-primary/15 text-primary border border-primary/25">AI</span>}
+          <>
+            {/* Backdrop */}
+            <motion.div
+              key="backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.22 }}
+              className="fixed inset-0 z-[998] bg-black/60 backdrop-blur-sm md:hidden"
+              onClick={() => setMobileOpen(false)}
+            />
+
+            {/* Drawer sliding in from the right */}
+            <motion.div
+              key="drawer"
+              initial={{ x: "100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "100%" }}
+              transition={{ type: "spring", stiffness: 320, damping: 32 }}
+              className="fixed top-0 right-0 bottom-0 z-[999] w-[78vw] max-w-[320px] bg-background border-l border-border shadow-2xl flex flex-col md:hidden"
+            >
+              {/* Drawer header */}
+              <div className="flex items-center justify-between px-4 h-14 border-b border-border flex-shrink-0">
+                <Link to="/" className="flex items-center gap-2" onClick={() => setMobileOpen(false)}>
+                  <img src="/favicon.png" alt="CyberWiki" className="h-6 w-6 rounded-md" />
+                  <span className="font-semibold text-foreground text-sm">
+                    Cyber<span className="text-primary font-bold">Wiki</span>
+                  </span>
                 </Link>
-              ))}
+                <button
+                  onClick={() => setMobileOpen(false)}
+                  className="p-2 text-muted-foreground hover:text-foreground transition-colors rounded-lg hover:bg-secondary/60"
+                  aria-label="Close menu"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
 
-              <div className="border-t border-border my-2" />
-
-              {/* Theme toggle row in mobile menu */}
-              <button
-                onClick={toggleTheme}
-                className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm text-muted-foreground hover:bg-secondary/50 hover:text-foreground min-h-[44px]"
-              >
-                {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-                {theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              </button>
-
-              <div className="border-t border-border my-2" />
-
-              {user ? (
-                <>
-                  <Link to="/profile" className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm text-muted-foreground hover:bg-secondary/50 hover:text-foreground min-h-[44px]">
-                    <User className="h-4 w-4" /> Profile
+              {/* Drawer nav links — scrollable */}
+              <div className="flex-1 overflow-y-auto py-2 px-3 space-y-0.5">
+                {navLinks.map(link => (
+                  <Link
+                    key={link.to}
+                    to={link.to}
+                    className={`flex items-center gap-2.5 px-3 py-3 rounded-lg text-sm transition-colors min-h-[48px] ${
+                      isActive(link.to)
+                        ? "bg-primary/10 text-primary font-medium"
+                        : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground"
+                    }`}
+                  >
+                    {link.icon} {link.label}
+                    {link.highlight && (
+                      <span className="ml-auto px-1.5 py-0.5 text-[10px] font-mono rounded bg-primary/15 text-primary border border-primary/25">
+                        AI
+                      </span>
+                    )}
                   </Link>
-                  <Link to="/subscribe" className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm text-amber-400 hover:bg-secondary/50 min-h-[44px]">
-                    <Sparkles className="h-4 w-4" /> Subscribe
-                  </Link>
-                  {user.tier === 'admin' && (
-                    <Link to="/admin" className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm text-muted-foreground hover:bg-secondary/50 hover:text-foreground min-h-[44px]">
-                      ⚙️ Admin Panel
+                ))}
+
+                <div className="border-t border-border my-2 mx-1" />
+
+                {/* Theme toggle */}
+                <button
+                  onClick={toggleTheme}
+                  className="w-full flex items-center gap-2.5 px-3 py-3 rounded-lg text-sm text-muted-foreground hover:bg-secondary/50 hover:text-foreground min-h-[48px] transition-colors"
+                >
+                  {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                  {theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                </button>
+
+                <div className="border-t border-border my-2 mx-1" />
+
+                {user ? (
+                  <>
+                    <Link
+                      to="/profile"
+                      className="flex items-center gap-2.5 px-3 py-3 rounded-lg text-sm text-muted-foreground hover:bg-secondary/50 hover:text-foreground min-h-[48px] transition-colors"
+                    >
+                      <User className="h-4 w-4" /> Profile
                     </Link>
-                  )}
+                    <Link
+                      to="/subscribe"
+                      className="flex items-center gap-2.5 px-3 py-3 rounded-lg text-sm text-amber-400 hover:bg-secondary/50 min-h-[48px] transition-colors"
+                    >
+                      <Sparkles className="h-4 w-4" /> Subscribe
+                      {user.tier === 'subscriber' && new Date((user as Record<string, unknown>).subscription_expires_at as string) > new Date() && (
+                        <span className="ml-auto px-1.5 py-0.5 text-[10px] font-mono rounded bg-amber-400/15 text-amber-400 border border-amber-400/25">PRO</span>
+                      )}
+                    </Link>
+                    {user.tier === 'admin' && (
+                      <Link
+                        to="/admin"
+                        className="flex items-center gap-2.5 px-3 py-3 rounded-lg text-sm text-muted-foreground hover:bg-secondary/50 hover:text-foreground min-h-[48px] transition-colors"
+                      >
+                        ⚙️ Admin Panel
+                      </Link>
+                    )}
+                  </>
+                ) : (
+                  <Link
+                    to="/login"
+                    className="flex items-center justify-center px-3 py-3 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:bg-primary/90 min-h-[48px] transition-colors"
+                  >
+                    Login
+                  </Link>
+                )}
+              </div>
+
+              {/* Drawer footer — user info + logout pinned to bottom */}
+              {user && (
+                <div className="border-t border-border px-3 py-3 flex-shrink-0">
+                  <div className="flex items-center gap-3 px-3 py-2 mb-1">
+                    <div className="h-8 w-8 rounded-full bg-primary/20 border border-primary/30 overflow-hidden flex items-center justify-center text-primary text-xs font-bold flex-shrink-0">
+                      {user.avatar_url ? (
+                        <img src={user.avatar_url} alt={user.display_name} className="h-full w-full object-cover" />
+                      ) : (
+                        user.display_name.charAt(0).toUpperCase()
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-foreground truncate">{user.display_name}</p>
+                      <p className="text-xs text-muted-foreground truncate">{user.mat_number}</p>
+                    </div>
+                  </div>
                   <button
-                    onClick={() => { logout(); navigate('/'); }}
-                    className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm text-destructive hover:bg-secondary/50 min-h-[44px]"
+                    onClick={() => { logout(); navigate('/'); setMobileOpen(false); }}
+                    className="w-full flex items-center gap-2.5 px-3 py-3 rounded-lg text-sm text-destructive hover:bg-secondary/50 min-h-[48px] transition-colors"
                   >
                     <LogOut className="h-4 w-4" /> Logout
                   </button>
-                </>
-              ) : (
-                <Link to="/login" className="flex items-center justify-center px-3 py-2.5 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:bg-primary/90 min-h-[44px]">
-                  Login
-                </Link>
+                </div>
               )}
-            </div>
-          </motion.div>
+            </motion.div>
+          </>
         )}
       </AnimatePresence>
     </nav>
