@@ -85,9 +85,11 @@ const Header = () => {
   ];
 
   return (
-    <nav
-      className="sticky top-0 z-50 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 transition-transform duration-300"
-      style={{ transform: navHidden ? 'translateY(-100%)' : 'translateY(0)' }}
+    <>
+    <motion.nav
+      animate={{ y: navHidden ? '-100%' : '0%' }}
+      transition={{ duration: 0.28, ease: [0.4, 0, 0.2, 1] }}
+      className="fixed top-0 left-0 right-0 z-50 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
     >
       <div className="container mx-auto flex h-14 items-center justify-between px-4">
         {/* Logo */}
@@ -245,6 +247,10 @@ const Header = () => {
         </div>
       </div>
 
+    </motion.nav>
+    {/* Spacer so fixed nav doesn't overlap page content */}
+    <div className="h-14 flex-shrink-0" />
+
       {/* Mobile drawer — rendered outside the nav so it overlays the full page */}
       <AnimatePresence>
         {mobileOpen && (
@@ -386,6 +392,7 @@ const Header = () => {
         )}
       </AnimatePresence>
     </nav>
+    </>
   );
 };
 
