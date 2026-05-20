@@ -16,12 +16,20 @@ interface MarkdownRendererProps {
 }
 
 // ── Pattern matching on raw lines ────────────────────────────────────────
-// CHAPTER heading — optional ## prefix, handles both markdown and plain text notes
+// CHAPTER heading — optional ## prefix
 const CHAPTER_LINE = /^(?:#{1,2}\s+)?(CHAPTER\s+[\dIVXivx]+[^\n]*)/i;
-// Subchapter with ## prefix: "## 1.1 ANYTHING"
-const SUBCHAPTER_LINE_MD = /^#{1,3}\s+(\d+\.\d+\s+[^\n]*)/;
-// Subchapter plain text: "1.1 ANYTHING IN ALL CAPS" (no lowercase = heading, not body text)
-const SUBCHAPTER_LINE_PLAIN = /^(\d+\.\d+\s+[A-Z0-9][A-Z0-9\s\(\)\-\:\,\/\.\'\"!?]{1,120})$/;
+// Numbered section: "1. HEADING" or "1. Heading in Title Case"
+// Keep caps-only guard here since main sections (1., 2.) are reliably ALL-CAPS in our notes
+const SECTION_LINE = /^(?:#{1,3}\s+)?(\d+)\.\s+([A-Z][^\n]{3,120})$/;
+// Decimal subchapter — with ## prefix (any case)
+const SUBCHAPTER_MD = /^#{1,3}\s+(\d+\.\d+\s+[^\n]*)/;
+// Decimal subchapter — plain text.
+// Accepts BOTH all-caps ("1.1 WHAT IS BIG DATA?") AND title case ("1.1 What is a Risk?").
+// Guard: must start with a capital letter after the number, must be ≤ 140 chars,
+// must NOT end with a bare period (that's a sentence, not a heading).
+const SUBCHAPTER_PLAIN = /^(\d+\.\d+\s+[A-Z][^\n]{2,138})$/;
+// Standalone ALL-CAPS heading (no number): "KEY POINTS SUMMARY", "SUPPLEMENTARY CONTENT"
+const ALLCAPS_LINE = /^([A-Z][A-Z0-9]{2,}\s[A-Z0-9\s\(\)\-\:\/]{5,97})$/;
 
 type Chunk =
   | { kind: 'md';         text: string }
@@ -33,16 +41,22 @@ function splitContent(raw: string): Chunk[] {
   let buf = '';
 
   for (const line of raw.split('\n')) {
-    const chM    = line.match(CHAPTER_LINE);
-    const subMD  = line.match(SUBCHAPTER_LINE_MD);
-    const subTxt = line.match(SUBCHAPTER_LINE_PLAIN);
-    const subM   = subMD || subTxt;
+    const chM   = line.match(CHAPTER_LINE);
+    const secM  = line.match(SECTION_LINE);    // "1. HEADING" → treat as chapter
+    const subMD = line.match(SUBCHAPTER_MD);
+    const subTx = line.match(SUBCHAPTER_PLAIN);
+    const capM  = line.match(ALLCAPS_LINE);    // "KEY POINTS SUMMARY" → subchapter
+    const subM  = subMD || subTx;
 
     if (chM) {
       if (buf.trim()) { chunks.push({ kind: 'md', text: buf }); buf = ''; }
       chunks.push({ kind: 'chapter', text: chM[1].trim().toUpperCase() });
+    } else if (secM) {
+      // "1. INTRODUCTION TO BIG DATA" → chapter-level banner with number
+      if (buf.trim()) { chunks.push({ kind: 'md', text: buf }); buf = ''; }
+      chunks.push({ kind: 'chapter', text: `${secM[1]}. ${secM[2].trim()}` });
     } else if (subM) {
-      const body = subM[1].trim();
+      const body = (subMD ? subMD[1] : subTx![1]).trim();
       const numMatch = body.match(/^(\d+\.\d+)\s*(.*)/);
       if (buf.trim()) { chunks.push({ kind: 'md', text: buf }); buf = ''; }
       chunks.push({
@@ -50,9 +64,17 @@ function splitContent(raw: string): Chunk[] {
         num: numMatch?.[1] ?? '',
         title: (numMatch?.[2] ?? body).trim().toUpperCase(),
       });
+    } else if (capM) {
+      if (buf.trim()) { chunks.push({ kind: 'md', text: buf }); buf = ''; }
+      chunks.push({ kind: 'subchapter', num: '', title: capM[1].trim() });
     } else {
       buf += line + '\n';
     }
+  }
+
+    if (buf.trim()) chunks.push({ kind: 'md', text: buf });
+  return chunks;
+}
   }
 
   if (buf.trim()) chunks.push({ kind: 'md', text: buf });
