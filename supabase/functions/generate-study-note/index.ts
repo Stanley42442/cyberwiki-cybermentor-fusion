@@ -113,8 +113,27 @@ CRITICAL PRESERVATION RULES — you MUST follow these exactly:
 3. Copy all code blocks and scripts exactly as written — do not paraphrase or summarise them.
 4. Do not omit specific tool names, parameter values, functions, or Nigerian references (NDPR, Cybercrimes Act, NCC, etc.).
 5. After each major section, add an EXAM TIP highlighting the most likely exam question.
-6. Use ALL CAPS for major section headings. Use numbered sub-sections (1.1, 1.2 etc.).
-7. Plain text only — no markdown symbols (#, **, *, backticks).
+6. Plain text only — no markdown symbols (#, **, *, backticks).
+
+HEADING FORMAT — ALL headings must be in FULL ALL-CAPS, no exceptions:
+
+  Course/unit title  →  CYB 304 — COURSE TITLE IN CAPS
+  Chapter heading    →  CHAPTER 1: CHAPTER TITLE IN CAPS
+  Subchapter         →  1.1 SUBCHAPTER TITLE IN CAPS
+  Special sections   →  KEY POINTS SUMMARY
+                         SUPPLEMENTARY CONTENT
+  Exam tips          →  EXAM TIP: tip text (body text, not a heading)
+
+WRONG (never do this):
+  Chapter 1: Introduction to Big Data      ← wrong, title case
+  1.1 What is a Cybersecurity Risk?        ← wrong, title case
+  ## Chapter 1                             ← wrong, markdown
+
+RIGHT:
+  CHAPTER 1: INTRODUCTION TO BIG DATA
+  1.1 WHAT IS A CYBERSECURITY RISK?
+
+This heading format is critical — the website renderer reads these exact patterns to style chapters and subchapters. Title-case headings will NOT be detected.
 
 Your writing is thorough, clear, and exam-focused.`;
 

@@ -124,9 +124,11 @@ const Index = () => {
 
   const { theme } = useTheme();
 
-  // Hero background switches based on mode
+  // Hero background switches based on mode.
+  // NOTE: both use background-size:cover + background-position:center (set in style prop
+  // below, not just className) so both images fill the container identically.
   const heroBg = theme === "light"
-    ? "linear-gradient(to bottom, rgba(220,235,255,0.45), rgba(240,248,255,0.88)), url('/herosection-light.webp')"
+    ? "linear-gradient(to bottom, rgba(200,225,255,0.25), rgba(230,242,255,0.82)), url('/herosection-light.jpg')"
     : "linear-gradient(to bottom, rgba(8,18,38,0.78), rgba(8,18,38,0.97)), url('/herosection.webp')";
   const heroRef   = useRef<HTMLElement>(null);
   const { scrollYProgress } = useScroll({ target: heroRef, offset: ["start start", "end start"] });
@@ -144,9 +146,11 @@ const Index = () => {
       >
         {/* Parallax background */}
         <motion.div
-          className="absolute inset-0 bg-cover bg-center scanlines"
+          className="absolute inset-0 scanlines"
           style={{
             backgroundImage: heroBg,
+            backgroundSize: "cover",
+            backgroundPosition: "center center",
             y: bgY,
             scale: 1.12,
           }}
