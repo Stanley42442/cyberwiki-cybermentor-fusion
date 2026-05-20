@@ -72,11 +72,6 @@ function splitContent(raw: string): Chunk[] {
     }
   }
 
-    if (buf.trim()) chunks.push({ kind: 'md', text: buf });
-  return chunks;
-}
-  }
-
   if (buf.trim()) chunks.push({ kind: 'md', text: buf });
   return chunks;
 }
