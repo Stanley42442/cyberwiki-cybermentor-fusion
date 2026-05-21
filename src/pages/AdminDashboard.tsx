@@ -408,7 +408,7 @@ const AdminDashboard = () => {
                     <div key={c.id} className="card-cyber p-4">
                       {/* Header */}
                       <div className="flex items-start justify-between gap-2 mb-1">
-                        <h4 className="font-semibold text-foreground text-sm leading-snug flex-1">{c.title}</h4>
+                        <h4 className="font-semibold text-foreground text-sm leading-snug flex-1 line-clamp-2 break-words min-w-0">{c.title}</h4>
                         <span className={`text-xs px-2 py-0.5 rounded border flex-shrink-0 ${STATUS_COLORS[c.status] ?? 'text-muted-foreground border-border'}`}>
                           {STATUS_LABELS[c.status] ?? c.status}
                         </span>
@@ -604,7 +604,7 @@ const AdminDashboard = () => {
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="badge-code">{c.code}</span>
-                          <span className="font-semibold text-foreground text-sm">{c.title}</span>
+                          <span className="font-semibold text-foreground text-sm line-clamp-2 break-words">{c.title}</span>
                           {!c.visible && c.active && <span className="text-xs text-yellow-400 border border-yellow-400/30 px-1.5 py-0.5 rounded">Hidden</span>}
                         </div>
                         <p className="text-xs text-muted-foreground mt-0.5">Year {c.yearLevel} · Semester {c.semester}</p>
@@ -656,7 +656,7 @@ const AdminDashboard = () => {
                   <div className="flex items-center justify-between flex-wrap gap-3">
                     <div>
                       <span className="badge-code mr-2">{c.code}</span>
-                      <span className="text-foreground text-sm">{c.title}</span>
+                      <span className="text-foreground text-sm line-clamp-1 break-words">{c.title}</span>
                       {note
                         ? <span className="text-xs text-primary ml-2">Generated {new Date(note.generatedAt).toLocaleDateString()}</span>
                         : <span className="text-xs text-muted-foreground ml-2">Not generated</span>}
