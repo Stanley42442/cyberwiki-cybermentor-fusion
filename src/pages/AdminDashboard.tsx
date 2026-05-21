@@ -600,11 +600,11 @@ const AdminDashboard = () => {
                     </div>
                   ) : (
                     // ── View mode ──────────────────────────────────────────
-                    <div className="flex items-start justify-between flex-wrap gap-3 min-w-0">
-                      <div className="min-w-0 flex-1 overflow-hidden">
+                    <div className="flex flex-col gap-2 min-w-0 overflow-hidden">
+                      <div className="min-w-0 overflow-hidden">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="badge-code flex-shrink-0">{c.code}</span>
-                          <span className="font-semibold text-foreground text-sm break-all line-clamp-2">{c.title}</span>
+                          <span className="font-semibold text-foreground text-sm break-all">{c.title}</span>
                           {!c.visible && c.active && <span className="text-xs text-yellow-400 border border-yellow-400/30 px-1.5 py-0.5 rounded">Hidden</span>}
                         </div>
                         <p className="text-xs text-muted-foreground mt-0.5">Year {c.yearLevel} · Semester {c.semester}</p>
