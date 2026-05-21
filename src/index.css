@@ -186,6 +186,11 @@
     border: 1px solid hsl(192 100% 50% / 0.3);
     color: hsl(192 100% 65%);
   }
+  html.light .badge-code {
+    background: hsl(192 90% 38% / 0.10);
+    border: 1px solid hsl(192 90% 38% / 0.35);
+    color: hsl(192 90% 25%);
+  }
   .badge-semester {
     @apply inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-medium bg-secondary text-secondary-foreground border border-border;
   }
