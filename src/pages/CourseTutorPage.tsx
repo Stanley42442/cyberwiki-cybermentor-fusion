@@ -178,7 +178,9 @@ export default function CourseTutorPage() {
   const [examQIdx,   setExamQIdx]   = useState(0);
 
   // In-memory cache: "course-{cid}-{slug}:course-{mode}" → Msg[]
-  const convCache = useRef<Map<string, Msg[]>>(new Map());
+  const convCache   = useRef<Map<string, Msg[]>>(new Map());
+  const courseRefs  = useRef<Record<string, HTMLButtonElement | null>>({});
+  const sidebarRef  = useRef<HTMLDivElement>(null);
 
   const msgsEnd = useRef<HTMLDivElement>(null);
   const taRef   = useRef<HTMLTextAreaElement>(null);
@@ -205,15 +207,30 @@ export default function CourseTutorPage() {
     const course = courses.find(c => c.id === urlCourseId);
     if (!course) return;
     setExpandedCourse(urlCourseId);
-    // Load topics for this course
+    // Load topics for this course, then auto-select the first one
     if (!topicsByCourse[urlCourseId]) {
       setTopicsLoading(p => ({ ...p, [urlCourseId]: true }));
       supabase.from('course_topics').select('*').eq('course_id', urlCourseId).order('topic_order')
         .then(({ data }) => {
-          setTopicsByCourse(p => ({ ...p, [urlCourseId]: data ?? [] }));
+          const topics = data ?? [];
+          setTopicsByCourse(p => ({ ...p, [urlCourseId]: topics }));
           setTopicsLoading(p => ({ ...p, [urlCourseId]: false }));
+          // Auto-select first topic if none selected yet
+          if (topics.length > 0) {
+            selectTopic(urlCourseId, topics[0]);
+          }
         });
     }
+    // Scroll sidebar to the active course row after layout settles
+    setTimeout(() => {
+      const btn = courseRefs.current[urlCourseId];
+      const sidebar = sidebarRef.current;
+      if (btn && sidebar) {
+        const btnTop    = btn.offsetTop;
+        const sidebarH  = sidebar.clientHeight;
+        sidebar.scrollTo({ top: btnTop - sidebarH / 4, behavior: 'smooth' });
+      }
+    }, 120);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlCourseId, courses.length]);
 
@@ -519,7 +536,7 @@ export default function CourseTutorPage() {
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto py-2">
+          <div className="flex-1 overflow-y-auto py-2" ref={sidebarRef}>
             {[1, 2, 3, 4].map(year => {
               const yc = courses.filter(c => c.yearLevel === year);
               if (!yc.length) return null;
@@ -533,6 +550,7 @@ export default function CourseTutorPage() {
                     return (
                       <div key={course.id}>
                         <button
+                          ref={el => { courseRefs.current[course.id] = el; }}
                           onClick={() => {
                             const next = isExp ? null : course.id;
                             setExpandedCourse(next);
