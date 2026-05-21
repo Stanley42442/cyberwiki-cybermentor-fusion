@@ -69,6 +69,8 @@ export interface UserProfile {
   tutor_level?: number;
   weak_areas?: string[];
   avatar_url?: string | null;
+  subscription_expires_at?: string | null;
+  plan_type?: 'monthly' | 'semester' | 'annual' | null;
 }
 
 export interface Notification {

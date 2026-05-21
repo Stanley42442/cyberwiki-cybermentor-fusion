@@ -1,13 +1,14 @@
 // supabase/functions/paystack-webhook/index.ts
-// Receives Paystack events, verifies the HMAC-SHA512 signature,
-// and activates/renews monthly subscriptions.
+// Handles Paystack events for three subscription plans:
+//   monthly   → +31 days  (recurring via Paystack plan)
+//   semester  → +153 days (~5 months, one-time charge)
+//   annual    → +366 days (recurring via Paystack plan)
 //
-// Required Supabase secret:  PAYSTACK_SECRET_KEY
+// Required Supabase secret: PAYSTACK_SECRET_KEY
 //
 // Events handled:
-//   charge.success         — one-off charge completed (initialise + verify flow)
-//   subscription.create    — recurring plan subscription created
-//   invoice.payment_failed — recurring charge failed (optional notification)
+//   charge.success      — covers both one-time (semester) and recurring renewals
+//   subscription.create — first charge on a recurring plan
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -16,15 +17,16 @@ const cors = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-paystack-signature',
 };
 
-const SUBSCRIPTION_DAYS = 31; // slight buffer so renewals never lapse mid-day
+const PLAN_DAYS: Record<string, number> = {
+  monthly:  31,
+  semester: 153,   // 5 months × ~30.6 days
+  annual:   366,
+};
 
 async function verifySignature(secret: string, body: string, sig: string): Promise<boolean> {
   const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(secret),
-    { name: 'HMAC', hash: 'SHA-512' },
-    false,
-    ['sign']
+    'raw', new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-512' }, false, ['sign']
   );
   const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body));
   const hex = Array.from(new Uint8Array(mac)).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -44,32 +46,46 @@ Deno.serve(async (req) => {
   const rawBody = await req.text();
   const sig = req.headers.get('x-paystack-signature') ?? '';
 
-  const valid = await verifySignature(secret, rawBody, sig);
-  if (!valid) {
+  if (!await verifySignature(secret, rawBody, sig)) {
     console.warn('[paystack-webhook] Invalid signature');
     return new Response('Invalid signature', { status: 401 });
   }
 
   let event: Record<string, unknown>;
-  try {
-    event = JSON.parse(rawBody);
-  } catch {
-    return new Response('Invalid JSON', { status: 400 });
-  }
+  try { event = JSON.parse(rawBody); }
+  catch { return new Response('Invalid JSON', { status: 400 }); }
 
   const eventType = event.event as string;
   const data = event.data as Record<string, unknown>;
 
-  // Only process successful payment events
+  // Only process payment events
   if (eventType !== 'charge.success' && eventType !== 'subscription.create') {
     return new Response(JSON.stringify({ received: true }), {
       headers: { 'Content-Type': 'application/json' },
     });
   }
 
+  // ── Determine plan_type ───────────────────────────────────────────────────
+  // Primary: read from metadata (we always pass plan_type there)
+  const metadata = (data.metadata ?? {}) as Record<string, unknown>;
+  let planType = (metadata.plan_type as string | undefined) ?? null;
+
+  // Fallback for subscription.create: derive from plan interval
+  if (!planType && eventType === 'subscription.create') {
+    const planData = data.plan as Record<string, unknown> | undefined;
+    const interval = planData?.interval as string | undefined;
+    if (interval === 'monthly')    planType = 'monthly';
+    else if (interval === 'annually') planType = 'annual';
+  }
+
+  // Default to monthly if we still can't determine
+  if (!planType) planType = 'monthly';
+
+  const daysToAdd = PLAN_DAYS[planType] ?? 31;
+
+  // ── Get customer email ────────────────────────────────────────────────────
   const customerEmail = (
-    (data.customer as Record<string, unknown>)?.email ??
-    data.email
+    (data.customer as Record<string, unknown>)?.email ?? data.email
   ) as string | undefined;
 
   if (!customerEmail) {
@@ -77,7 +93,7 @@ Deno.serve(async (req) => {
     return new Response('Missing customer email', { status: 400 });
   }
 
-  const reference = (data.reference ?? data.subscription_code) as string | undefined;
+  const reference  = (data.reference ?? data.subscription_code) as string | undefined;
   const amountKobo = data.amount as number | undefined;
 
   const sb = createClient(
@@ -85,7 +101,7 @@ Deno.serve(async (req) => {
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
   );
 
-  // Look up the user by their real email stored on the profile
+  // ── Look up user ──────────────────────────────────────────────────────────
   const { data: profile, error: profileErr } = await sb
     .from('profiles')
     .select('id, tier, subscription_expires_at')
@@ -94,26 +110,29 @@ Deno.serve(async (req) => {
 
   if (profileErr || !profile) {
     console.error('[paystack-webhook] User not found for email:', customerEmail);
-    // Return 200 so Paystack doesn't keep retrying — user may not be registered
     return new Response(JSON.stringify({ received: true, warning: 'user_not_found' }), {
       headers: { 'Content-Type': 'application/json' },
     });
   }
 
-  // Calculate new expiry: extend from current expiry or from now, whichever is later
+  // ── Calculate expiry ──────────────────────────────────────────────────────
+  // For recurring plans: extend from current expiry if still active (handles early renewals)
+  // For semester (one-time): always start from now
   const now = new Date();
-  const currentExpiry = profile.subscription_expires_at
-    ? new Date(profile.subscription_expires_at)
-    : now;
-  const baseDate = currentExpiry > now ? currentExpiry : now;
-  const newExpiry = new Date(baseDate.getTime() + SUBSCRIPTION_DAYS * 24 * 60 * 60 * 1000);
+  let baseDate = now;
+  if (planType !== 'semester' && profile.subscription_expires_at) {
+    const currentExpiry = new Date(profile.subscription_expires_at);
+    if (currentExpiry > now) baseDate = currentExpiry;
+  }
+  const newExpiry = new Date(baseDate.getTime() + daysToAdd * 24 * 60 * 60 * 1000);
 
-  // Upgrade tier to subscriber and set expiry
+  // ── Update profile ────────────────────────────────────────────────────────
   const { error: updateErr } = await sb
     .from('profiles')
     .update({
       tier: 'subscriber',
       subscription_expires_at: newExpiry.toISOString(),
+      plan_type: planType,
       updated_at: now.toISOString(),
     })
     .eq('id', profile.id);
@@ -123,18 +142,20 @@ Deno.serve(async (req) => {
     return new Response('Database error', { status: 500 });
   }
 
-  // Log the subscription event
+  // ── Log event ─────────────────────────────────────────────────────────────
   await sb.from('subscription_events').insert({
-    user_id: profile.id,
-    event_type: profile.tier === 'subscriber' ? 'renewed' : 'subscribed',
+    user_id:      profile.id,
+    event_type:   profile.tier === 'subscriber' ? 'renewed' : 'subscribed',
     paystack_ref: reference ?? null,
-    amount_kobo: amountKobo ?? null,
-    expires_at: newExpiry.toISOString(),
+    amount_kobo:  amountKobo ?? null,
+    expires_at:   newExpiry.toISOString(),
+    plan_type:    planType,
   });
 
-  console.log(`[paystack-webhook] ${profile.id} subscribed → expires ${newExpiry.toISOString()}`);
+  console.log(`[paystack-webhook] ${profile.id} → ${planType} plan, expires ${newExpiry.toISOString()}`);
 
-  return new Response(JSON.stringify({ received: true, expires_at: newExpiry.toISOString() }), {
-    headers: { ...cors, 'Content-Type': 'application/json' },
-  });
+  return new Response(
+    JSON.stringify({ received: true, plan_type: planType, expires_at: newExpiry.toISOString() }),
+    { headers: { ...cors, 'Content-Type': 'application/json' } }
+  );
 });

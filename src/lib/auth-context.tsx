@@ -44,6 +44,8 @@ function rowToUser(row: Record<string, unknown>): UserProfile {
     email: row.email as string | undefined,
     year_level: (row.year_level as number) ?? 1,
     tier: (row.tier as UserProfile['tier']) ?? 'verified_student',
+    subscription_expires_at: (row.subscription_expires_at as string | null) ?? null,
+    plan_type: (row.plan_type as UserProfile['plan_type']) ?? null,
     status: (row.status as UserProfile['status']) ?? 'verified',
     accuracy_score: Number(row.accuracy_score) || 0,
     reviewed_contributions: (row.reviewed_contributions as number) ?? 0,
