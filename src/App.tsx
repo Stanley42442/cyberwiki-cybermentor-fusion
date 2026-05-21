@@ -43,6 +43,15 @@ function PostHogPageTracker() {
   return null;
 }
 
+
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }, [pathname]);
+  return null;
+}
+
 // ── Animated route wrapper — fast 150ms fade + tiny upward slide ─────────
 function AnimatedRoutes() {
   const location = useLocation();
@@ -96,6 +105,7 @@ const App = () => (
           <Sonner />
           <BrowserRouter>
             <PostHogPageTracker />
+            <ScrollToTop />
             <AuthProvider>
               <CoursesProvider>
                 <ContributionsProvider>
