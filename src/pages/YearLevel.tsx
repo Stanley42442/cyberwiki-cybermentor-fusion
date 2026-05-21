@@ -75,12 +75,12 @@ const YearLevel = () => {
             return (
               <motion.div key={course.id} variants={fadeUp}>
                 <TiltCard>
-                  <Link to={`/course/${course.id}`} className="card-cyber p-5 block h-full">
+                  <Link to={`/course/${course.id}`} className="card-cyber p-5 block h-full overflow-hidden">
                     <div className="flex items-center gap-2 mb-2">
                       <span className="badge-code">{course.code}</span>
                       <span className="badge-semester">Sem {course.semester}</span>
                     </div>
-                    <h3 className="font-semibold text-foreground mb-1">{course.title}</h3>
+                    <h3 className="font-semibold text-foreground mb-1 line-clamp-2 break-words">{course.title}</h3>
                     <p className="text-sm text-muted-foreground mb-2">{course.description}</p>
                     <div className="flex items-center gap-3 text-xs text-muted-foreground">
                       <span>{course.contributorCount} contributors</span>
