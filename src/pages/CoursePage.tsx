@@ -10,6 +10,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { motion } from 'framer-motion';
 import ExamCountdownWidget from '@/components/ExamCountdownWidget';
 import TopicFlagButton from '@/components/TopicFlagButton';
+import CourseFlagButton from '@/components/CourseFlagButton';
 
 const typeFilters = ['All', 'written', 'pdf', 'video', 'past-question-tips'] as const;
 const typeLabels: Record<string, string> = {
@@ -122,6 +123,10 @@ const CoursePage = () => {
             Past Questions
             {pastQCount > 0 && <span className="ml-1 px-1.5 py-0.5 rounded-full bg-primary/20 text-primary text-xs">{pastQCount}</span>}
           </Link>
+          {/* Anonymous course report — always visible, right side */}
+          <div className="ml-auto">
+            <CourseFlagButton courseId={course.id} courseCode={course.code} />
+          </div>
         </div>
 
         {/* AI Study Note */}
