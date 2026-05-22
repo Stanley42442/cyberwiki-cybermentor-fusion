@@ -167,7 +167,7 @@ const Header = () => {
                 )}
               </button>
               {showNotifications && (
-                <div className="absolute right-0 top-full mt-2 w-80 bg-card border border-border rounded-xl shadow-xl overflow-hidden z-50">
+                <div className="absolute right-0 top-full mt-2 w-80 max-w-[calc(100vw-1.5rem)] bg-card border border-border rounded-xl shadow-xl overflow-hidden z-50">
                   <div className="p-3 border-b border-border font-semibold text-sm">Notifications</div>
                   <div className="max-h-64 overflow-y-auto">
                     {userNotifications.length === 0 ? (
