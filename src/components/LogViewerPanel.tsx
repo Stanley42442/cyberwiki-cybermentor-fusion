@@ -63,13 +63,13 @@ const LogViewerPanel = () => {
       </div>
       
       <div className="card-cyber overflow-hidden">
-        <div className="bg-black/40 border-b border-border px-4 py-2 font-mono text-xs text-muted-foreground flex justify-between">
+        <div className="bg-black/40 border-b border-border px-4 py-2 font-mono text-xs text-muted-foreground flex justify-between min-w-0">
           <span>DIAGNOSTIC LOG — newest first</span><span>{filteredLog.length} entries</span>
         </div>
-        <div className="overflow-y-auto max-h-[500px] font-mono text-xs">
+        <div className="overflow-x-auto overflow-y-auto max-h-[500px] font-mono text-xs">
           {filteredLog.length === 0 ? <div className="p-8 text-center text-muted-foreground">No entries match filter.</div>
             : filteredLog.map((e, i) => (
-              <div key={i} className={`flex gap-3 px-4 py-1.5 border-b border-border/50 hover:bg-secondary/30 ${e.level === 'error' ? 'bg-destructive/5' : e.level === 'warn' ? 'bg-orange-500/5' : ''}`}>
+              <div key={i} className={`flex gap-3 px-4 py-1.5 border-b border-border/50 hover:bg-secondary/30 min-w-[560px] ${e.level === 'error' ? 'bg-destructive/5' : e.level === 'warn' ? 'bg-orange-500/5' : ''}`}>
                 <span className="text-muted-foreground flex-shrink-0 w-[86px]">{e.ts.slice(11, 23)}</span>
                 <span className={`flex-shrink-0 w-16 font-bold ${LEVEL_COLORS[e.level] ?? 'text-foreground'}`}>{e.level.toUpperCase()}</span>
                 <span className="text-primary/70 flex-shrink-0 w-20 truncate">[{e.module}]</span>
