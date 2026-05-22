@@ -13,6 +13,7 @@ const LogViewerPanel = () => {
   const [logFilter, setLogFilter] = useState('all');
   const [logSearch, setLogSearch] = useState('');
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
     if (!autoRefresh) return;
@@ -54,7 +55,7 @@ const LogViewerPanel = () => {
           <option value="warn">Warnings only</option>
           <option value="network">Network only</option>
         </select>
-        <button onClick={() => setLogEntries([...log.entries])} title="Manual Refresh" className="p-2 rounded-lg border border-border text-muted-foreground hover:text-primary transition-colors min-h-[40px]"><RefreshCw className="h-4 w-4" /></button>
+        <button onClick={() => { setRefreshing(true); setLogEntries([...log.entries]); setTimeout(() => setRefreshing(false), 600); }} title="Manual Refresh" disabled={refreshing} className="p-2 rounded-lg border border-border text-muted-foreground hover:text-primary transition-colors min-h-[40px] disabled:opacity-60"><RefreshCw className={`h-4 w-4 transition-transform ${refreshing ? 'animate-spin' : ''}`} /></button>
         <button onClick={() => { log.clear(); setLogEntries([]); toast.success('Log cleared'); }} className="px-3 py-2 rounded-lg border border-border text-xs text-muted-foreground hover:text-foreground min-h-[40px]">Clear</button>
         <button onClick={() => log.download()} className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium min-h-[40px]"><Download className="h-4 w-4" /> Download</button>
         <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">

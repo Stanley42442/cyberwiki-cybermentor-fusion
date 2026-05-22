@@ -42,9 +42,14 @@ const AdminDashboard = () => {
   const [contribRejectReason, setContribRejectReason] = useState('');
   const [contribRejectTarget, setContribRejectTarget] = useState<string | null>(null);
   const [contribFilter, setContribFilter] = useState<string>('all');
+  const [contribCourseFilter, setContribCourseFilter] = useState<string>('all');
+  const [contribNameSearch, setContribNameSearch] = useState('');
   const [editTarget, setEditTarget] = useState<string | null>(null);
   const [editContent, setEditContent] = useState<string>('');
   const [expandedContrib, setExpandedContrib] = useState<string | null>(null);
+
+  // Study notes extract loading state (per-course)
+  const [extractingId, setExtractingId] = useState<string | null>(null);
 
   // Course form
   const [courseForm, setCourseForm] = useState(blankForm());
@@ -380,11 +385,14 @@ const AdminDashboard = () => {
             ai_rejected: 'text-destructive border-destructive/30',
             under_review: 'text-muted-foreground border-border',
           };
-          const filtered = contribFilter === 'all' ? allContribs : allContribs.filter(c => c.status === contribFilter);
+          const filtered = allContribs
+            .filter(c => contribFilter === 'all' || c.status === contribFilter)
+            .filter(c => contribCourseFilter === 'all' || c.courseId === contribCourseFilter)
+            .filter(c => !contribNameSearch || c.authorName?.toLowerCase().includes(contribNameSearch.toLowerCase()));
 
           return (
             <div className="space-y-4">
-              {/* Filter tabs */}
+              {/* Status filter tabs */}
               <div className="flex gap-1.5 flex-wrap">
                 {STATUS_FILTERS.map(f => (
                   <button key={f} onClick={() => setContribFilter(f)}
@@ -394,6 +402,34 @@ const AdminDashboard = () => {
                     {f === 'all' && <span className="ml-1.5 opacity-70">({allContribs.length})</span>}
                   </button>
                 ))}
+              </div>
+
+              {/* Course filter + name search */}
+              <div className="flex gap-2 flex-wrap">
+                <select
+                  value={contribCourseFilter}
+                  onChange={e => setContribCourseFilter(e.target.value)}
+                  className="flex-1 min-w-[160px] px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground focus:outline-none focus:border-primary"
+                >
+                  <option value="all">All courses</option>
+                  {activeCourses.map(c => (
+                    <option key={c.id} value={c.id}>{c.code} — {c.title}</option>
+                  ))}
+                </select>
+                <input
+                  value={contribNameSearch}
+                  onChange={e => setContribNameSearch(e.target.value)}
+                  placeholder="Search by author name…"
+                  className="flex-1 min-w-[160px] px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                />
+                {(contribCourseFilter !== 'all' || contribNameSearch) && (
+                  <button
+                    onClick={() => { setContribCourseFilter('all'); setContribNameSearch(''); }}
+                    className="px-3 py-2 rounded-lg border border-border text-xs text-muted-foreground hover:text-foreground min-h-[40px]"
+                  >
+                    Clear
+                  </button>
+                )}
               </div>
 
               {filtered.length === 0
@@ -666,19 +702,32 @@ const AdminDashboard = () => {
                       {note && (
                         <button
                           onClick={async () => {
-                            const { data: { session } } = await supabase.auth.getSession();
-                            const res = await supabase.functions.invoke('extract-topics', {
-                              body: { courseId: c.id },
-                            });
-                            if (res.error) {
-                              toast.error(`Topic extraction failed: ${res.error.message}`);
-                            } else {
-                              toast.success(`Extracted ${res.data?.count ?? 0} topics for ${c.code}`);
+                            if (extractingId === c.id) return;
+                            setExtractingId(c.id);
+                            try {
+                              const res = await supabase.functions.invoke('extract-topics', {
+                                body: { courseId: c.id },
+                              });
+                              if (res.error) {
+                                toast.error(`Topic extraction failed: ${res.error.message}`);
+                              } else {
+                                toast.success(`Extracted ${res.data?.count ?? 0} topics for ${c.code}`);
+                              }
+                            } finally {
+                              setExtractingId(null);
                             }
                           }}
-                          disabled={isAutoGenerating}
-                          className="text-xs px-3 py-1.5 rounded-lg bg-cyan-500/10 text-cyan-400 hover:bg-cyan-500/20 disabled:opacity-50 min-h-[34px]">
-                          ⬡ Extract Topics
+                          disabled={isAutoGenerating || extractingId === c.id}
+                          className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-cyan-500/10 text-cyan-400 hover:bg-cyan-500/20 disabled:opacity-50 min-h-[34px] transition-colors">
+                          {extractingId === c.id ? (
+                            <>
+                              <svg className="animate-spin h-3 w-3" viewBox="0 0 24 24" fill="none">
+                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.4 0 0 5.4 0 12h4z"/>
+                              </svg>
+                              Extracting…
+                            </>
+                          ) : '⬡ Extract Topics'}
                         </button>
                       )}
                       <button onClick={() => forceRegenerateStudyNote(c.id)} disabled={isAutoGenerating}
