@@ -9,6 +9,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
+import { slugify } from '@/lib/note-parser';
 
 interface MarkdownRendererProps {
   content: string;
@@ -33,40 +34,51 @@ const ALLCAPS_LINE = /^([A-Z][A-Z0-9]{2,}\s[A-Z0-9\s\(\)\-\:\/]{5,97})$/;
 
 type Chunk =
   | { kind: 'md';         text: string }
-  | { kind: 'chapter';    text: string }
-  | { kind: 'subchapter'; num: string; title: string };
+  | { kind: 'chapter';    text: string; id: string }
+  | { kind: 'subchapter'; num: string; title: string; id: string };
 
 function splitContent(raw: string): Chunk[] {
   const chunks: Chunk[] = [];
   let buf = '';
+  const seen = new Map<string, number>();
+  const makeId = (text: string) => {
+    const slug = slugify(text);
+    const count = seen.get(slug) ?? 0;
+    seen.set(slug, count + 1);
+    return count === 0 ? slug : `${slug}-${count}`;
+  };
 
   for (const line of raw.split('\n')) {
     const chM   = line.match(CHAPTER_LINE);
-    const secM  = line.match(SECTION_LINE);    // "1. HEADING" → treat as chapter
+    const secM  = line.match(SECTION_LINE);
     const subMD = line.match(SUBCHAPTER_MD);
     const subTx = line.match(SUBCHAPTER_PLAIN);
-    const capM  = line.match(ALLCAPS_LINE);    // "KEY POINTS SUMMARY" → subchapter
+    const capM  = line.match(ALLCAPS_LINE);
     const subM  = subMD || subTx;
 
     if (chM) {
       if (buf.trim()) { chunks.push({ kind: 'md', text: buf }); buf = ''; }
-      chunks.push({ kind: 'chapter', text: chM[1].trim().toUpperCase() });
+      const text = chM[1].trim().toUpperCase();
+      chunks.push({ kind: 'chapter', text, id: makeId(text) });
     } else if (secM) {
-      // "1. INTRODUCTION TO BIG DATA" → chapter-level banner with number
       if (buf.trim()) { chunks.push({ kind: 'md', text: buf }); buf = ''; }
-      chunks.push({ kind: 'chapter', text: `${secM[1]}. ${secM[2].trim()}` });
+      const text = `${secM[1]}. ${secM[2].trim()}`;
+      chunks.push({ kind: 'chapter', text, id: makeId(text) });
     } else if (subM) {
       const body = (subMD ? subMD[1] : subTx![1]).trim();
       const numMatch = body.match(/^(\d+\.\d+)\s*(.*)/);
       if (buf.trim()) { chunks.push({ kind: 'md', text: buf }); buf = ''; }
+      const titleText = (numMatch ? `${numMatch[1]} ${numMatch[2]}` : body).trim().toUpperCase();
       chunks.push({
         kind: 'subchapter',
         num: numMatch?.[1] ?? '',
         title: (numMatch?.[2] ?? body).trim().toUpperCase(),
+        id: makeId(titleText),
       });
     } else if (capM) {
       if (buf.trim()) { chunks.push({ kind: 'md', text: buf }); buf = ''; }
-      chunks.push({ kind: 'subchapter', num: '', title: capM[1].trim() });
+      const text = capM[1].trim().toUpperCase();
+      chunks.push({ kind: 'subchapter', num: '', title: text, id: makeId(text) });
     } else {
       buf += line + '\n';
     }
@@ -199,7 +211,7 @@ const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, onTimestam
         // ── CHAPTER banner ──────────────────────────────────────────────
         if (chunk.kind === 'chapter') {
           return (
-            <div key={i} className="md-h-chapter">
+            <div key={i} id={chunk.id} className="md-h-chapter" data-toc-heading="chapter">
               <span className="md-h-chapter-icon" aria-hidden="true">📖</span>
               <span className="md-h-chapter-text">{chunk.text}</span>
             </div>
@@ -209,7 +221,7 @@ const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, onTimestam
         // ── SUBCHAPTER heading ──────────────────────────────────────────
         if (chunk.kind === 'subchapter') {
           return (
-            <div key={i} className="md-h-subchapter">
+            <div key={i} id={chunk.id} className="md-h-subchapter" data-toc-heading="subchapter">
               {chunk.num && (
                 <span className="md-h-subchapter-num">{chunk.num}</span>
               )}
