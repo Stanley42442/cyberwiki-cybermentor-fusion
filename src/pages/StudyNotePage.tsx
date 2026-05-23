@@ -56,8 +56,10 @@ const StudyNotePage = () => {
           </p>
         </div>
 
-        {/* Two-column: content left, sticky TOC right */}
-        <div className="flex gap-8 items-start">
+        {/* Two-column: content left, sticky TOC right.
+            NO items-start — aside must stretch to full content height
+            so the sticky element has room to travel the whole page. */}
+        <div className="flex gap-8">
           {/* Main content — max width keeps long lines readable */}
           <div className="flex-1 min-w-0 max-w-3xl">
             <SyncPlayer content={note.content} syncMetadata={note.syncMetadata} />
