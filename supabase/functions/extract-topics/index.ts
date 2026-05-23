@@ -215,23 +215,40 @@ OUTLINE:
 ${context}`;
 
     // Run the fallback chain — no timeout, no AbortController
-    const { text: raw, provider } = await generateWithFallback(SYSTEM, PROMPT, 800);
+    const { text: raw, provider } = await generateWithFallback(SYSTEM, PROMPT, 2048);
 
-    // Parse JSON from response
-    const match = raw.match(/\[[\s\S]*\]/);
-    if (!match)
-      return new Response(
-        JSON.stringify({ error: 'Model returned no JSON array', raw, provider }),
-        { status: 500, headers: cors }
-      );
+    // Parse JSON — with truncation repair.
+    // When maxTokens is hit mid-array, the closing ] is missing. Repair by
+    // finding the last complete object and closing the array there.
+    function repairJsonArray(text: string): unknown[] {
+      const stripped = text.replace(/```json\s*|\s*```/g, '').trim();
 
-    const topics = JSON.parse(match[0]) as {
+      // 1. Try greedy match as-is (handles valid + fenced responses)
+      const m = stripped.match(/\[[\s\S]*\]/);
+      if (m) { try { return JSON.parse(m[0]); } catch { /* fall through */ } }
+
+      // 2. Source may be truncated — find last complete object  (},  pattern)
+      const src = m?.[0] ?? stripped;
+      const lastComma = src.lastIndexOf('},');
+      if (lastComma !== -1) {
+        try { return JSON.parse(src.slice(0, lastComma + 1) + ']'); } catch { /* try next */ }
+      }
+
+      // 3. Last-resort: close array after last }
+      const lastBrace = src.lastIndexOf('}');
+      if (lastBrace !== -1) {
+        try { return JSON.parse(src.slice(0, lastBrace + 1) + ']'); } catch { /* give up */ }
+      }
+      return [];
+    }
+
+    const topics = repairJsonArray(raw) as {
       name: string; slug: string; description: string; order: number; source_section: string;
     }[];
 
     if (!Array.isArray(topics) || !topics.length)
       return new Response(
-        JSON.stringify({ error: 'No topics parsed from model response', provider }),
+        JSON.stringify({ error: 'No topics parsed from model response', raw: raw.slice(0, 400), provider }),
         { status: 500, headers: cors }
       );
 

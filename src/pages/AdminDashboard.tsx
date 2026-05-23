@@ -48,6 +48,9 @@ const AdminDashboard = () => {
   const [editContent, setEditContent] = useState<string>('');
   const [expandedContrib, setExpandedContrib] = useState<string | null>(null);
 
+  // Study notes — reset stuck extractions state
+  const [resetStuckId, setResetStuckId] = useState<string | null>(null);
+  const [useStudyGuideId, setUseStudyGuideId] = useState<string | null>(null);
   // Study notes extract loading state (per-course)
   const [extractingId, setExtractingId] = useState<string | null>(null);
 
@@ -686,6 +689,8 @@ const AdminDashboard = () => {
               const inProgress = approved.filter(x => x.extraction_status === 'in_progress').length;
               const legacy     = approved.filter(x => !x.extraction_status).length;
               const total      = approved.length;
+              // Study guide type contributions — can be used directly as the study note
+              const studyGuide = approved.find(x => x.contentType === 'study_note');
 
               return (
                 <div key={c.id} className="card-cyber p-4 space-y-2">
@@ -730,6 +735,42 @@ const AdminDashboard = () => {
                           ) : '⬡ Extract Topics'}
                         </button>
                       )}
+
+                      {/* Use Study Guide directly — bypasses AI entirely */}
+                      {studyGuide && (
+                        <button
+                          onClick={async () => {
+                            if (useStudyGuideId === c.id) return;
+                            setUseStudyGuideId(c.id);
+                            try {
+                              const { error } = await supabase.from('study_notes').upsert({
+                                course_id: c.id,
+                                content: studyGuide.content,
+                                source_count: 1,
+                                generated_at: new Date().toISOString(),
+                              }, { onConflict: 'course_id' });
+                              if (error) throw error;
+                              toast.success(`Study note for ${c.code} set from study guide — no AI used`);
+                            } catch (e: any) {
+                              toast.error(`Failed: ${e.message}`);
+                            } finally {
+                              setUseStudyGuideId(null);
+                            }
+                          }}
+                          disabled={useStudyGuideId === c.id}
+                          className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 disabled:opacity-50 min-h-[34px] transition-colors">
+                          {useStudyGuideId === c.id ? (
+                            <>
+                              <svg className="animate-spin h-3 w-3" viewBox="0 0 24 24" fill="none">
+                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.4 0 0 5.4 0 12h4z"/>
+                              </svg>
+                              Setting…
+                            </>
+                          ) : '📖 Use Study Guide'}
+                        </button>
+                      )}
+
                       <button onClick={() => forceRegenerateStudyNote(c.id)} disabled={isAutoGenerating}
                         className="text-xs px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 disabled:opacity-50 min-h-[34px]">
                         {isAutoGenerating ? 'Generating...' : '⟳ Generate'}
@@ -744,8 +785,36 @@ const AdminDashboard = () => {
                         {ready}/{total} extracted
                       </span>
                       {inProgress > 0 && (
-                        <span className="text-yellow-400 animate-pulse">
-                          ⏳ {inProgress} processing…
+                        <span className="inline-flex items-center gap-2">
+                          <span className="text-yellow-400 animate-pulse">⏳ {inProgress} stuck in processing</span>
+                          {/* Reset stuck button — unblocks force generate */}
+                          <button
+                            onClick={async () => {
+                              if (resetStuckId === c.id) return;
+                              setResetStuckId(c.id);
+                              try {
+                                const { error } = await supabase
+                                  .from('contributions')
+                                  .update({ extraction_status: null })
+                                  .eq('course_id', c.id)
+                                  .eq('extraction_status', 'in_progress');
+                                if (error) throw error;
+                                toast.success(`Reset ${inProgress} stuck contribution(s) for ${c.code} — you can now force generate`);
+                              } catch (e: any) {
+                                toast.error(`Reset failed: ${e.message}`);
+                              } finally {
+                                setResetStuckId(null);
+                              }
+                            }}
+                            disabled={resetStuckId === c.id}
+                            className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded border border-orange-400/30 text-orange-400 hover:bg-orange-400/10 disabled:opacity-50 transition-colors">
+                            {resetStuckId === c.id ? (
+                              <svg className="animate-spin h-3 w-3" viewBox="0 0 24 24" fill="none">
+                                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.4 0 0 5.4 0 12h4z"/>
+                              </svg>
+                            ) : '↺ Reset Stuck'}
+                          </button>
                         </span>
                       )}
                       {legacy > 0 && (
