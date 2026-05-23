@@ -75,7 +75,12 @@ async function* streamOneCall(
             const raw = line.slice(6).trim();
             if (!raw || raw === '[DONE]') continue;
             try {
-              const text = JSON.parse(raw)?.candidates?.[0]?.content?.parts?.[0]?.text;
+              const parts = JSON.parse(raw)?.candidates?.[0]?.content?.parts;
+              if (!parts?.length) continue;
+              // Skip thought/reasoning parts that gemma-4 emits before the real answer
+              const target = parts.find((p: Record<string, unknown>) => p.text && !p.thought)
+                ?? parts[parts.length - 1];
+              const text = target?.text as string | undefined;
               if (text) { yield text; yielded = true; }
             } catch { /* skip malformed SSE line */ }
           }
@@ -324,7 +329,7 @@ Deno.serve(async (req) => {
 
     // ── Fetch contributions ───────────────────────────────────────────────────
     let query = sb.from('contributions')
-      .select('id, title, raw_extractions, extraction_status, content, contribution_type')
+      .select('id, title, raw_extractions, extraction_status, content, content_type')
       .eq('course_id', courseId)
       .eq('status', 'admin_approved');
 
@@ -340,13 +345,8 @@ Deno.serve(async (req) => {
     // If there is exactly ONE approved contribution and it is typed as a
     // study_note, use its content directly — no AI generation needed.
     // This avoids the "summary of a summary" quality loss entirely.
-    if (!isIncremental && contribs.length === 1 && contribs[0].contribution_type === 'study_note') {
-      const directContent = contribs[0].contribution_type === 'study_note'
-        // For study guides: always use the original raw content — NOT raw_extractions
-        // which has already been compressed by extract-concepts, losing tables/code.
-        ? ((contribs[0].content as string)?.trim() || (contribs[0].raw_extractions as string) || '')
-        // For other types: prefer the extracted/processed version
-        : ((contribs[0].raw_extractions as string) || (contribs[0].content as string) || '');
+    if (!isIncremental && contribs.length === 1 && contribs[0].content_type === 'study_note') {
+      const directContent = ((contribs[0].content as string)?.trim() || (contribs[0].raw_extractions as string) || '');
       if (directContent.trim()) {
         const generatedAt = new Date().toISOString();
         const { error: saveErr } = await sb.from('study_notes').upsert(
@@ -375,9 +375,9 @@ Deno.serve(async (req) => {
     if (legacy.length)     warnings.push(`${legacy.length} legacy contribution(s) used raw content: ${legacy.map(c => c.title).join(', ')}`);
 
     const usable = [
-      ...ready.map(c => ({ id: c.id as string, title: c.title as string, text: c.raw_extractions as string, type: c.contribution_type as string })),
-      ...legacy.map(c => ({ id: c.id as string, title: c.title as string, text: (c as Record<string, unknown>).content as string ?? '', type: c.contribution_type as string })),
-      ...inProgress.map(c => ({ id: c.id as string, title: c.title as string, text: (c.raw_extractions as string) || ((c as Record<string, unknown>).content as string) || '', type: c.contribution_type as string })),
+      ...ready.map(c => ({ id: c.id as string, title: c.title as string, text: c.raw_extractions as string, type: c.content_type as string })),
+      ...legacy.map(c => ({ id: c.id as string, title: c.title as string, text: (c as Record<string, unknown>).content as string ?? '', type: c.content_type as string })),
+      ...inProgress.map(c => ({ id: c.id as string, title: c.title as string, text: (c.raw_extractions as string) || ((c as Record<string, unknown>).content as string) || '', type: c.content_type as string })),
     ].filter(c => c.text?.trim());
 
     if (!usable.length) return new Response(JSON.stringify({ error: 'No usable content.' }), { status: 400, headers: cors });

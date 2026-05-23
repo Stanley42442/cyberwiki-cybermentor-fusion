@@ -79,48 +79,43 @@ export default function StudyNoteTOC({ content }: Props) {
   if (items.length < 2) return null;
 
   return (
-    <aside className="hidden lg:flex flex-col w-56 xl:w-64 flex-shrink-0">
-      <div className="sticky top-20 flex flex-col max-h-[calc(100vh-5.5rem)]">
-        {/* Header — never scrolls */}
-        <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground px-2 mb-2">
-          Contents
+    <aside className="hidden lg:block w-56 xl:w-64 flex-shrink-0 self-start sticky top-20">
+      {/* Header */}
+      <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground px-2 mb-2">
+        Contents
+      </p>
+
+      {/* Scrollable nav — capped so it never overflows the viewport */}
+      <nav
+        ref={navRef}
+        className="max-h-[calc(100vh-6rem)] overflow-y-auto border border-border rounded-xl py-2 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent"
+      >
+        {items.map((item) => {
+          const isActive = activeId === item.id;
+          return (
+            <button
+              key={item.id}
+              data-id={item.id}
+              onClick={() => scrollTo(item.id)}
+              className={[
+                'w-full text-left px-3 py-1.5 text-xs leading-snug transition-all duration-150 rounded-lg',
+                item.kind === 'subchapter' ? 'pl-5' : 'font-medium',
+                isActive
+                  ? 'text-primary bg-primary/10 border-l-2 border-primary pl-[calc(0.75rem-1px)]'
+                  : 'text-muted-foreground hover:text-foreground hover:bg-secondary/50',
+              ].join(' ')}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      {activeId && (
+        <p className="text-[10px] text-muted-foreground/50 px-2 mt-1.5 truncate">
+          ↑ {items.find(i => i.id === activeId)?.label ?? ''}
         </p>
-
-        {/* Scrollable nav list */}
-        <nav
-          ref={navRef}
-          className="overflow-y-auto flex-1 border border-border rounded-xl py-2 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent"
-        >
-          {items.map((item) => {
-            const isActive = activeId === item.id;
-            return (
-              <button
-                key={item.id}
-                data-id={item.id}
-                onClick={() => scrollTo(item.id)}
-                className={`
-                  w-full text-left px-3 py-1.5 text-xs leading-snug transition-all duration-150 rounded-lg mx-1
-                  ${item.kind === 'subchapter' ? 'pl-5' : 'font-medium'}
-                  ${isActive
-                    ? 'text-primary bg-primary/10 border-l-2 border-primary -ml-px pl-[calc(0.75rem-1px)]'
-                    : 'text-muted-foreground hover:text-foreground hover:bg-secondary/50'
-                  }
-                `}
-                style={item.kind === 'subchapter' && isActive ? { paddingLeft: 'calc(1.25rem - 1px)' } : undefined}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Progress indicator */}
-        {activeId && (
-          <p className="text-[10px] text-muted-foreground/60 px-2 mt-1.5 truncate">
-            ↑ {items.find(i => i.id === activeId)?.label ?? ''}
-          </p>
-        )}
-      </div>
+      )}
     </aside>
   );
 }

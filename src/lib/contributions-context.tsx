@@ -494,6 +494,7 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
     // Auto-extract legacy contributions (approved before extract-concepts was added)
     if (legacy.length > 0) {
       toast.info(`Extracting concepts from ${legacy.length} legacy contribution(s) first — this may take a minute…`);
+      const extractedIds: string[] = [];
       for (const contrib of legacy) {
         let offset = 0;
         let done = false;
@@ -516,7 +517,16 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
           done = data?.done ?? true;
           offset = data?.nextBatchOffset ?? offset + 2;
         }
+        extractedIds.push(contrib.id);
         console.log(`[contributions] Legacy extraction done for "${contrib.title}"`);
+      }
+      // Reflect completion in local state immediately — clears the "legacy" badge
+      // in the admin Study Notes tab without requiring a page reload.
+      if (extractedIds.length > 0) {
+        const idSet = new Set(extractedIds);
+        setContributions(prev =>
+          prev.map(c => idSet.has(c.id) ? { ...c, extraction_status: 'complete' as const } : c)
+        );
       }
     }
 
