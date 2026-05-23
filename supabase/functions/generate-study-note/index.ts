@@ -45,7 +45,7 @@ async function* streamOneCall(
   prompt: string,
   maxTokens: number
 ): AsyncGenerator<string> {
-  const MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
+  const MODELS = ['gemini-2.0-flash', 'gemini-2.0-flash-lite'];
   for (const modelId of MODELS) {
     try {
       const r = await fetch(
@@ -208,7 +208,7 @@ Generate the study guide now. Begin immediately with the course title. For each 
 // immediately after a full note generation which may have already burned
 // flash-lite quota — the fallback keeps it working.
 async function callGemini(key: string, prompt: string, system: string, maxTokens: number): Promise<string> {
-  const MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
+  const MODELS = ['gemini-2.0-flash', 'gemini-2.0-flash-lite'];
   for (const modelId of MODELS) {
     try {
       const r = await fetch(
