@@ -21,10 +21,10 @@ function slugify(t: string) {
 // For large documents we split at a natural chapter boundary near the midpoint
 // so each half gets its own full 8192-token output budget.
 // This doubles the total output from ~6,000 words to ~12,000 words.
-function findSplitPoint(content: string): number {
-  const mid = Math.floor(content.length / 2);
+function findSplitPoint(content: string, target?: number): number {
+  const mid = target ?? Math.floor(content.length / 2);
 
-  // Walk forward from midpoint looking for a clear chapter/section boundary
+  // Walk forward from target looking for a clear chapter/section boundary
   const after = content.slice(mid);
   const boundary = after.search(
     /\n={20,}\n|(?:\n|^)(?:Chapter|CHAPTER)\s+\d+|\n\d+\.\s+[A-Z]/
@@ -45,7 +45,7 @@ async function* streamOneCall(
   prompt: string,
   maxTokens: number
 ): AsyncGenerator<string> {
-  const MODELS = ['gemini-2.0-flash', 'gemini-2.0-flash-lite'];
+  const MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
   for (const modelId of MODELS) {
     try {
       const r = await fetch(
@@ -66,6 +66,9 @@ async function* streamOneCall(
       const reader = r.body.getReader();
       const dec = new TextDecoder();
       let yielded = false;
+      // Buffer accumulates text across SSE chunks so <thought>...</thought>
+      // tags that span multiple packets are caught and stripped correctly.
+      let buffer = '';
       try {
         while (true) {
           const { done, value } = await reader.read();
@@ -77,13 +80,31 @@ async function* streamOneCall(
             try {
               const parts = JSON.parse(raw)?.candidates?.[0]?.content?.parts;
               if (!parts?.length) continue;
-              // Skip thought/reasoning parts that gemma-4 emits before the real answer
+              // Filter the explicit thought property (metadata-based thinking)
               const target = parts.find((p: Record<string, unknown>) => p.text && !p.thought)
                 ?? parts[parts.length - 1];
               const text = target?.text as string | undefined;
-              if (text) { yield text; yielded = true; }
+              if (!text) continue;
+
+              buffer += text;
+
+              // If a <thought> block is open but not yet closed, hold the buffer —
+              // the closing tag may arrive in the next SSE chunk.
+              if (buffer.includes('<thought>') && !buffer.includes('</thought>')) continue;
+
+              // Strip any complete <thought>...</thought> blocks (case-insensitive,
+              // handles multi-line reasoning blocks).
+              const cleaned = buffer.replace(/<thought>[\s\S]*?<\/thought>/gi, '').trim();
+              buffer = '';
+
+              if (cleaned) { yield cleaned; yielded = true; }
             } catch { /* skip malformed SSE line */ }
           }
+        }
+        // Flush any remaining buffer that doesn't contain an open thought block
+        if (buffer) {
+          const cleaned = buffer.replace(/<thought>[\s\S]*?<\/thought>/gi, '').trim();
+          if (cleaned) { yield cleaned; yielded = true; }
         }
         if (yielded) return; // success — don't try next model
       } finally {
@@ -143,10 +164,11 @@ This heading format is critical — the website renderer reads these exact patte
 Your writing is thorough, clear, and exam-focused.`;
 
   const makeFullPrompt = (content: string, partLabel?: string) => {
-    const partNote = partLabel === 'second part'
-      ? `\nIMPORTANT: Generate ONLY the chapters found in this second part of the material. Do NOT repeat any content from earlier chapters. Begin immediately with the next chapter heading.\n`
-      : partLabel === 'first part'
-      ? `\nIMPORTANT: Generate ONLY the chapters found in this first part of the material. Do NOT add chapters not present below.\n`
+    const isContinuation = partLabel && !partLabel.includes('part 1 of');
+    const partNote = partLabel
+      ? isContinuation
+        ? `\nIMPORTANT: This is ${partLabel}. Generate ONLY the chapters in this section. Do NOT repeat content from earlier parts. Begin immediately with the next chapter heading.\n`
+        : `\nIMPORTANT: This is ${partLabel}. Generate ONLY the chapters in this section. Do NOT add chapters not present below.\n`
       : '';
     return `Write comprehensive, textbook-quality study notes for "${courseCode} — ${courseTitle}" at UNIPORT, Nigeria.
 
@@ -155,7 +177,10 @@ ${partNote}
 SOURCE MATERIAL:
 ${content}
 
-Generate the study notes now. Begin immediately with the ${partLabel === 'second part' ? 'next chapter heading.' : 'course title and first chapter heading.'} Cover every topic in the provided material. A student must be able to pass their exam from these notes alone.`;
+Generate the study notes now. Begin immediately with the ${isContinuation ? 'next chapter heading.' : 'course title and first chapter heading.'} Cover every topic in the provided material. A student must be able to pass their exam from these notes alone.
+STRICT RULE: You are a text-generation engine. Output ONLY the final study notes. Any internal reasoning, repetition of these instructions, or preamble is a critical failure.
+
+OUTPUT START:`;
   };
 
   if (isIncremental) {
@@ -182,23 +207,34 @@ Generate the study guide now. Begin immediately with the course title. For each 
     return;
   }
 
-  // ── Full generation: 2-pass chunking for large documents ─────────────────
-  // Each pass gets its own 8192-token budget (~6,000 words).
-  // Two passes = ~12,000 words — enough for a 7-chapter technical document.
-  // Observed timing: 7-18s per call, so two sequential calls comfortably fit
-  // within Supabase free tier's ~50s wall-clock limit.
-  const CHUNK_THRESHOLD = 35_000;
+  // ── Full generation: up to 5-pass chunking for large documents ──────────────
+  // Each pass gets 8192 output tokens (~6,000 words).
+  // 5 passes = ~30,000 words — comfortably covers a 9+ chapter study guide.
+  // Content is split at chapter/section boundaries so each pass starts clean.
+  const MAX_PASSES = 5;
+  const CHARS_PER_PASS = 24_000; // ~8192 output tokens worth of input per pass
 
-  if (allExtractions.length > CHUNK_THRESHOLD) {
-    const split = findSplitPoint(allExtractions);
-    const part1 = allExtractions.slice(0, split).trim();
-    const part2 = allExtractions.slice(split).trim();
-    console.log(`[gen-note] 2-pass: ${allExtractions.length} chars → ${part1.length} + ${part2.length}`);
-    yield* streamOneCall(key, SYSTEM, makeFullPrompt(part1, 'first part'), 8192);
-    yield '\n\n';
-    yield* streamOneCall(key, SYSTEM, makeFullPrompt(part2, 'second part'), 8192);
+  // Build parts: split at chapter boundaries every CHARS_PER_PASS chars
+  const parts: string[] = [];
+  let remaining = allExtractions;
+  while (remaining.length > 0 && parts.length < MAX_PASSES - 1) {
+    if (remaining.length <= CHARS_PER_PASS * 1.4) break; // fits in one more pass
+    const splitAt = findSplitPoint(remaining, CHARS_PER_PASS);
+    parts.push(remaining.slice(0, splitAt).trim());
+    remaining = remaining.slice(splitAt).trim();
+  }
+  if (remaining.trim()) parts.push(remaining.trim());
+
+  console.log(`[gen-note] ${parts.length}-pass: ${allExtractions.length} chars split into [${parts.map(p => p.length).join(', ')}]`);
+
+  if (parts.length === 1) {
+    yield* streamOneCall(key, SYSTEM, makeFullPrompt(parts[0]), 16384);
   } else {
-    yield* streamOneCall(key, SYSTEM, makeFullPrompt(allExtractions), 8192);
+    for (let i = 0; i < parts.length; i++) {
+      const label = `part ${i + 1} of ${parts.length}`;
+      yield* streamOneCall(key, SYSTEM, makeFullPrompt(parts[i], label), 16384);
+      if (i < parts.length - 1) yield '\n\n';
+    }
   }
 }
 
@@ -208,7 +244,7 @@ Generate the study guide now. Begin immediately with the course title. For each 
 // immediately after a full note generation which may have already burned
 // flash-lite quota — the fallback keeps it working.
 async function callGemini(key: string, prompt: string, system: string, maxTokens: number): Promise<string> {
-  const MODELS = ['gemini-2.0-flash', 'gemini-2.0-flash-lite'];
+  const MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
   for (const modelId of MODELS) {
     try {
       const r = await fetch(
@@ -375,7 +411,16 @@ Deno.serve(async (req) => {
     if (legacy.length)     warnings.push(`${legacy.length} legacy contribution(s) used raw content: ${legacy.map(c => c.title).join(', ')}`);
 
     const usable = [
-      ...ready.map(c => ({ id: c.id as string, title: c.title as string, text: c.raw_extractions as string, type: c.content_type as string })),
+      ...ready.map(c => ({
+        id: c.id as string,
+        title: c.title as string,
+        // Study guides skip the compressed extraction — feed the full original content
+        // directly to the AI so nothing is lost in the extract-concepts step.
+        text: (c.content_type === 'study_note'
+          ? ((c as Record<string, unknown>).content as string)
+          : (c.raw_extractions as string)) ?? '',
+        type: c.content_type as string,
+      })),
       ...legacy.map(c => ({ id: c.id as string, title: c.title as string, text: (c as Record<string, unknown>).content as string ?? '', type: c.content_type as string })),
       ...inProgress.map(c => ({ id: c.id as string, title: c.title as string, text: (c.raw_extractions as string) || ((c as Record<string, unknown>).content as string) || '', type: c.content_type as string })),
     ].filter(c => c.text?.trim());

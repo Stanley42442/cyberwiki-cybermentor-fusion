@@ -454,7 +454,19 @@ const AdminDashboard = () => {
                       </div>
 
                       <p className="text-xs text-muted-foreground mb-2">
-                        by {c.authorName} · {c.contentType} · {new Date(c.submittedAt).toLocaleDateString()}
+                        by {c.authorName} ·{' '}
+                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                          c.contentType === 'study_note'
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : c.contentType === 'past-question-tips' || c.contentType === 'exam_past_questions'
+                            ? 'bg-orange-500/15 text-orange-400'
+                            : c.contentType === 'video'
+                            ? 'bg-purple-500/15 text-purple-400'
+                            : 'bg-secondary text-muted-foreground'
+                        }`}>
+                          {({'study_note':'📖 Study Guide','written':'📝 Written Notes','pdf':'📄 Document','video':'🎥 Video','past-question-tips':'💡 Past Q & Tips','exam_past_questions':'📋 Past Exam','class_notes':'📚 Class Notes','assignment':'📌 Assignment','other':'📎 Other'} as Record<string,string>)[c.contentType ?? ''] ?? c.contentType ?? 'Unknown'}
+                        </span>
+                        {' '}· {new Date(c.submittedAt).toLocaleDateString()}
                       </p>
 
                       {/* Content — editable if editing, expandable otherwise */}
