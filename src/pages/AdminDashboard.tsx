@@ -453,20 +453,50 @@ const AdminDashboard = () => {
                         </span>
                       </div>
 
-                      <p className="text-xs text-muted-foreground mb-2">
-                        by {c.authorName} ·{' '}
-                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                          c.contentType === 'study_note'
-                            ? 'bg-emerald-500/15 text-emerald-400'
-                            : c.contentType === 'past-question-tips' || c.contentType === 'exam_past_questions'
-                            ? 'bg-orange-500/15 text-orange-400'
-                            : c.contentType === 'video'
-                            ? 'bg-purple-500/15 text-purple-400'
-                            : 'bg-secondary text-muted-foreground'
-                        }`}>
-                          {({'study_note':'📖 Study Guide','written':'📝 Written Notes','pdf':'📄 Document','video':'🎥 Video','past-question-tips':'💡 Past Q & Tips','exam_past_questions':'📋 Past Exam','class_notes':'📚 Class Notes','assignment':'📌 Assignment','other':'📎 Other'} as Record<string,string>)[c.contentType ?? ''] ?? c.contentType ?? 'Unknown'}
-                        </span>
-                        {' '}· {new Date(c.submittedAt).toLocaleDateString()}
+                      <p className="text-xs text-muted-foreground mb-2 flex items-center gap-2 flex-wrap">
+                        <span>by {c.authorName}</span>
+                        <span>·</span>
+                        {/* Material type — admin can change inline */}
+                        <select
+                          value={c.contentType ?? ''}
+                          onChange={async (e) => {
+                            const newType = e.target.value;
+                            const { error } = await supabase
+                              .from('contributions')
+                              .update({ content_type: newType })
+                              .eq('id', c.id);
+                            if (error) toast.error('Failed to update type');
+                            else {
+                              setContributions(prev => prev.map(x => x.id === c.id ? { ...x, contentType: newType as typeof x.contentType } : x));
+                              toast.success('Material type updated');
+                            }
+                          }}
+                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border-0 outline-none cursor-pointer ${
+                            c.contentType === 'study_note'
+                              ? 'bg-emerald-500/20 text-emerald-400'
+                              : c.contentType === 'past-question-tips' || c.contentType === 'exam_past_questions'
+                              ? 'bg-orange-500/20 text-orange-400'
+                              : c.contentType === 'video'
+                              ? 'bg-purple-500/20 text-purple-400'
+                              : c.contentType === 'written'
+                              ? 'bg-cyan-500/20 text-cyan-400'
+                              : c.contentType === 'pdf'
+                              ? 'bg-blue-500/20 text-blue-400'
+                              : 'bg-secondary text-muted-foreground'
+                          }`}
+                        >
+                          <option value="written">📝 Written Notes</option>
+                          <option value="pdf">📄 Document</option>
+                          <option value="study_note">📖 Study Guide</option>
+                          <option value="past-question-tips">💡 Past Q &amp; Tips</option>
+                          <option value="exam_past_questions">📋 Past Exam</option>
+                          <option value="video">🎥 Video</option>
+                          <option value="class_notes">📚 Class Notes</option>
+                          <option value="assignment">📌 Assignment</option>
+                          <option value="other">📎 Other</option>
+                        </select>
+                        <span>·</span>
+                        <span>{new Date(c.submittedAt).toLocaleDateString()}</span>
                       </p>
 
                       {/* Content — editable if editing, expandable otherwise */}
