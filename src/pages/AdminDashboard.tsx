@@ -48,8 +48,8 @@ const AdminDashboard = () => {
   const [editContent, setEditContent] = useState<string>('');
   const [expandedContrib, setExpandedContrib] = useState<string | null>(null);
 
-  // Study notes — reset stuck extractions state
-  const [resetStuckId, setResetStuckId] = useState<string | null>(null);
+  // Local map of content type overrides — avoids needing setContributions from context
+  const [contentTypeOverrides, setContentTypeOverrides] = useState<Record<string, string>>({});
   const [useStudyGuideId, setUseStudyGuideId] = useState<string | null>(null);
   // Study notes extract loading state (per-course)
   const [extractingId, setExtractingId] = useState<string | null>(null);
@@ -458,7 +458,7 @@ const AdminDashboard = () => {
                         <span>·</span>
                         {/* Material type — admin can change inline */}
                         <select
-                          value={c.contentType ?? ''}
+                          value={contentTypeOverrides[c.id] ?? c.contentType ?? ''}
                           onChange={async (e) => {
                             const newType = e.target.value;
                             const { error } = await supabase
@@ -467,12 +467,12 @@ const AdminDashboard = () => {
                               .eq('id', c.id);
                             if (error) toast.error('Failed to update type');
                             else {
-                              setContributions(prev => prev.map(x => x.id === c.id ? { ...x, contentType: newType as typeof x.contentType } : x));
+                              setContentTypeOverrides(prev => ({ ...prev, [c.id]: newType }));
                               toast.success('Material type updated');
                             }
                           }}
                           className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border-0 outline-none cursor-pointer ${
-                            c.contentType === 'study_note'
+                            (contentTypeOverrides[c.id] ?? c.contentType) === 'study_note'
                               ? 'bg-emerald-500/20 text-emerald-400'
                               : c.contentType === 'past-question-tips' || c.contentType === 'exam_past_questions'
                               ? 'bg-orange-500/20 text-orange-400'

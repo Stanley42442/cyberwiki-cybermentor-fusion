@@ -145,18 +145,35 @@ function htmlToPlainText(html: string): string {
     if (tag === 'tr' || tag === 'td' || tag === 'th') return ''; // handled by table
 
     // ── Headings ────────────────────────────────────────────────────────────
-    if (/^h[1-3]$/.test(tag)) {
-      const text = el.textContent?.trim() ?? '';
-      return '\n\n' + (tag === 'h1' ? text.toUpperCase() : text) + '\n';
-    }
-    if (/^h[4-6]$/.test(tag)) {
-      const text = el.textContent?.trim() ?? '';
-      return '\n' + text + '\n';
+    if (/^h[1-6]$/.test(tag)) {
+      // Must smart-join children — el.textContent concatenates text nodes
+      // directly and loses spaces at Word run-boundaries just like join('').
+      const parts = children.map(c => processNode(c, depth));
+      let inner = '';
+      for (const part of parts) {
+        if (!part) continue;
+        if (inner && !/\s$/.test(inner) && !/^\s/.test(part)) inner += ' ';
+        inner += part;
+      }
+      const text = inner.trim();
+      const isMinor = /^h[4-6]$/.test(tag);
+      return isMinor
+        ? '\n' + text + '\n'
+        : '\n\n' + (tag === 'h1' ? text.toUpperCase() : text) + '\n';
     }
 
     // ── Paragraphs ──────────────────────────────────────────────────────────
     if (tag === 'p') {
-      const inner = children.map(c => processNode(c, depth)).join('');
+      const parts = children.map(c => processNode(c, depth));
+      // Smart-join: add a space at run boundaries where both sides are non-whitespace.
+      // This fixes "A VPN" + "creates" → "A VPN creates" instead of "A VPNcreates"
+      // which happens when Word stores adjacent bold/plain runs without a space inside them.
+      let inner = '';
+      for (const part of parts) {
+        if (!part) continue;
+        if (inner && !/\s$/.test(inner) && !/^\s/.test(part)) inner += ' ';
+        inner += part;
+      }
       return inner.trim() ? '\n' + inner.trim() + '\n' : '';
     }
 
@@ -171,7 +188,14 @@ function htmlToPlainText(html: string): string {
     }
 
     if (tag === 'li') {
-      return children.map(c => processNode(c, depth)).join('');
+      const parts = children.map(c => processNode(c, depth));
+      let inner = '';
+      for (const part of parts) {
+        if (!part) continue;
+        if (inner && !/\s$/.test(inner) && !/^\s/.test(part)) inner += ' ';
+        inner += part;
+      }
+      return inner;
     }
 
     // ── Inline ──────────────────────────────────────────────────────────────
