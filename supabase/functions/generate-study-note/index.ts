@@ -56,7 +56,11 @@ async function* streamOneCall(
           body: JSON.stringify({
             system_instruction: { parts: [{ text: system }] },
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            generationConfig: { maxOutputTokens: maxTokens, temperature: 0.1 },
+            generationConfig: {
+              maxOutputTokens: maxTokens,
+              temperature: 0.1,
+              stopSequences: ['OUTPUT START:', 'STRICT RULE:', 'Strict Constraints:', 'SOURCE MATERIAL:'],
+            },
           }),
         }
       );
@@ -255,7 +259,11 @@ async function callGemini(key: string, prompt: string, system: string, maxTokens
           body: JSON.stringify({
             system_instruction: { parts: [{ text: system }] },
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            generationConfig: { maxOutputTokens: maxTokens, temperature: 0.1 },
+            generationConfig: {
+              maxOutputTokens: maxTokens,
+              temperature: 0.1,
+              stopSequences: ['OUTPUT START:', 'STRICT RULE:', 'Strict Constraints:', 'SOURCE MATERIAL:'],
+            },
           }),
         }
       );
