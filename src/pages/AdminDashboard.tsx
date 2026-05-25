@@ -55,6 +55,7 @@ const AdminDashboard = () => {
   const [editingTitleValue, setEditingTitleValue] = useState('');
   // Study notes extract loading state (per-course)
   const [extractingId, setExtractingId] = useState<string | null>(null);
+  const [resetStuckId, setResetStuckId] = useState<string | null>(null);
 
   // Course form
   const [courseForm, setCourseForm] = useState(blankForm());
