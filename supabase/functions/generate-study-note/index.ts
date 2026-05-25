@@ -373,7 +373,7 @@ Deno.serve(async (req) => {
 
     // ── Fetch contributions ───────────────────────────────────────────────────
     let query = sb.from('contributions')
-      .select('id, title, raw_extractions, extraction_status, content, content_type')
+      .select('id, title, raw_extractions, extraction_status, content, content_type, contribution_type')
       .eq('course_id', courseId)
       .eq('status', 'admin_approved');
 
@@ -385,38 +385,81 @@ Deno.serve(async (req) => {
     if (fetchErr) throw new Error(`Fetch failed: ${fetchErr.message}`);
     if (!contribs?.length) return new Response(JSON.stringify({ error: 'No contributions found.' }), { status: 400, headers: cors });
 
-    // ── study_note shortcut ────────────────────────────────────────────────
-    // If ANY approved contribution is typed study_note, use its content
-    // directly — no AI generation.  Bypasses even if other contributions
-    // exist so the uploaded study guide is ALWAYS used verbatim.
-    const studyGuideContrib = !isIncremental
-      ? contribs.find(c => c.content_type === 'study_note')
-      : null;
-    if (studyGuideContrib) {
-      const directContent = ((studyGuideContrib.content as string)?.trim() || (studyGuideContrib.raw_extractions as string) || '');
+    // ── Study guide bypass ─────────────────────────────────────────────────
+    // Any contribution with contribution_type === 'study_note' is used VERBATIM.
+    // Multiple study guides (e.g. chapter-by-chapter uploads) are sorted
+    // alphabetically by title and concatenated with a clear divider.
+    // No AI touches this content at all.
+    const studyGuides = !isIncremental
+      ? contribs
+          .filter(c => (c.contribution_type as string) === 'study_note')
+          .sort((a, b) => ((a.title as string) ?? '').localeCompare((b.title as string) ?? ''))
+      : [];
+
+    const nonStudyGuideContribs = contribs.filter(
+      c => (c.contribution_type as string) !== 'study_note'
+    );
+
+    if (studyGuides.length > 0) {
+      // Concatenate all study guides verbatim, separated by a clear divider
+      const directContent = studyGuides
+        .map(c => ((c.content as string)?.trim() || (c.raw_extractions as string) || '').trim())
+        .filter(Boolean)
+        .join('\n\n' + '═'.repeat(72) + '\n\n');
+
       if (directContent.trim()) {
         const generatedAt = new Date().toISOString();
+        const studyGuideIds = studyGuides.map(c => c.id as string);
+
+        // If there are ALSO non-study-guide contributions, synthesise those
+        // separately and append them as supplementary content.
+        let finalContent = directContent;
+        const nonGuideUsable = nonStudyGuideContribs.filter(c =>
+          (c.extraction_status === 'complete' && c.raw_extractions) ||
+          (!c.extraction_status && c.content)
+        );
+
+        if (nonGuideUsable.length > 0) {
+          const supplementText = nonGuideUsable
+            .map(c => `=== ${(c.title as string)} ===\n${(c.raw_extractions as string) || (c.content as string) || ''}`)
+            .join('\n\n' + '='.repeat(60) + '\n\n')
+            .slice(0, 60_000);
+
+          let supplement = '';
+          for await (const token of streamOneCall(KEY, `You are a world-class academic textbook author. Write a short SUPPLEMENTARY CONTENT section covering ONLY the material in the sources below that is NOT already covered by the main study guide. Use the same heading format: ALL-CAPS chapter/section headings, no markdown. End with a KEY POINTS SUMMARY.`, supplementText, 8192)) {
+            supplement += token;
+          }
+          if (supplement.trim()) {
+            const displayDate = new Date(generatedAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'long', year: 'numeric' });
+            finalContent = directContent + '\n\n' + '═'.repeat(72) + `\nSUPPLEMENTARY CONTENT — ${displayDate}\n` + '═'.repeat(72) + '\n\n' + supplement.trim();
+          }
+        }
+
+        const allIds = [...studyGuideIds, ...nonGuideUsable.map(c => c.id as string)];
         const { error: saveErr } = await sb.from('study_notes').upsert(
-          { course_id: courseId, content: directContent, generated_at: generatedAt, updated_at: generatedAt, included_contribution_ids: [studyGuideContrib.id] },
+          { course_id: courseId, content: finalContent, generated_at: generatedAt, updated_at: generatedAt, included_contribution_ids: allIds },
           { onConflict: 'course_id' }
         );
         if (saveErr) console.error('[gen-note] save error:', saveErr.message);
-        await extractTopics(KEY, courseId, directContent, generatedAt, sb);
+        await extractTopics(KEY, courseId, finalContent, generatedAt, sb);
 
         const stream = new ReadableStream({
           start(controller) {
-            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'token', text: directContent })}\n\n`));
-            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'done', generatedAt, topicsExtracted: true, warnings: ['Used study guide directly — no AI generation'], includedContribIds: [studyGuideContrib.id] })}\n\n`));
+            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'token', text: finalContent })}\n\n`));
+            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'done', generatedAt, topicsExtracted: true, warnings: studyGuides.length > 1 ? [`${studyGuides.length} study guides concatenated in title order`] : ['Used study guide directly — no AI generation'], includedContribIds: allIds })}\n\n`));
             controller.close();
           },
         });
         return new Response(stream, { headers: { ...cors, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } });
       }
     }
+        return new Response(stream, { headers: { ...cors, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } });
+      }
+    }
 
-    const ready      = contribs.filter(c => c.extraction_status === 'complete' && c.raw_extractions);
-    const inProgress = contribs.filter(c => c.extraction_status === 'in_progress');
-    const legacy     = contribs.filter(c => !c.extraction_status && !c.raw_extractions);
+    const ready      = nonStudyGuideContribs.filter(c => c.extraction_status === 'complete' && c.raw_extractions);
+    const inProgress = nonStudyGuideContribs.filter(c => c.extraction_status === 'in_progress');
+    const legacy     = nonStudyGuideContribs.filter(c => !c.extraction_status && !c.raw_extractions);
     const warnings: string[] = [];
     if (inProgress.length) warnings.push(`${inProgress.length} contribution(s) still extracting: ${inProgress.map(c => c.title).join(', ')}`);
     if (legacy.length)     warnings.push(`${legacy.length} legacy contribution(s) used raw content: ${legacy.map(c => c.title).join(', ')}`);
@@ -425,21 +468,17 @@ Deno.serve(async (req) => {
       ...ready.map(c => ({
         id: c.id as string,
         title: c.title as string,
-        // Study guides skip the compressed extraction — feed the full original content
-        // directly to the AI so nothing is lost in the extract-concepts step.
-        text: (c.content_type === 'study_note'
-          ? ((c as Record<string, unknown>).content as string)
-          : (c.raw_extractions as string)) ?? '',
-        type: c.content_type as string,
+        text: (c.raw_extractions as string) ?? '',
+        type: c.contribution_type as string,
       })),
-      ...legacy.map(c => ({ id: c.id as string, title: c.title as string, text: (c as Record<string, unknown>).content as string ?? '', type: c.content_type as string })),
-      ...inProgress.map(c => ({ id: c.id as string, title: c.title as string, text: (c.raw_extractions as string) || ((c as Record<string, unknown>).content as string) || '', type: c.content_type as string })),
+      ...legacy.map(c => ({ id: c.id as string, title: c.title as string, text: (c as Record<string, unknown>).content as string ?? '', type: c.contribution_type as string })),
+      ...inProgress.map(c => ({ id: c.id as string, title: c.title as string, text: (c.raw_extractions as string) || ((c as Record<string, unknown>).content as string) || '', type: c.contribution_type as string })),
     ].filter(c => c.text?.trim());
 
     if (!usable.length) return new Response(JSON.stringify({ error: 'No usable content.' }), { status: 400, headers: cors });
 
     const hasPastQuestions = usable.some(c => c.type === 'exam_past_questions');
-    const hasSingleStudyNote = !isIncremental && usable.length === 1 && usable[0].type === 'study_note';
+    const hasSingleStudyNote = false; // study guides handled above, never reach here
 
     const allExtractions = usable
       .map(c => `=== ${c.type?.toUpperCase()?.replace(/_/g, ' ') ?? 'CONTRIBUTION'}: ${c.title} ===\n${c.text}`)

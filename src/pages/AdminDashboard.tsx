@@ -49,11 +49,12 @@ const AdminDashboard = () => {
   const [expandedContrib, setExpandedContrib] = useState<string | null>(null);
 
   // Local map of content type overrides — avoids needing setContributions from context
-  const [contentTypeOverrides, setContentTypeOverrides] = useState<Record<string, string>>({});
+  const [contributionTypeOverrides, setContributionTypeOverrides] = useState<Record<string, string>>({});
   const [useStudyGuideId, setUseStudyGuideId] = useState<string | null>(null);
+  const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
+  const [editingTitleValue, setEditingTitleValue] = useState('');
   // Study notes extract loading state (per-course)
   const [extractingId, setExtractingId] = useState<string | null>(null);
-  const [resetStuckId, setResetStuckId] = useState<string | null>(null);
 
   // Course form
   const [courseForm, setCourseForm] = useState(blankForm());
@@ -448,7 +449,46 @@ const AdminDashboard = () => {
                     <div key={c.id} className="card-cyber p-4">
                       {/* Header */}
                       <div className="flex items-start justify-between gap-2 mb-1">
-                        <h4 className="font-semibold text-foreground text-sm leading-snug flex-1 line-clamp-2 break-words min-w-0">{c.title}</h4>
+                        {editingTitleId === c.id ? (
+                          <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                            <input
+                              autoFocus
+                              value={editingTitleValue}
+                              onChange={e => setEditingTitleValue(e.target.value)}
+                              onKeyDown={async e => {
+                                if (e.key === 'Enter') {
+                                  const trimmed = editingTitleValue.trim();
+                                  if (!trimmed) return;
+                                  const { error } = await supabase.from('contributions').update({ title: trimmed }).eq('id', c.id);
+                                  if (error) toast.error('Failed to update title');
+                                  else { toast.success('Title updated'); setEditingTitleId(null); }
+                                }
+                                if (e.key === 'Escape') setEditingTitleId(null);
+                              }}
+                              className="flex-1 min-w-0 px-2 py-0.5 rounded bg-background border border-primary text-foreground text-sm focus:outline-none"
+                            />
+                            <button
+                              onClick={async () => {
+                                const trimmed = editingTitleValue.trim();
+                                if (!trimmed) return;
+                                const { error } = await supabase.from('contributions').update({ title: trimmed }).eq('id', c.id);
+                                if (error) toast.error('Failed to update title');
+                                else { toast.success('Title updated'); setEditingTitleId(null); }
+                              }}
+                              className="text-xs px-2 py-0.5 rounded bg-primary text-primary-foreground flex-shrink-0">Save</button>
+                            <button onClick={() => setEditingTitleId(null)} className="text-xs px-2 py-0.5 rounded border border-border text-muted-foreground flex-shrink-0">✕</button>
+                          </div>
+                        ) : (
+                          <div className="flex items-start gap-1.5 flex-1 min-w-0">
+                            <h4 className="font-semibold text-foreground text-sm leading-snug flex-1 line-clamp-2 break-words min-w-0">{c.title}</h4>
+                            <button
+                              onClick={() => { setEditingTitleId(c.id); setEditingTitleValue(c.title); }}
+                              title="Edit title"
+                              className="flex-shrink-0 text-muted-foreground hover:text-foreground transition-colors mt-0.5">
+                              <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                            </button>
+                          </div>
+                        )}
                         <span className={`text-xs px-2 py-0.5 rounded border flex-shrink-0 ${STATUS_COLORS[c.status] ?? 'text-muted-foreground border-border'}`}>
                           {STATUS_LABELS[c.status] ?? c.status}
                         </span>
@@ -457,43 +497,37 @@ const AdminDashboard = () => {
                       <p className="text-xs text-muted-foreground mb-2 flex items-center gap-2 flex-wrap">
                         <span>by {c.authorName}</span>
                         <span>·</span>
-                        {/* Material type — admin can change inline */}
+                        {/* Material type — admin can change inline (updates contribution_type in DB) */}
                         <select
-                          value={contentTypeOverrides[c.id] ?? c.contentType ?? ''}
+                          value={contributionTypeOverrides[c.id] ?? c.contributionType ?? 'class_notes'}
                           onChange={async (e) => {
                             const newType = e.target.value;
                             const { error } = await supabase
                               .from('contributions')
-                              .update({ content_type: newType })
+                              .update({ contribution_type: newType })
                               .eq('id', c.id);
-                            if (error) toast.error('Failed to update type');
+                            if (error) toast.error('Failed to update material type');
                             else {
-                              setContentTypeOverrides(prev => ({ ...prev, [c.id]: newType }));
+                              setContributionTypeOverrides(prev => ({ ...prev, [c.id]: newType }));
                               toast.success('Material type updated');
                             }
                           }}
                           className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border-0 outline-none cursor-pointer ${
-                            (contentTypeOverrides[c.id] ?? c.contentType) === 'study_note'
+                            (contributionTypeOverrides[c.id] ?? c.contributionType) === 'study_note'
                               ? 'bg-emerald-500/20 text-emerald-400'
-                              : c.contentType === 'past-question-tips' || c.contentType === 'exam_past_questions'
+                              : (contributionTypeOverrides[c.id] ?? c.contributionType) === 'exam_past_questions'
                               ? 'bg-orange-500/20 text-orange-400'
-                              : c.contentType === 'video'
+                              : (contributionTypeOverrides[c.id] ?? c.contributionType) === 'assignment'
                               ? 'bg-purple-500/20 text-purple-400'
-                              : c.contentType === 'written'
+                              : (contributionTypeOverrides[c.id] ?? c.contributionType) === 'class_notes'
                               ? 'bg-cyan-500/20 text-cyan-400'
-                              : c.contentType === 'pdf'
-                              ? 'bg-blue-500/20 text-blue-400'
                               : 'bg-secondary text-muted-foreground'
                           }`}
                         >
-                          <option value="written">📝 Written Notes</option>
-                          <option value="pdf">📄 Document</option>
+                          <option value="class_notes">📝 Class Notes</option>
                           <option value="study_note">📖 Study Guide</option>
-                          <option value="past-question-tips">💡 Past Q &amp; Tips</option>
-                          <option value="exam_past_questions">📋 Past Exam</option>
-                          <option value="video">🎥 Video</option>
-                          <option value="class_notes">📚 Class Notes</option>
-                          <option value="assignment">📌 Assignment</option>
+                          <option value="exam_past_questions">📋 Past Exam/Test</option>
+                          <option value="assignment">📂 Assignment</option>
                           <option value="other">📎 Other</option>
                         </select>
                         <span>·</span>
@@ -730,10 +764,11 @@ const AdminDashboard = () => {
               const approved = contributions.filter(x => x.courseId === c.id && x.status === 'admin_approved');
               const ready      = approved.filter(x => x.extraction_status === 'complete').length;
               const inProgress = approved.filter(x => x.extraction_status === 'in_progress').length;
-              const legacy     = approved.filter(x => !x.extraction_status).length;
+              // Study guides don't go through extract-concepts — don't count them as legacy
+              const legacy     = approved.filter(x => !x.extraction_status && x.contributionType !== 'study_note').length;
               const total      = approved.length;
-              // Study guide type contributions — can be used directly as the study note
-              const studyGuide = approved.find(x => x.contentType === 'study_note');
+              // Find all study guide contributions for this course
+              const studyGuides = approved.filter(x => (contributionTypeOverrides[x.id] ?? x.contributionType) === 'study_note');
 
               return (
                 <div key={c.id} className="card-cyber p-4 space-y-2">
@@ -779,21 +814,27 @@ const AdminDashboard = () => {
                         </button>
                       )}
 
-                      {/* Use Study Guide directly — bypasses AI entirely */}
-                      {studyGuide && (
+                      {/* Use Study Guide(s) directly — bypasses AI entirely */}
+                      {studyGuides.length > 0 && (
                         <button
                           onClick={async () => {
                             if (useStudyGuideId === c.id) return;
                             setUseStudyGuideId(c.id);
                             try {
+                              const sorted = [...studyGuides].sort((a, b) => a.title.localeCompare(b.title));
+                              const combined = sorted
+                                .map(sg => (sg.content ?? '').trim())
+                                .filter(Boolean)
+                                .join('\n\n' + '═'.repeat(72) + '\n\n');
                               const { error } = await supabase.from('study_notes').upsert({
                                 course_id: c.id,
-                                content: studyGuide.content,
-                                source_count: 1,
+                                content: combined,
+                                source_count: sorted.length,
                                 generated_at: new Date().toISOString(),
+                                included_contribution_ids: sorted.map(sg => sg.id),
                               }, { onConflict: 'course_id' });
                               if (error) throw error;
-                              toast.success(`Study note for ${c.code} set from study guide — no AI used`);
+                              toast.success(`Study note for ${c.code} set from ${sorted.length} study guide(s) — no AI used`);
                             } catch (e: any) {
                               toast.error(`Failed: ${e.message}`);
                             } finally {
@@ -810,7 +851,7 @@ const AdminDashboard = () => {
                               </svg>
                               Setting…
                             </>
-                          ) : '📖 Use Study Guide'}
+                          ) : `📖 Use Study Guide${studyGuides.length > 1 ? `s (${studyGuides.length})` : ''}`}
                         </button>
                       )}
 

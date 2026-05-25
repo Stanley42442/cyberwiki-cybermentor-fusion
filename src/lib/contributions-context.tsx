@@ -468,7 +468,7 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
     // Fetch FRESH extraction status directly from DB — local state may be stale
     const { data: freshContribs, error: fetchErr } = await supabase
       .from('contributions')
-      .select('id, title, content, extraction_status, raw_extractions, content_type')
+      .select('id, title, content, extraction_status, raw_extractions, contribution_type')
       .eq('course_id', courseId)
       .eq('status', 'admin_approved');
 
@@ -478,10 +478,10 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     const inProgress = freshContribs.filter(c => c.extraction_status === 'in_progress');
-    // Study guides (content_type === 'study_note') bypass extract-concepts entirely —
+    // Study guides (contribution_type === 'study_note') bypass extract-concepts entirely —
     // the edge function uses their raw content directly. Don't count them as "legacy".
     const legacy = freshContribs.filter(c =>
-      !c.extraction_status && !c.raw_extractions && c.content_type !== 'study_note'
+      !c.extraction_status && !c.raw_extractions && c.contribution_type !== 'study_note'
     );
 
     // Block generation if any contribution is mid-extraction — the note would be incomplete
