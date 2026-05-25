@@ -292,6 +292,12 @@ const Contribute = () => {
               What type of material is this? <span className="text-destructive">*</span>
             </label>
             <p className="text-xs text-muted-foreground mb-2">This helps generate better study notes from your contribution.</p>
+            {contributionType === 'study_note' && (
+              <p className="text-xs text-primary mb-2 flex items-start gap-1.5 p-2 rounded-lg bg-primary/5 border border-primary/20">
+                <span>ℹ</span>
+                <span>Study guides are used verbatim as the study note — no AI rewriting. Multiple study guide uploads for the same course are concatenated in title order, so name them clearly (e.g. "Chapter 1 — Cryptography").</span>
+              </p>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {([
                 { value: 'class_notes',         label: '📝 Class Notes',    desc: 'Notes you took during a lecture' },
@@ -311,12 +317,6 @@ const Contribute = () => {
                 </button>
               ))}
             </div>
-            {contributionType === 'study_note' && (
-              <p className="text-xs text-primary mt-2 flex items-start gap-1.5">
-                <span>ℹ</span>
-                <span>If this is the only approved contribution for this course, your guide will be used directly — no AI generation needed.</span>
-              </p>
-            )}
           </div>
 
           {/* Title */}
