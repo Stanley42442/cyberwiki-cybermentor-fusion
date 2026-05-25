@@ -385,16 +385,19 @@ Deno.serve(async (req) => {
     if (fetchErr) throw new Error(`Fetch failed: ${fetchErr.message}`);
     if (!contribs?.length) return new Response(JSON.stringify({ error: 'No contributions found.' }), { status: 400, headers: cors });
 
-    // ── Single study_note shortcut ─────────────────────────────────────────
-    // If there is exactly ONE approved contribution and it is typed as a
-    // study_note, use its content directly — no AI generation needed.
-    // This avoids the "summary of a summary" quality loss entirely.
-    if (!isIncremental && contribs.length === 1 && contribs[0].content_type === 'study_note') {
-      const directContent = ((contribs[0].content as string)?.trim() || (contribs[0].raw_extractions as string) || '');
+    // ── study_note shortcut ────────────────────────────────────────────────
+    // If ANY approved contribution is typed study_note, use its content
+    // directly — no AI generation.  Bypasses even if other contributions
+    // exist so the uploaded study guide is ALWAYS used verbatim.
+    const studyGuideContrib = !isIncremental
+      ? contribs.find(c => c.content_type === 'study_note')
+      : null;
+    if (studyGuideContrib) {
+      const directContent = ((studyGuideContrib.content as string)?.trim() || (studyGuideContrib.raw_extractions as string) || '');
       if (directContent.trim()) {
         const generatedAt = new Date().toISOString();
         const { error: saveErr } = await sb.from('study_notes').upsert(
-          { course_id: courseId, content: directContent, generated_at: generatedAt, updated_at: generatedAt, included_contribution_ids: [contribs[0].id] },
+          { course_id: courseId, content: directContent, generated_at: generatedAt, updated_at: generatedAt, included_contribution_ids: [studyGuideContrib.id] },
           { onConflict: 'course_id' }
         );
         if (saveErr) console.error('[gen-note] save error:', saveErr.message);
@@ -403,7 +406,7 @@ Deno.serve(async (req) => {
         const stream = new ReadableStream({
           start(controller) {
             controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'token', text: directContent })}\n\n`));
-            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'done', generatedAt, topicsExtracted: true, warnings: ['Used study guide directly — no generation needed'], includedContribIds: [contribs[0].id] })}\n\n`));
+            controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'done', generatedAt, topicsExtracted: true, warnings: ['Used study guide directly — no AI generation'], includedContribIds: [studyGuideContrib.id] })}\n\n`));
             controller.close();
           },
         });
