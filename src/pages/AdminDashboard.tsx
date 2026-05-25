@@ -50,6 +50,7 @@ const AdminDashboard = () => {
 
   // Local map of content type overrides — avoids needing setContributions from context
   const [contributionTypeOverrides, setContributionTypeOverrides] = useState<Record<string, string>>({});
+  const [titleOverrides, setTitleOverrides] = useState<Record<string, string>>({});
   const [useStudyGuideId, setUseStudyGuideId] = useState<string | null>(null);
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
   const [editingTitleValue, setEditingTitleValue] = useState('');
@@ -462,7 +463,11 @@ const AdminDashboard = () => {
                                   if (!trimmed) return;
                                   const { error } = await supabase.from('contributions').update({ title: trimmed }).eq('id', c.id);
                                   if (error) toast.error('Failed to update title');
-                                  else { toast.success('Title updated'); setEditingTitleId(null); }
+                                  else {
+                                    setTitleOverrides(prev => ({ ...prev, [c.id]: trimmed }));
+                                    toast.success('Title updated');
+                                    setEditingTitleId(null);
+                                  }
                                 }
                                 if (e.key === 'Escape') setEditingTitleId(null);
                               }}
@@ -474,16 +479,22 @@ const AdminDashboard = () => {
                                 if (!trimmed) return;
                                 const { error } = await supabase.from('contributions').update({ title: trimmed }).eq('id', c.id);
                                 if (error) toast.error('Failed to update title');
-                                else { toast.success('Title updated'); setEditingTitleId(null); }
+                                else {
+                                  setTitleOverrides(prev => ({ ...prev, [c.id]: trimmed }));
+                                  toast.success('Title updated');
+                                  setEditingTitleId(null);
+                                }
                               }}
                               className="text-xs px-2 py-0.5 rounded bg-primary text-primary-foreground flex-shrink-0">Save</button>
                             <button onClick={() => setEditingTitleId(null)} className="text-xs px-2 py-0.5 rounded border border-border text-muted-foreground flex-shrink-0">✕</button>
                           </div>
                         ) : (
                           <div className="flex items-start gap-1.5 flex-1 min-w-0">
-                            <h4 className="font-semibold text-foreground text-sm leading-snug flex-1 line-clamp-2 break-words min-w-0">{c.title}</h4>
+                            <h4 className="font-semibold text-foreground text-sm leading-snug flex-1 line-clamp-2 break-words min-w-0">
+                              {titleOverrides[c.id] ?? c.title}
+                            </h4>
                             <button
-                              onClick={() => { setEditingTitleId(c.id); setEditingTitleValue(c.title); }}
+                              onClick={() => { setEditingTitleId(c.id); setEditingTitleValue(titleOverrides[c.id] ?? c.title); }}
                               title="Edit title"
                               className="flex-shrink-0 text-muted-foreground hover:text-foreground transition-colors mt-0.5">
                               <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>

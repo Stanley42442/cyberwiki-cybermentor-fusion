@@ -45,6 +45,7 @@ export interface StudyNote {
   content: string;
   generatedAt: string;
   sourceCount: number;
+  includedContribIds?: string[];
   syncMetadata?: {
     videoUrl: string;
     timestamps: { time: number; sectionId: string }[];
