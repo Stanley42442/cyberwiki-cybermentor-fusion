@@ -453,9 +453,6 @@ Deno.serve(async (req) => {
         return new Response(stream, { headers: { ...cors, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } });
       }
     }
-        return new Response(stream, { headers: { ...cors, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } });
-      }
-    }
 
     const ready      = nonStudyGuideContribs.filter(c => c.extraction_status === 'complete' && c.raw_extractions);
     const inProgress = nonStudyGuideContribs.filter(c => c.extraction_status === 'in_progress');

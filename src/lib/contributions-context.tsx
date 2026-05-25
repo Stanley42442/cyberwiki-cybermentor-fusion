@@ -88,6 +88,7 @@ function contributionToRow(c: Contribution): Record<string, unknown> {
   return {
     id: c.id,
     course_id: c.courseId,
+    title: c.title,
     content_type: c.contentType,
     contribution_type: c.contributionType ?? 'class_notes',
     content: c.content,
@@ -478,11 +479,7 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     const inProgress = freshContribs.filter(c => c.extraction_status === 'in_progress');
-    // Study guides (contribution_type === 'study_note') bypass extract-concepts entirely —
-    // the edge function uses their raw content directly. Don't count them as "legacy".
-    const legacy = freshContribs.filter(c =>
-      !c.extraction_status && !c.raw_extractions && c.contribution_type !== 'study_note'
-    );
+    const legacy     = freshContribs.filter(c => !c.extraction_status && !c.raw_extractions && c.contribution_type !== 'study_note');
 
     // Block generation if any contribution is mid-extraction — the note would be incomplete
     if (inProgress.length > 0) {
@@ -496,7 +493,6 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
     setIsAutoGenerating(true);
 
     // Auto-extract legacy contributions (approved before extract-concepts was added)
-    // Study guides are excluded — the edge function uses their raw content directly.
     if (legacy.length > 0) {
       toast.info(`Extracting concepts from ${legacy.length} legacy contribution(s) first — this may take a minute…`);
       const extractedIds: string[] = [];
@@ -656,7 +652,7 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
     // Fetch fresh list of approved contributions from DB
     const { data: freshContribs, error: fetchErr } = await supabase
       .from('contributions')
-      .select('id, title, content, extraction_status, raw_extractions')
+      .select('id, title, content, extraction_status, raw_extractions, contribution_type')
       .eq('course_id', courseId)
       .eq('status', 'admin_approved');
 
