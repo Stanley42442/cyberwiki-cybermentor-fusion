@@ -18,13 +18,8 @@ function slugify(t: string) {
 }
 
 // ── Chapter boundary detector ─────────────────────────────────────────────────
-// For large documents we split at a natural chapter boundary near the midpoint
-// so each half gets its own full 8192-token output budget.
-// This doubles the total output from ~6,000 words to ~12,000 words.
 function findSplitPoint(content: string, target?: number): number {
   const mid = target ?? Math.floor(content.length / 2);
-
-  // Walk forward from target looking for a clear chapter/section boundary
   const after = content.slice(mid);
   const boundary = after.search(
     /\n={20,}\n|(?:\n|^)(?:Chapter|CHAPTER)\s+\d+|\n\d+\.\s+[A-Z]/
@@ -32,18 +27,11 @@ function findSplitPoint(content: string, target?: number): number {
   if (boundary !== -1 && boundary < content.length * 0.35) {
     return mid + boundary;
   }
-
-  // Fall back to the nearest double-newline paragraph break
   const paraBreak = after.indexOf('\n\n');
   return paraBreak !== -1 ? mid + paraBreak : mid;
 }
 
 // ── API key pool ──────────────────────────────────────────────────────────────
-// All keys (including the original) live in GEMINI_API_KEYS as a comma-separated list.
-// Set this in Supabase Edge Function secrets only — never in Vercel
-// (the frontend never calls Gemini directly; that's what the edge functions are for).
-// Rotation order: try every key with model 1, then every key with model 2,
-// then fall back to Groq/OpenRouter — 6× the free-tier quota before Groq is touched.
 function parseGeminiKeys(): string[] {
   return (Deno.env.get('GEMINI_API_KEYS') ?? '')
     .split(',').map(k => k.trim()).filter(Boolean);
@@ -84,13 +72,13 @@ async function* streamOneCall(
         );
         if (r.status === 429 || isRateLimit(r.status)) {
           console.warn(`[gen-note] ${modelId} rate-limited on key …${key.slice(-4)}, trying next key`);
-          continue; // next key, same model
+          continue;
         }
         if (!r.ok) {
           console.error(`[gen-note] ${modelId} HTTP ${r.status} on key …${key.slice(-4)}`);
-          break; // non-quota error — skip remaining keys, try next model
+          break;
         }
-        if (!r.body) { break; }
+        if (!r.body) break;
 
         const reader = r.body.getReader();
         const dec = new TextDecoder();
@@ -124,7 +112,7 @@ async function* streamOneCall(
             const cleaned = buffer.replace(/<thought>[\s\S]*?<\/thought>/gi, '').trim();
             if (cleaned) { yield cleaned; yielded = true; }
           }
-          if (yielded) return; // success — stop here
+          if (yielded) return;
         } finally {
           reader.releaseLock();
         }
@@ -134,51 +122,13 @@ async function* streamOneCall(
           continue;
         }
         console.error(`[gen-note] ${modelId} threw on key …${key.slice(-4)}:`, (e as Error).message);
-        break; // non-quota error — try next model
+        break;
       }
     }
   }
   throw new Error('streamOneCall: all models and keys exhausted');
 }
-      if (!r.body) throw new Error(`${modelId} returned no stream`);
 
-      const reader = r.body.getReader();
-      const dec = new TextDecoder();
-      let yielded = false;
-      // Buffer accumulates text across SSE chunks so <thought>...</thought>
-      // tags that span multiple packets are caught and stripped correctly.
-      let buffer = '';
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          for (const line of dec.decode(value, { stream: true }).split('\n')) {
-            if (!line.startsWith('data: ')) continue;
-            const raw = line.slice(6).trim();
-            if (!raw || raw === '[DONE]') continue;
-            try {
-              const parts = JSON.parse(raw)?.candidates?.[0]?.content?.parts;
-              if (!parts?.length) continue;
-              // Filter the explicit thought property (metadata-based thinking)
-              const target = parts.find((p: Record<string, unknown>) => p.text && !p.thought)
-                ?? parts[parts.length - 1];
-              const text = target?.text as string | undefined;
-              if (!text) continue;
-
-              buffer += text;
-
-              // If a <thought> block is open but not yet closed, hold the buffer —
-              // the closing tag may arrive in the next SSE chunk.
-              if (buffer.includes('<thought>') && !buffer.includes('</thought>')) continue;
-
-              // Strip any complete <thought>...</thought> blocks (case-insensitive,
-              // handles multi-line reasoning blocks).
-              const cleaned = buffer.replace(/<thought>[\s\S]*?<\/thought>/gi, '').trim();
-              buffer = '';
-
-              if (cleaned) { yield cleaned; yielded = true; }
-            } catch { /* skip malformed SSE line */ }
-          }
 // ── Gemini streaming ──────────────────────────────────────────────────────────
 async function* streamSynthesis(
   keys: string[],
@@ -270,17 +220,13 @@ Generate the study guide now. Begin immediately with the course title. For each 
   }
 
   // ── Full generation: up to 5-pass chunking for large documents ──────────────
-  // Each pass gets 8192 output tokens (~6,000 words).
-  // 5 passes = ~30,000 words — comfortably covers a 9+ chapter study guide.
-  // Content is split at chapter/section boundaries so each pass starts clean.
   const MAX_PASSES = 5;
-  const CHARS_PER_PASS = 24_000; // ~8192 output tokens worth of input per pass
+  const CHARS_PER_PASS = 24_000;
 
-  // Build parts: split at chapter boundaries every CHARS_PER_PASS chars
   const parts: string[] = [];
   let remaining = allExtractions;
   while (remaining.length > 0 && parts.length < MAX_PASSES - 1) {
-    if (remaining.length <= CHARS_PER_PASS * 1.4) break; // fits in one more pass
+    if (remaining.length <= CHARS_PER_PASS * 1.4) break;
     const splitAt = findSplitPoint(remaining, CHARS_PER_PASS);
     parts.push(remaining.slice(0, splitAt).trim());
     remaining = remaining.slice(splitAt).trim();
@@ -301,10 +247,6 @@ Generate the study guide now. Begin immediately with the course title. For each 
 }
 
 // ── Gemini non-streaming (topics only) ───────────────────────────────────────
-// Tries gemini-3.1-flash-lite first (fast, low cost), falls back to
-// gemma-4-31b-it if flash-lite quota is exhausted. Topic extraction runs
-// immediately after a full note generation which may have already burned
-// flash-lite quota — the fallback keeps it working.
 async function callGemini(keys: string[], prompt: string, system: string, maxTokens: number): Promise<string> {
   const MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
   for (const modelId of MODELS) {
@@ -332,7 +274,7 @@ async function callGemini(keys: string[], prompt: string, system: string, maxTok
         }
         if (!r.ok) {
           console.warn(`[gen-note] callGemini ${modelId} HTTP ${r.status} on key …${key.slice(-4)}`);
-          break; // non-quota error — try next model
+          break;
         }
         const text = (await r.json())?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
         if (text) return text;
@@ -347,34 +289,27 @@ async function callGemini(keys: string[], prompt: string, system: string, maxTok
 }
 
 // ── Heading extractor ─────────────────────────────────────────────────────────
-// Instead of sending the first 6000 chars of a study note (which might be
-// only Chapter 1 of 7), we extract all lines that look like headings.
-// This gives Gemini the complete structure of the document in a fraction of
-// the token budget, so topics from ALL chapters are captured.
 function extractHeadings(note: string): string {
   const lines = note.split('\n');
   const headings: string[] = [];
   for (const line of lines) {
     const t = line.trim();
     if (!t || t.length < 3) continue;
-    // Match: ALL-CAPS lines, numbered sections (1.1, 2.3), CHAPTER N, exam tips
     if (
-      /^[A-Z][A-Z0-9\s\-\/:(),]{8,}$/.test(t) ||          // ALL CAPS heading
-      /^\d+\.\d*\s+[A-Z]/.test(t) ||                       // 1.1 Sub-section
-      /^(?:CHAPTER|Chapter)\s+\d+/i.test(t) ||             // Chapter N
-      /^EXAM TIP/i.test(t)                                  // EXAM TIP
+      /^[A-Z][A-Z0-9\s\-\/:(),]{8,}$/.test(t) ||
+      /^\d+\.\d*\s+[A-Z]/.test(t) ||
+      /^(?:CHAPTER|Chapter)\s+\d+/i.test(t) ||
+      /^EXAM TIP/i.test(t)
     ) {
       headings.push(t);
     }
   }
-  // Return at most 4000 chars of headings — more than enough for Gemini
   return headings.join('\n').slice(0, 4000);
 }
 
 async function extractTopics(keys: string[], courseId: string, note: string, generatedAt: string, sb: ReturnType<typeof createClient>): Promise<boolean> {
   try {
     const structure = extractHeadings(note);
-    // Fall back to first 4000 chars if heading extraction yields nothing
     const context = structure.trim().length > 100 ? structure : note.slice(0, 4000);
     const raw = await callGemini(keys,
       `Extract the main study topics from this course outline/structure. Return ONLY a raw JSON array with no markdown fences:\n[{"name":"Topic Name","slug":"topic-name","description":"One sentence.","order":1,"source_section":"Exact heading from outline"}]\n\nRules:\n- 5-20 topics covering ALL chapters, not just the first one\n- slug must be URL-safe (lowercase, hyphens only)\n- source_section must be the exact heading text as it appears in the outline\n- description is one exam-focused sentence\n\nOUTLINE:\n${context}`,
@@ -401,7 +336,6 @@ async function extractTopics(keys: string[], courseId: string, note: string, gen
 const enc = new TextEncoder();
 const sse = (data: unknown) => enc.encode(`data: ${JSON.stringify(data)}\n\n`);
 
-// Separator used in incremental mode between existing and new content
 const SECTION_SEPARATOR = (date: string, titles: string[]) =>
   `\n\n${'═'.repeat(72)}\nSUPPLEMENTARY CONTENT — Updated ${date}\nNew material from: ${titles.join(', ')}\n${'═'.repeat(72)}\n\n`;
 
@@ -414,7 +348,6 @@ Deno.serve(async (req) => {
     if (!ALL_KEYS.length) return new Response(JSON.stringify({ error: 'No Gemini API keys configured' }), { status: 500, headers: cors });
     const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 
-    // Auth: admin only
     const auth = req.headers.get('Authorization');
     if (!auth?.startsWith('Bearer ')) return new Response(JSON.stringify({ error: 'Unauthorised' }), { status: 401, headers: cors });
     const { data: { user }, error: authErr } = await sb.auth.getUser(auth.replace('Bearer ', ''));
@@ -437,7 +370,6 @@ Deno.serve(async (req) => {
 
     const isIncremental = mode === 'incremental' && newContribIds.length > 0;
 
-    // ── Fetch contributions ───────────────────────────────────────────────────
     let query = sb.from('contributions')
       .select('id, title, raw_extractions, extraction_status, content, content_type, contribution_type')
       .eq('course_id', courseId)
@@ -451,11 +383,6 @@ Deno.serve(async (req) => {
     if (fetchErr) throw new Error(`Fetch failed: ${fetchErr.message}`);
     if (!contribs?.length) return new Response(JSON.stringify({ error: 'No contributions found.' }), { status: 400, headers: cors });
 
-    // ── Study guide bypass ─────────────────────────────────────────────────
-    // Any contribution with contribution_type === 'study_note' is used VERBATIM.
-    // Multiple study guides (e.g. chapter-by-chapter uploads) are sorted
-    // alphabetically by title and concatenated with a clear divider.
-    // No AI touches this content at all.
     const studyGuides = !isIncremental
       ? contribs
           .filter(c => (c.contribution_type as string) === 'study_note')
@@ -467,7 +394,6 @@ Deno.serve(async (req) => {
     );
 
     if (studyGuides.length > 0) {
-      // Concatenate all study guides verbatim, separated by a clear divider
       const directContent = studyGuides
         .map(c => ((c.content as string)?.trim() || (c.raw_extractions as string) || '').trim())
         .filter(Boolean)
@@ -477,8 +403,6 @@ Deno.serve(async (req) => {
         const generatedAt = new Date().toISOString();
         const studyGuideIds = studyGuides.map(c => c.id as string);
 
-        // If there are ALSO non-study-guide contributions, synthesise those
-        // separately and append them as supplementary content.
         let finalContent = directContent;
         const nonGuideUsable = nonStudyGuideContribs.filter(c =>
           (c.extraction_status === 'complete' && c.raw_extractions) ||
@@ -492,7 +416,7 @@ Deno.serve(async (req) => {
             .slice(0, 60_000);
 
           let supplement = '';
-          for await (const token of streamOneCall(KEY, `You are a world-class academic textbook author. Write a short SUPPLEMENTARY CONTENT section covering ONLY the material in the sources below that is NOT already covered by the main study guide. Use the same heading format: ALL-CAPS chapter/section headings, no markdown. End with a KEY POINTS SUMMARY.`, supplementText, 8192)) {
+          for await (const token of streamOneCall(ALL_KEYS, `You are a world-class academic textbook author. Write a short SUPPLEMENTARY CONTENT section covering ONLY the material in the sources below that is NOT already covered by the main study guide. Use the same heading format: ALL-CAPS chapter/section headings, no markdown. End with a KEY POINTS SUMMARY.`, supplementText, 8192)) {
             supplement += token;
           }
           if (supplement.trim()) {
@@ -507,11 +431,7 @@ Deno.serve(async (req) => {
           { onConflict: 'course_id' }
         );
         if (saveErr) console.error('[gen-note] save error:', saveErr.message);
-        // Save first, then kick off topic extraction in the background.
-        // Do NOT await — topics update asynchronously so the stream
-        // returns to the client immediately instead of waiting 60-80 seconds.
-        // EdgeRuntime.waitUntil keeps the function alive until extraction finishes
-        // even after the HTTP response has been sent.
+
         const extractPromise = extractTopics(ALL_KEYS, courseId, finalContent, generatedAt, sb)
           .catch(e => console.error('[gen-note] background extractTopics failed:', (e as Error).message));
         try { (EdgeRuntime as unknown as { waitUntil: (p: Promise<unknown>) => void }).waitUntil(extractPromise); } catch { /* not available in all runtimes */ }
@@ -548,30 +468,22 @@ Deno.serve(async (req) => {
     if (!usable.length) return new Response(JSON.stringify({ error: 'No usable content.' }), { status: 400, headers: cors });
 
     const hasPastQuestions = usable.some(c => c.type === 'exam_past_questions');
-    const hasSingleStudyNote = false; // study guides handled above, never reach here
+    const hasSingleStudyNote = false;
 
     const allExtractions = usable
       .map(c => `=== ${c.type?.toUpperCase()?.replace(/_/g, ' ') ?? 'CONTRIBUTION'}: ${c.title} ===\n${c.text}`)
       .join('\n\n' + '='.repeat(60) + '\n\n')
       .slice(0, isIncremental ? 40_000 : 120_000);
 
-    // All IDs that will be in the final note
     const allIncludedIds = isIncremental
       ? [...new Set([...existingContribIds, ...usable.map(c => c.id)])]
       : usable.map(c => c.id);
 
-    // ── Stream response ───────────────────────────────────────────────────────
     const stream = new ReadableStream({
       async start(controller) {
         try {
           let deltaNote = '';
 
-          // For incremental: first send a header event so client can show progress
-          if (isIncremental) {
-            // Incremental mode: client already has existingNote — just stream the delta tokens
-          }
-
-          // Stream Gemini tokens
           for await (const token of streamSynthesis(ALL_KEYS, courseCode, courseTitle, courseDescription || '', allExtractions, isIncremental, hasPastQuestions, hasSingleStudyNote)) {
             deltaNote += token;
             controller.enqueue(sse({ type: 'token', text: token }));
@@ -582,7 +494,6 @@ Deno.serve(async (req) => {
           const generatedAt = new Date().toISOString();
           const displayDate = new Date(generatedAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'long', year: 'numeric' });
 
-          // Build the final note to save
           let finalNote: string;
           if (isIncremental && existingNote.trim()) {
             const separator = SECTION_SEPARATOR(displayDate, usable.map(c => c.title));
@@ -591,7 +502,6 @@ Deno.serve(async (req) => {
             finalNote = deltaNote;
           }
 
-          // Save to DB with included IDs
           const { error: saveErr } = await sb.from('study_notes').upsert(
             {
               course_id: courseId,
@@ -604,7 +514,6 @@ Deno.serve(async (req) => {
           );
           if (saveErr) console.error('[gen-note] save error:', saveErr.message);
 
-          // Extract topics from the full note
           const topicsExtracted = finalNote.length > 100
             ? await extractTopics(ALL_KEYS, courseId, finalNote, generatedAt, sb)
             : false;
@@ -615,7 +524,6 @@ Deno.serve(async (req) => {
             topicsExtracted,
             warnings,
             includedContribIds: allIncludedIds,
-            // finalNote intentionally omitted — client reconstructs it from streamed tokens // only send back for incremental (client needs full note)
           }));
         } catch (e) {
           console.error('[gen-note] stream error:', e);
