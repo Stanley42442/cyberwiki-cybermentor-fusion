@@ -127,26 +127,54 @@ async function withPrimaryTimeout<T>(promise: Promise<T>): Promise<T> {
   }
 }
 
+// ── API key pool ──────────────────────────────────────────────────────────────
+// All keys (including the original) live in GEMINI_API_KEYS as a comma-separated list.
+// Set this in Supabase Edge Function secrets — never in Vercel (frontend never calls Gemini directly).
+function parseGeminiKeys(): string[] {
+  return (Deno.env.get('GEMINI_API_KEYS') ?? '')
+    .split(',').map(k => k.trim()).filter(Boolean);
+}
+
+function isRateLimit(status: number): boolean {
+  return status === 429;
+}
+
 // ── Provider: Google Gemini REST ──────────────────────────────────────────────
+// Rotates through all available keys per model before giving up.
 async function callGoogle(modelId: string, req: GeminiRequest): Promise<string> {
-  const key = Deno.env.get('GEMINI_API_KEY');
-  if (!key) throw new Error('GEMINI_API_KEY not set');
+  const keys = parseGeminiKeys();
+  if (!keys.length) throw new Error('GEMINI_API_KEYS not set');
   const body: Record<string, unknown> = { contents: req.contents };
   if (req.system_instruction) body.system_instruction = req.system_instruction;
   if (req.generationConfig)   body.generationConfig   = req.generationConfig;
-  const r = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${key}`,
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-  );
-  if (!r.ok) throw new Error(`Google/${modelId} HTTP ${r.status}: ${await r.text()}`);
-  const d = await r.json();
-  const parts = d.candidates?.[0]?.content?.parts;
-  if (!parts?.length) throw new Error(`Google/${modelId} returned no content`);
-  // Skip reasoning/thought parts that gemma sometimes emits
-  const target = parts.find((p: Record<string, unknown>) => p.text && !p.thought) ?? parts[parts.length - 1];
-  const t = target?.text as string | undefined;
-  if (!t) throw new Error(`Google/${modelId} empty text`);
-  return t;
+  for (const key of keys) {
+    try {
+      const r = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${key}`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      );
+      if (isRateLimit(r.status)) {
+        console.warn(`[proxy] ${modelId} rate-limited on key …${key.slice(-4)}, trying next key`);
+        continue;
+      }
+      if (!r.ok) throw new Error(`Google/${modelId} HTTP ${r.status}: ${await r.text()}`);
+      const d = await r.json();
+      const parts = d.candidates?.[0]?.content?.parts;
+      if (!parts?.length) throw new Error(`Google/${modelId} returned no content`);
+      // Skip reasoning/thought parts that gemma sometimes emits
+      const target = parts.find((p: Record<string, unknown>) => p.text && !p.thought) ?? parts[parts.length - 1];
+      const t = target?.text as string | undefined;
+      if (!t) throw new Error(`Google/${modelId} empty text`);
+      return t;
+    } catch (e) {
+      if (isRateLimit((e as { status?: number })?.status ?? 0)) {
+        console.warn(`[proxy] ${modelId} rate-limit exception on key …${key.slice(-4)}, trying next key`);
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw new Error(`Google/${modelId}: all ${keys.length} keys rate-limited`);
 }
 
 // ── Provider: Groq (OpenAI-compatible) ───────────────────────────────────────

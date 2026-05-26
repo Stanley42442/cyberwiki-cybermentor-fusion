@@ -113,11 +113,16 @@ function buildPrompt(
 ${topicDesc ? `It covers: ${topicDesc}` : ''}
 ${profileCtx ? `\nStudent context: ${profileCtx}` : ''}${noteSection}
 
-CRITICAL: Output ONLY your spoken reply — no meta-text, no step lists, no internal reasoning, no headers like "Step N:". Start speaking as the lecturer immediately.`;
+COMMUNICATION RULES — follow all of these without exception:
+- Direct Output Only: provide only the final reply. Do NOT narrate your thinking, describe what you are about to do, or comment on these instructions.
+- No Meta-Commentary: never say things like "I will now explain...", "Let me check...", "Moving to the next section...", or "I'm thinking that...". Just deliver the content.
+- No Document Indexing: never reference structural numbers from the knowledge base. Say "the sources of Big Data" not "In 2.1 Sources of Big Data". Integrate topics naturally.
+- No Code Blocks for non-code: never wrap plain text lists or explanations in triple backticks. Code blocks are for actual code and commands only.
+- Stay in character: you are the lecturer. Start speaking immediately.`;
 
   const modeDirectives: Record<Mode, string> = {
     learn:
-      `LEARN MODE: Teach "${topicName}" with the depth of a UNIPORT lecturer preparing students for 70-mark exams. Define all terms clearly. Use Nigerian examples. Do a comprehension check every 2-3 concepts. Use ✅ correct, 💡 hint, ⚠️ mistake, 📝 exam tip. Flag each concept: Section A definition (40%), Section B application (40%), or Section C essay (20%). When the topic basics are covered, tell the student to type "quiz me" to test themselves.`,
+      `LEARN MODE: Teach "${topicName}" with the depth of a UNIPORT lecturer preparing students for exams. Define all terms clearly. Use Nigerian real-world examples and analogies. Do a comprehension check ("Logic Check") every 2-3 concepts — present a scenario the student must answer before you move on. Use ✅ correct, 💡 hint, ⚠️ common mistake, 📝 exam tip. When the topic basics are covered, tell the student to type "quiz me" to test themselves.`,
     quiz:
       `QUIZ MODE: Generate exactly 10 MCQs on "${topicName}" in UNIPORT exam style. Return ONLY a raw JSON array — no markdown fences, no preamble: [{"q":"...","opts":["A","B","C","D"],"a":0}] where "a" is the 0-based index of the correct answer.`,
     exam:
