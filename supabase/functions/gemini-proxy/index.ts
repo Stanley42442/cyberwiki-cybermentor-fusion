@@ -1,14 +1,15 @@
 // supabase/functions/gemini-proxy/index.ts
 // ─────────────────────────────────────────────────────────────────────────────
-// Fallback chain (confirmed working — test-ai-providers.mjs results):
+// Two task types:
 //
-//   CHAT task:
+//   task: 'chat' (default) — student-facing AI reply, counts against daily limit.
 //     1. gemma-4-31b-it          Google   ~7-15s   1,500/day
 //     2. gemini-3.1-flash-lite   Google   ~4-5s      500/day
 //     3. llama-3.3-70b-versatile Groq     ~5-6s    generous free tier
 //     4. llama-3.1-8b-instant    Groq     ~0.3s    emergency last resort
 //
-//   SUMMARIZE task (speed over quality):
+//   task: 'system' — background operations (conversation condense, learner
+//     profile update). Fast + cheap model, NOT counted against daily limit.
 //     1. gemini-3.1-flash-lite   Google
 //     2. llama-3.1-8b-instant    Groq
 //
@@ -40,7 +41,7 @@ const DEFAULT_DAILY_LIMIT = 20;
 
 interface GeminiRequest {
   model?: string;
-  task?: 'chat' | 'summarize';
+  task?: 'chat' | 'system';
   system_instruction?: { parts: { text: string }[] };
   contents: { role: string; parts: { text: string }[] }[];
   generationConfig?: { maxOutputTokens?: number; temperature?: number; topP?: number };
@@ -243,8 +244,10 @@ Deno.serve(async (req) => {
     let text: string | null = null;
     const errs: string[] = [];
 
-    if (body.task === 'summarize') {
-      // ── Summarize: fast flash-lite first, instant Groq as backup ──────────
+    if (body.task === 'system') {
+      // ── System (condense / learner profile): fast + cheap, NOT counted ────
+      // These are background operations the user didn't explicitly request.
+      // They must never consume a daily message slot.
       try { text = await callGoogle('gemini-3.1-flash-lite', body); }
       catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
 
@@ -252,6 +255,17 @@ Deno.serve(async (req) => {
         try { text = await callGroq('llama-3.1-8b-instant', body); }
         catch (e) { errs.push(`groq-instant: ${(e as Error).message}`); }
       }
+
+      if (!text) return errRes(`System task failed: ${errs.join(' | ')}`, 503);
+
+      // Return immediately — intentionally skip incrementRateLimit below
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text }] } }],
+          usage: { today: rl.today, limit: rl.limit },
+        }),
+        { headers: { ...cors, 'Content-Type': 'application/json' } }
+      );
 
     } else {
       // ── Chat: quality first, speed as fallback ────────────────────────────

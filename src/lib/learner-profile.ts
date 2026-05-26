@@ -58,6 +58,7 @@ async function generateProfileUpdate(
       Authorization: `Bearer ${accessToken}`,
     },
     body: JSON.stringify({
+      task: 'system',
       model: 'gemma-4-31b-it',
       system_instruction: {
         parts: [{ text: 'You are an expert educational psychologist. Analyse student conversations and write precise, actionable learner profiles for AI tutors. Be concise and specific. Never use generic advice.' }],
