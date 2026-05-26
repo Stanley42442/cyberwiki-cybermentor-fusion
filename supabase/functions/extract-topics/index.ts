@@ -41,37 +41,52 @@ function extractHeadings(note: string): string {
 }
 
 // ── Provider: Google Gemini REST ──────────────────────────────────────────────
+function parseGeminiKeys(): string[] {
+  // All keys (including the original) live in GEMINI_API_KEYS as a comma-separated list.
+  // Set this in Supabase Edge Function secrets — never in Vercel (frontend never calls Gemini directly).
+  return (Deno.env.get('GEMINI_API_KEYS') ?? '')
+    .split(',').map(k => k.trim()).filter(Boolean);
+}
+
 async function callGoogle(
   modelId: string,
   systemPrompt: string,
   userPrompt: string,
   maxTokens: number,
 ): Promise<string> {
-  const key = Deno.env.get('GEMINI_API_KEY');
-  if (!key) throw new Error('GEMINI_API_KEY not set');
+  const keys = parseGeminiKeys();
+  if (!keys.length) throw new Error('No Gemini API keys configured');
 
-  const r = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${key}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: { maxOutputTokens: maxTokens, temperature: 0.1 },
-      }),
+  for (const key of keys) {
+    try {
+      const r = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${key}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+            generationConfig: { maxOutputTokens: maxTokens, temperature: 0.1 },
+          }),
+        }
+      );
+      if (r.status === 429) { console.warn(`[extract-topics] ${modelId} rate-limited on key …${key.slice(-4)}, trying next key`); continue; }
+      if (!r.ok) throw new Error(`Google/${modelId} HTTP ${r.status}: ${await r.text()}`);
+      const d = await r.json();
+      const parts = d.candidates?.[0]?.content?.parts;
+      if (!parts?.length) throw new Error(`Google/${modelId} returned no content`);
+      const target = parts.find((p: Record<string, unknown>) => p.text && !p.thought) ?? parts[parts.length - 1];
+      const text = target?.text as string | undefined;
+      if (!text?.trim()) throw new Error(`Google/${modelId} empty text`);
+      return text;
+    } catch (e) {
+      const msg = String((e as Error)?.message ?? '');
+      if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) { continue; }
+      throw e; // non-rate-limit error: propagate immediately
     }
-  );
-
-  if (!r.ok) throw new Error(`Google/${modelId} HTTP ${r.status}: ${await r.text()}`);
-  const d = await r.json();
-  const parts = d.candidates?.[0]?.content?.parts;
-  if (!parts?.length) throw new Error(`Google/${modelId} returned no content`);
-  // Skip reasoning/thought parts that gemma sometimes emits
-  const target = parts.find((p: Record<string, unknown>) => p.text && !p.thought) ?? parts[parts.length - 1];
-  const text = target?.text as string | undefined;
-  if (!text?.trim()) throw new Error(`Google/${modelId} empty text`);
-  return text;
+  }
+  throw new Error(`Google/${modelId}: all keys exhausted`);
 }
 
 // ── Provider: Groq (OpenAI-compatible) ───────────────────────────────────────

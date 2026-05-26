@@ -107,23 +107,15 @@ async function* streamOneCall(
               try {
                 const parts = JSON.parse(raw)?.candidates?.[0]?.content?.parts;
                 if (!parts?.length) continue;
-                // Filter the explicit thought property (metadata-based thinking)
                 const target = parts.find((p: Record<string, unknown>) => p.text && !p.thought)
                   ?? parts[parts.length - 1];
                 const text = target?.text as string | undefined;
                 if (!text) continue;
 
                 buffer += text;
-
-                // If a <thought> block is open but not yet closed, hold the buffer —
-                // the closing tag may arrive in the next SSE chunk.
                 if (buffer.includes('<thought>') && !buffer.includes('</thought>')) continue;
-
-                // Strip any complete <thought>...</thought> blocks (case-insensitive,
-                // handles multi-line reasoning blocks).
                 const cleaned = buffer.replace(/<thought>[\s\S]*?<\/thought>/gi, '').trim();
                 buffer = '';
-
                 if (cleaned) { yield cleaned; yielded = true; }
               } catch { /* skip malformed SSE line */ }
             }
@@ -148,7 +140,45 @@ async function* streamOneCall(
   }
   throw new Error('streamOneCall: all models and keys exhausted');
 }
+      if (!r.body) throw new Error(`${modelId} returned no stream`);
 
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let yielded = false;
+      // Buffer accumulates text across SSE chunks so <thought>...</thought>
+      // tags that span multiple packets are caught and stripped correctly.
+      let buffer = '';
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          for (const line of dec.decode(value, { stream: true }).split('\n')) {
+            if (!line.startsWith('data: ')) continue;
+            const raw = line.slice(6).trim();
+            if (!raw || raw === '[DONE]') continue;
+            try {
+              const parts = JSON.parse(raw)?.candidates?.[0]?.content?.parts;
+              if (!parts?.length) continue;
+              // Filter the explicit thought property (metadata-based thinking)
+              const target = parts.find((p: Record<string, unknown>) => p.text && !p.thought)
+                ?? parts[parts.length - 1];
+              const text = target?.text as string | undefined;
+              if (!text) continue;
+
+              buffer += text;
+
+              // If a <thought> block is open but not yet closed, hold the buffer —
+              // the closing tag may arrive in the next SSE chunk.
+              if (buffer.includes('<thought>') && !buffer.includes('</thought>')) continue;
+
+              // Strip any complete <thought>...</thought> blocks (case-insensitive,
+              // handles multi-line reasoning blocks).
+              const cleaned = buffer.replace(/<thought>[\s\S]*?<\/thought>/gi, '').trim();
+              buffer = '';
+
+              if (cleaned) { yield cleaned; yielded = true; }
+            } catch { /* skip malformed SSE line */ }
+          }
 // ── Gemini streaming ──────────────────────────────────────────────────────────
 async function* streamSynthesis(
   keys: string[],
@@ -462,7 +492,7 @@ Deno.serve(async (req) => {
             .slice(0, 60_000);
 
           let supplement = '';
-          for await (const token of streamOneCall(ALL_KEYS, `You are a world-class academic textbook author. Write a short SUPPLEMENTARY CONTENT section covering ONLY the material in the sources below that is NOT already covered by the main study guide. Use the same heading format: ALL-CAPS chapter/section headings, no markdown. End with a KEY POINTS SUMMARY.`, supplementText, 8192)) {
+          for await (const token of streamOneCall(KEY, `You are a world-class academic textbook author. Write a short SUPPLEMENTARY CONTENT section covering ONLY the material in the sources below that is NOT already covered by the main study guide. Use the same heading format: ALL-CAPS chapter/section headings, no markdown. End with a KEY POINTS SUMMARY.`, supplementText, 8192)) {
             supplement += token;
           }
           if (supplement.trim()) {

@@ -22,22 +22,44 @@ const cors = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-async function callGemma(key: string, prompt: string, systemText: string, maxTokens: number): Promise<string> {
-  const r = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemma-4-31b-it:generateContent?key=${key}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: systemText }] },
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { maxOutputTokens: maxTokens, temperature: 0.1 },
-      }),
+// ── API key pool (shared pattern with generate-study-note) ───────────────────
+function parseGeminiKeys(): string[] {
+  // All keys (including the original) live in GEMINI_API_KEYS as a comma-separated list.
+  // Set this in Supabase Edge Function secrets — never in Vercel (frontend never calls Gemini directly).
+  return (Deno.env.get('GEMINI_API_KEYS') ?? '')
+    .split(',').map(k => k.trim()).filter(Boolean);
+}
+
+async function callGemma(keys: string[], prompt: string, systemText: string, maxTokens: number): Promise<string> {
+  const MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
+  for (const modelId of MODELS) {
+    for (const key of keys) {
+      try {
+        const r = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${key}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              system_instruction: { parts: [{ text: systemText }] },
+              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              generationConfig: { maxOutputTokens: maxTokens, temperature: 0.1 },
+            }),
+          }
+        );
+        if (r.status === 429) { console.warn(`[extract-concepts] ${modelId} rate-limited on key …${key.slice(-4)}, trying next key`); continue; }
+        if (!r.ok) { console.warn(`[extract-concepts] ${modelId} HTTP ${r.status}`); break; }
+        const d = await r.json();
+        const text = d.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+        if (text) return text;
+      } catch (e) {
+        const msg = String((e as Error)?.message ?? '');
+        if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) { continue; }
+        console.warn(`[extract-concepts] ${modelId} threw:`, msg); break;
+      }
     }
-  );
-  if (!r.ok) throw new Error(`Gemma ${r.status}: ${await r.text()}`);
-  const d = await r.json();
-  return d.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+  }
+  throw new Error('callGemma: all models and keys exhausted');
 }
 
 function chunkText(text: string, chunkSize = 3000, overlap = 150): string[] {
@@ -57,7 +79,7 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
   try {
-    const KEY = Deno.env.get('GEMINI_API_KEY') ?? '';
+    const ALL_KEYS = parseGeminiKeys();
     const sb = createClient(
       Deno.env.get('SUPABASE_URL')!,
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
@@ -103,7 +125,7 @@ Deno.serve(async (req) => {
       let extracted: string;
       try {
         extracted = await callGemma(
-          KEY,
+          ALL_KEYS,
           `Extract ALL key concepts, definitions, theories, formulas, and exam-relevant facts from this section of "${courseCode} — ${courseTitle}".
 
 SECTION: ${label}
