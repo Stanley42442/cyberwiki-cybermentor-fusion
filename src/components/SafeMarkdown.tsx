@@ -7,7 +7,75 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Components } from 'react-markdown';
 
-// Custom renderers — match the existing visual style of the tutors
+// ── LaTeX math → Unicode preprocessor ────────────────────────────────────────
+// Gemma/Gemini sometimes outputs LaTeX inline math like $\rightarrow$ when the
+// source material contains it. We don't run a full KaTeX renderer, so we map
+// the common cases to their Unicode equivalents before ReactMarkdown sees them.
+const LATEX_MAP: [RegExp, string][] = [
+  // Arrows
+  [/\$\\rightarrow\$/g,       '→'],
+  [/\$\\leftarrow\$/g,        '←'],
+  [/\$\\leftrightarrow\$/g,   '↔'],
+  [/\$\\Rightarrow\$/g,       '⇒'],
+  [/\$\\Leftarrow\$/g,        '⇐'],
+  [/\$\\Leftrightarrow\$/g,   '⇔'],
+  [/\$\\to\$/g,               '→'],
+  [/\$\\gets\$/g,             '←'],
+  // Relations
+  [/\$\\leq\$/g,              '≤'],
+  [/\$\\geq\$/g,              '≥'],
+  [/\$\\neq\$/g,              '≠'],
+  [/\$\\approx\$/g,           '≈'],
+  [/\$\\equiv\$/g,            '≡'],
+  [/\$\\in\$/g,               '∈'],
+  [/\$\\notin\$/g,            '∉'],
+  [/\$\\subset\$/g,           '⊂'],
+  [/\$\\subseteq\$/g,         '⊆'],
+  [/\$\\supset\$/g,           '⊃'],
+  // Operators
+  [/\$\\times\$/g,            '×'],
+  [/\$\\div\$/g,              '÷'],
+  [/\$\\pm\$/g,               '±'],
+  [/\$\\cup\$/g,              '∪'],
+  [/\$\\cap\$/g,              '∩'],
+  [/\$\\sum\$/g,              '∑'],
+  [/\$\\prod\$/g,             '∏'],
+  // Greek
+  [/\$\\alpha\$/g,            'α'],
+  [/\$\\beta\$/g,             'β'],
+  [/\$\\gamma\$/g,            'γ'],
+  [/\$\\delta\$/g,            'δ'],
+  [/\$\\sigma\$/g,            'σ'],
+  [/\$\\pi\$/g,               'π'],
+  [/\$\\mu\$/g,               'μ'],
+  [/\$\\lambda\$/g,           'λ'],
+  [/\$\\theta\$/g,            'θ'],
+  [/\$\\omega\$/g,            'ω'],
+  // Misc
+  [/\$\\infty\$/g,            '∞'],
+  [/\$\\forall\$/g,           '∀'],
+  [/\$\\exists\$/g,           '∃'],
+  [/\$\\therefore\$/g,        '∴'],
+  [/\$\\because\$/g,          '∵'],
+  [/\$\\ldots\$/g,            '…'],
+  [/\$\\cdots\$/g,            '⋯'],
+];
+
+// Strip any remaining $...$ or \(...\) inline math wrapping we don't recognise —
+// just show the inner text rather than raw LaTeX.
+function preprocessLatex(text: string): string {
+  let out = text;
+  for (const [pattern, replacement] of LATEX_MAP) {
+    out = out.replace(pattern, replacement);
+  }
+  // Fallback: $expr$ — remove the $ delimiters, keep the inner expression readable
+  out = out.replace(/\$([^$\n]{1,80})\$/g, (_m, inner: string) => inner.replace(/\\/g, ''));
+  // Fallback: \(expr\)
+  out = out.replace(/\\\(([^)]{1,80})\\\)/g, (_m, inner: string) => inner.replace(/\\/g, ''));
+  return out;
+}
+
+
 const components: Components = {
   h1: ({ children }) => <h1 className="text-xl font-bold text-foreground mt-5 mb-3">{children}</h1>,
   h2: ({ children }) => <h2 className="text-lg font-bold text-primary mt-5 mb-2">{children}</h2>,
@@ -74,7 +142,7 @@ export default function SafeMarkdown({ content, className = '' }: Props) {
   return (
     <div className={`prose-sm max-w-none ${className}`}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-        {content}
+        {preprocessLatex(content)}
       </ReactMarkdown>
     </div>
   );
