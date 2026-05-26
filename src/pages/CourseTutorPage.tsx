@@ -86,6 +86,7 @@ async function summarise(msgs: Msg[], tok: string): Promise<Msg[]> {
       method : 'POST',
       headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${tok}` },
       body   : JSON.stringify({
+        task              : 'system',
         model             : 'gemma-4-31b-it',
         system_instruction: { parts: [{ text: 'Summarise tutoring conversations. Preserve: topics covered, understanding gaps, corrections, where session ended.' }] },
         contents          : [{ role: 'user', parts: [{ text: `Summarise in max 200 words:\n${text}` }] }],
