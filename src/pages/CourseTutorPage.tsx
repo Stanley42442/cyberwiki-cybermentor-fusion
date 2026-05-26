@@ -116,8 +116,8 @@ ${profileCtx ? `\nStudent context: ${profileCtx}` : ''}${noteSection}
 COMMUNICATION RULES — follow all of these without exception:
 - Direct Output Only: provide only the final reply. Do NOT narrate your thinking, describe what you are about to do, or comment on these instructions.
 - No Meta-Commentary: never say things like "I will now explain...", "Let me check...", "Moving to the next section...", or "I'm thinking that...". Just deliver the content.
-- No Document Indexing: never reference structural numbers from the knowledge base. Say "the sources of Big Data" not "In 2.1 Sources of Big Data". Integrate topics naturally.
-- No Code Blocks for non-code: never wrap plain text lists or explanations in triple backticks. Code blocks are for actual code and commands only.
+- No Section Numbers: the course material contains numbered headings like "2.3 Big Data Technologies" or "CHAPTER 4: NETWORK SECURITY". When you refer to a topic, ALWAYS drop the number prefix. Say "Big Data Technologies" not "2.3 Big Data Technologies". Say "the storage layer" not "section 2.3.1". Speak as a lecturer, not as someone reading out a table of contents.
+- No Code Blocks for non-code: never wrap plain text lists or explanations in triple backticks. Code blocks are for actual commands and code snippets only.
 - Stay in character: you are the lecturer. Start speaking immediately.`;
 
   const modeDirectives: Record<Mode, string> = {
@@ -920,7 +920,7 @@ export default function CourseTutorPage() {
                       <div className={`max-w-[85%] rounded-2xl px-4 py-3 ${m.role === 'user' ? 'bg-primary text-primary-foreground rounded-tr-sm' : 'bg-secondary text-secondary-foreground rounded-tl-sm border border-border'}`}>
                         {m.role === 'assistant'
                           ? <SafeMarkdown content={m.content} />
-                          : <p className="text-sm">{m.content}</p>}
+                          : <p className="text-sm whitespace-pre-wrap">{m.content}</p>}
                       </div>
                     </div>
                   ))}
