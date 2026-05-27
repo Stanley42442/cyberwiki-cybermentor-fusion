@@ -912,12 +912,6 @@ export default function TutorPage() {
                     </div>
                     <AIMessageCounter usage={aiUsage} tier={user?.tier} subscriptionExpiresAt={(user as Record<string, unknown> | null)?.subscription_expires_at as string | null} />
                     {/* Desktop hint only — too long for mobile */}
-                    <p className="hidden sm:block text-[11px] font-mono text-muted-foreground mt-1 px-1">
-                      {started
-                        ? 'ENTER send · SHIFT+ENTER new line'
-                        : 'ENTER send · SHIFT+ENTER new line · type "quiz me", "exam", "lab", "scenario" to switch modes'}
-                    </p>
-                    <p className="sm:hidden text-[11px] font-mono text-muted-foreground mt-1 px-1">ENTER to send · SHIFT+ENTER new line</p>
                   </div>
                 )}
               </>
