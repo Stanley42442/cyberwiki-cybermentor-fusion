@@ -1023,6 +1023,7 @@ export default function CourseTutorPage() {
                     </button>
                   </div>
                   <AIMessageCounter usage={aiUsage} tier={user?.tier} subscriptionExpiresAt={(user as Record<string, unknown> | null)?.subscription_expires_at as string | null} />
+                  <p className="text-[11px] font-mono text-muted-foreground mt-1 px-1">ENTER = send &nbsp;·&nbsp; SHIFT+ENTER = new line</p>
                 </div>
               </>
             )}
