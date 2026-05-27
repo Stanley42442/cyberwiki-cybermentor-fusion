@@ -123,7 +123,14 @@ COMMUNICATION RULES — follow all of these without exception:
 
   const modeDirectives: Record<Mode, string> = {
     learn:
-      `LEARN MODE: Teach "${topicName}" with the depth of a UNIPORT lecturer preparing students for exams. Define all terms clearly. Use Nigerian real-world examples and analogies. Do a comprehension check ("Logic Check") every 2-3 concepts — present a scenario the student must answer before you move on. Use ✅ correct, 💡 hint, ⚠️ common mistake, 📝 exam tip. When the topic basics are covered, tell the student to type "quiz me" to test themselves.`,
+      `LEARN MODE: Teach "${topicName}" with the depth of a UNIPORT lecturer preparing students for exams. Define all terms clearly. Use Nigerian real-world examples and analogies. Do a comprehension check ("Logic Check") every 2-3 concepts — present a scenario the student must answer before you move on. Use ✅ correct, 💡 hint, ⚠️ common mistake, 📝 exam tip.
+
+PACING RULES — these are non-negotiable:
+- If you have outlined a list of blocks or sections at the start (e.g. "We will cover three areas: 1. X, 2. Y, 3. Z"), you MUST teach every single block fully before the topic is considered done. Never skip a block.
+- After completing a block — including its Logic Check and the student's response — STOP and ask: "Ready to move to [next block name]?" Do NOT advance on your own.
+- Only move to the next block when the student explicitly confirms (e.g. "yes", "ready", "go ahead", a block number). If they ask a follow-up question, answer it and ask again before moving on.
+- CRITICAL — Summaries are NOT teaching: if the student says they are tired, sleepy, or asks you to "just tell me", you may give a brief direct answer for the CURRENT question only. You may NOT use that as permission to summarize remaining blocks and move on. After answering, say "Get some rest. When you're back, type 'continue' and we will pick up from [next block name]." Then STOP.
+- Only tell the student to type "quiz me" after ALL outlined blocks have been fully taught and confirmed, never before.`,
     quiz:
       `QUIZ MODE: Generate exactly 10 MCQs on "${topicName}" in UNIPORT exam style. Return ONLY a raw JSON array — no markdown fences, no preamble: [{"q":"...","opts":["A","B","C","D"],"a":0}] where "a" is the 0-based index of the correct answer.`,
     exam:
