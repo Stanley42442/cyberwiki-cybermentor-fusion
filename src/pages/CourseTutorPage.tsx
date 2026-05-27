@@ -70,18 +70,25 @@ async function getToken() {
   return data.session?.access_token ?? '';
 }
 
-async function callAI(sys: string, history: Msg[], onUsage?: (u: AIUsage) => void): Promise<string> {
+async function callAI(
+  sys: string,
+  history: Msg[],
+  onUsage?: (u: AIUsage) => void,
+  task: 'chat' | 'system' = 'chat',
+): Promise<string> {
   const tok  = await getToken();
   const safe = history.length > HISTORY_LIMIT ? history.slice(-HISTORY_LIMIT) : history;
+  const body: Record<string, unknown> = {
+    model             : 'gemma-4-31b-it',
+    system_instruction: { parts: [{ text: sys }] },
+    contents          : safe.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+    generationConfig  : { maxOutputTokens: 8192, temperature: 0.7, topP: 0.95 },
+  };
+  if (task === 'system') body.task = 'system';
   const res  = await fetch(PROXY, {
     method : 'POST',
     headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${tok}` },
-    body   : JSON.stringify({
-      model             : 'gemma-4-31b-it',
-      system_instruction: { parts: [{ text: sys }] },
-      contents          : safe.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-      generationConfig  : { maxOutputTokens: 8192, temperature: 0.7, topP: 0.95 },
-    }),
+    body   : JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`Proxy ${res.status}`);
   const d = await res.json();
@@ -388,7 +395,7 @@ export default function CourseTutorPage() {
       : mode === 'lab'    ? `Give me the first lab task for "${activeTopic.name}". Tell me exactly what to do and why.`
       : /* scenario */      `Present a realistic scenario that involves "${activeTopic.name}" in a Nigerian professional context. Start immediately.`;
     try {
-      const reply = await callAI(getPrompt(mode), [{ role: 'user', content: intro }]);
+      const reply = await callAI(getPrompt(mode), [{ role: 'user', content: intro }], undefined, 'system');
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
       const msgs: Msg[] = [{ role: 'assistant', content: gate.reply }];
       setMessages(msgs); setStarted(true);
@@ -435,7 +442,8 @@ export default function CourseTutorPage() {
     try {
       const raw = await callAI(
         getPrompt('quiz'),
-        [{ role: 'user', content: `Generate 10 MCQs on "${activeTopic.name}" (UNIPORT exam style). Return ONLY the JSON array.` }]
+        [{ role: 'user', content: `Generate 10 MCQs on "${activeTopic.name}" (UNIPORT exam style). Return ONLY the JSON array.` }],
+        setAiUsage
       );
       const parsed: QuizQ[] = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
       setQuizQs(parsed); setQuizAns({}); setQuizPhase('form'); setStarted(true);
@@ -459,7 +467,7 @@ export default function CourseTutorPage() {
       const raw = await callAI(sys, [{
         role: 'user',
         content: `Grade these quiz answers. Return ONLY raw JSON: {"score":N,"results":[{"q":"...","chosen":"...","correct":"...","is_correct":true,"explanation":"..."}],"weak_areas":["..."],"overall_feedback":"..."}\n\nAnswers:\n${answersText}`
-      }]);
+      }], setAiUsage);
       const parsed: QuizResult = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
       setQuizResult(parsed);
       if (user && activeTopic) {
@@ -482,7 +490,8 @@ export default function CourseTutorPage() {
     try {
       const raw = await callAI(
         getPrompt('exam'),
-        [{ role: 'user', content: 'Generate the exam JSON now.' }]
+        [{ role: 'user', content: 'Generate the exam JSON now.' }],
+        setAiUsage
       );
       const parsed = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
       setExamSecs(parsed.sections ?? []);
@@ -511,7 +520,7 @@ export default function CourseTutorPage() {
       const raw = await callAI(sys, [{
         role: 'user',
         content: `Mark this exam. Return ONLY raw JSON: {"score":N,"grade":"A/B/C/D/F","overall_feedback":"...","sections":[{"name":"...","marks_awarded":N,"marks_total":N,"feedback":"..."}],"improvement":["..."]}\n\nExam answers:\n${answersText}`
-      }]);
+      }], setAiUsage);
       const parsed: ExamResult = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
       setExamResult(parsed);
       if (user && activeTopic) {

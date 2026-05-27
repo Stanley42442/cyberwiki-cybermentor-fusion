@@ -87,6 +87,7 @@ Update the session state JSON. Rules:
       method: 'POST',
       headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${accessToken}` },
       body: JSON.stringify({
+        task: 'system',
         model: 'gemma-4-31b-it',
         system_instruction: { parts: [{ text: 'You are a precise session state extractor. Return only valid JSON. No markdown, no explanation.' }] },
         contents: [{ role: 'user', parts: [{ text: prompt }] }],

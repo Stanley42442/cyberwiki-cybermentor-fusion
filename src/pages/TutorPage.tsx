@@ -76,6 +76,7 @@ async function callAI(
   systemPrompt: string,
   history: { role: string; content: string }[],
   onUsage?: (u: AIUsage) => void,
+  task: 'chat' | 'system' = 'chat',
 ): Promise<string> {
   const tok = await getToken();
   const safeHistory = history.length > HISTORY_LIMIT ? history.slice(history.length - HISTORY_LIMIT) : history;
@@ -83,6 +84,13 @@ async function callAI(
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: m.content }],
   }));
+  const body: Record<string, unknown> = {
+    model: 'gemma-4-31b-it',
+    system_instruction: { parts: [{ text: systemPrompt }] },
+    contents,
+    generationConfig: { maxOutputTokens: 8192, temperature: 0.9, topP: 0.95 },
+  };
+  if (task === 'system') body.task = 'system';
   const res = await fetch(PROXY, {
     method: 'POST',
     headers: {
@@ -90,12 +98,7 @@ async function callAI(
       apikey: ANON_KEY,
       Authorization: `Bearer ${tok}`,
     },
-    body: JSON.stringify({
-      model: 'gemma-4-31b-it',
-      system_instruction: { parts: [{ text: systemPrompt }] },
-      contents,
-      generationConfig: { maxOutputTokens: 8192, temperature: 0.9, topP: 0.95 },
-    }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`Proxy error: ${res.status}`);
   const data = await res.json();
@@ -451,7 +454,7 @@ export default function TutorPage() {
       setQuizPhase('loading'); setLoading(true);
       try {
         const sys = buildPrompt(career, level, topic, weakAreas, 'quiz', courseContext, profileContext);
-        const raw = await callAI(sys, [{ role: 'user', content: `Generate 10 quiz questions on "${topic.title}". Return ONLY the JSON array.` }]);
+        const raw = await callAI(sys, [{ role: 'user', content: `Generate 10 quiz questions on "${topic.title}". Return ONLY the JSON array.` }], setAiUsage);
         const parsed: QuizQ[] = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
         setQuizQs(parsed); setQuizAns({}); setQuizPhase('form'); setStarted(true);
       } catch (e) { setError('Quiz generation failed: ' + (e as Error).message); setQuizPhase('idle'); }
@@ -461,7 +464,7 @@ export default function TutorPage() {
       setExamPhase('loading'); setLoading(true);
       try {
         const sys = buildPrompt(career, level, topic, weakAreas, 'exam', courseContext, profileContext);
-        const raw = await callAI(sys, [{ role: 'user', content: 'Generate exam JSON now.' }]);
+        const raw = await callAI(sys, [{ role: 'user', content: 'Generate exam JSON now.' }], setAiUsage);
         const parsed = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
         setExamSecs(parsed.sections ?? []); setExamAns({}); setExamPhase('form');
         setExamTimer(2700); setTimerOn(true); setStarted(true); setExamQIdx(0);
@@ -475,7 +478,7 @@ export default function TutorPage() {
         ? `Introduce "${topic.title}" to a ${['', 'beginner', 'intermediate', 'advanced', 'expert'][level]} ${career?.title ?? 'cybersecurity'} student. Start with the big picture then dive in.`
         : mode === 'lab' ? `Give me the first lab task for "${topic.title}". Tell me exactly what command to run and why.`
         : `Present a realistic client scenario for "${topic.title}" relevant to ${career?.title ?? 'a cybersecurity professional'}.`;
-      const reply = await callAI(sys, [{ role: 'user', content: intro }], setAiUsage);
+      const reply = await callAI(sys, [{ role: 'user', content: intro }], undefined, 'system');
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
       const msgs: Msg[] = [{ role: 'assistant', content: gate.reply }];
       setMessages(msgs);
@@ -548,7 +551,7 @@ export default function TutorPage() {
     try {
       const sys = buildPrompt(career, level, topic, weakAreas, 'learn', courseContext, profileContext);
       const answersText = quizQs.map((q, i) => `Q${i + 1}: ${q.q}\nChosen: ${q.opts[quizAns[i] ?? -1] ?? 'Not answered'}\nCorrect: ${q.opts[q.a]}`).join('\n\n');
-      const raw = await callAI(sys, [{ role: 'user', content: `Grade these quiz answers. Return ONLY raw JSON: {"score":N,"results":[{"q":"...","chosen":"...","correct":"...","is_correct":true/false,"explanation":"..."}],"weak_areas":["..."],"overall_feedback":"..."}\n\nAnswers:\n${answersText}` }]);
+      const raw = await callAI(sys, [{ role: 'user', content: `Grade these quiz answers. Return ONLY raw JSON: {"score":N,"results":[{"q":"...","chosen":"...","correct":"...","is_correct":true/false,"explanation":"..."}],"weak_areas":["..."],"overall_feedback":"..."}\n\nAnswers:\n${answersText}` }], setAiUsage);
       const parsed = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
       setQuizResult(parsed);
       if (user && topic) {
@@ -569,7 +572,7 @@ export default function TutorPage() {
       const answersText = examSecs.map((sec, si) =>
         `${sec.name}:\n` + sec.questions.map((q, qi) => `Q${qi + 1} [${q.marks}m]: ${q.q}\nAnswer: ${examAns[`${si}_${qi}`] ?? '(no answer)'}`).join('\n\n')
       ).join('\n\n---\n\n');
-      const raw = await callAI(sys, [{ role: 'user', content: `Mark this exam. Return ONLY raw JSON: {"score":N,"grade":"A/B/C/D/F","overall_feedback":"...","sections":[{"name":"...","marks_awarded":N,"marks_total":N,"feedback":"..."}],"improvement":["..."]}\n\nExam answers:\n${answersText}` }]);
+      const raw = await callAI(sys, [{ role: 'user', content: `Mark this exam. Return ONLY raw JSON: {"score":N,"grade":"A/B/C/D/F","overall_feedback":"...","sections":[{"name":"...","marks_awarded":N,"marks_total":N,"feedback":"..."}],"improvement":["...]}\n\nExam answers:\n${answersText}` }], setAiUsage);
       const parsed = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
       setExamResult(parsed);
       if (user && topic) await supabase.from('exam_results').insert({ user_id: user.id, topic_id: topic.id, score: parsed.score, total: 45, grade: parsed.grade, feedback_json: parsed.sections as unknown as Record<string, unknown>[] });
