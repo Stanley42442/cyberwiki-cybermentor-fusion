@@ -387,8 +387,11 @@ export default function CourseTutorPage() {
       : /* scenario */      `Present a realistic scenario that involves "${activeTopic.name}" in a Nigerian professional context. Start immediately.`;
     try {
       const reply = await callAI(getPrompt(mode), [{ role: 'user', content: intro }]);
-      const msgs: Msg[] = [{ role: 'assistant', content: reply }];
+      const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
+      const msgs: Msg[] = [{ role: 'assistant', content: gate.reply }];
       setMessages(msgs); setStarted(true);
+      setAwaitingConfirmation(gate.awaitingConfirmation);
+      setNextBlockName(gate.nextBlock);
       await saveConv(activeCourseId, activeTopic, mode, msgs);
     } catch (e) { setError((e as Error).message); }
     setLoading(false);
