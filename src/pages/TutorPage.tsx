@@ -474,8 +474,11 @@ export default function TutorPage() {
         : mode === 'lab' ? `Give me the first lab task for "${topic.title}". Tell me exactly what command to run and why.`
         : `Present a realistic client scenario for "${topic.title}" relevant to ${career?.title ?? 'a cybersecurity professional'}.`;
       const reply = await callAI(sys, [{ role: 'user', content: intro }], setAiUsage);
-      const msgs: Msg[] = [{ role: 'assistant', content: reply }];
+      const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
+      const msgs: Msg[] = [{ role: 'assistant', content: gate.reply }];
       setMessages(msgs);
+      setAwaitingConfirmation(gate.awaitingConfirmation);
+      setNextBlockName(gate.nextBlock);
       await saveConversation(msgs);
     } catch (e) { setError((e as Error).message); }
     setLoading(false);
