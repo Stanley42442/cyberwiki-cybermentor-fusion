@@ -28,6 +28,19 @@ type Mode = 'learn' | 'quiz' | 'exam' | 'lab' | 'scenario';
 type QuizPhase  = 'idle' | 'loading' | 'form' | 'grading' | 'done';
 type ExamPhase  = 'idle' | 'loading' | 'form' | 'grading' | 'done';
 interface Msg       { role: 'user' | 'assistant'; content: string; isSummary?: boolean }
+
+// ── Block gate parser ─────────────────────────────────────────────────────────
+// The AI appends a hidden HTML comment marker when it finishes a block.
+// Frontend strips it from displayed text and shows a gate button instead.
+function parseBlockGate(raw: string) {
+  const blockMatch = raw.match(/<!--BLOCK_COMPLETE:(.+?)-->/);
+  const allDone    = /<!--ALL_BLOCKS_COMPLETE-->/.test(raw);
+  const reply = raw
+    .replace(/<!--BLOCK_COMPLETE:.+?-->/g, '')
+    .replace(/<!--ALL_BLOCKS_COMPLETE-->/g, '')
+    .trim();
+  return { reply, awaitingConfirmation: !!blockMatch, nextBlock: blockMatch?.[1]?.trim() ?? null, allDone };
+}
 interface CourseTopic { id: string; name: string; slug: string; description: string | null; topic_order: number }
 interface QuizQ     { q: string; opts: string[]; a: number }
 interface QuizResult {
@@ -125,12 +138,14 @@ COMMUNICATION RULES — follow all of these without exception:
     learn:
       `LEARN MODE: Teach "${topicName}" with the depth of a UNIPORT lecturer preparing students for exams. Define all terms clearly. Use Nigerian real-world examples and analogies. Do a comprehension check ("Logic Check") every 2-3 concepts — present a scenario the student must answer before you move on. Use ✅ correct, 💡 hint, ⚠️ common mistake, 📝 exam tip.
 
-PACING RULES — these are non-negotiable:
-- If you have outlined a list of blocks or sections at the start (e.g. "We will cover three areas: 1. X, 2. Y, 3. Z"), you MUST teach every single block fully before the topic is considered done. Never skip a block.
-- After completing a block — including its Logic Check and the student's response — STOP and ask: "Ready to move to [next block name]?" Do NOT advance on your own.
-- Only move to the next block when the student explicitly confirms (e.g. "yes", "ready", "go ahead", a block number). If they ask a follow-up question, answer it and ask again before moving on.
-- CRITICAL — Summaries are NOT teaching: if the student says they are tired, sleepy, or asks you to "just tell me", you may give a brief direct answer for the CURRENT question only. You may NOT use that as permission to summarize remaining blocks and move on. After answering, say "Get some rest. When you're back, type 'continue' and we will pick up from [next block name]." Then STOP.
-- Only tell the student to type "quiz me" after ALL outlined blocks have been fully taught and confirmed, never before.`,
+PACING RULES — non-negotiable:
+- If you outline multiple blocks at the start, you MUST teach every block fully before the topic is done. Never skip a block.
+- After completing a block and its Logic Check has been answered, append this exact marker on a new line at the very end of your response: <!--BLOCK_COMPLETE:Name of Next Block-->
+- If ALL blocks are now complete, append: <!--ALL_BLOCKS_COMPLETE-->
+- Do NOT append either marker for any other type of response.
+- Do NOT advance to the next block on your own — wait. The student will confirm readiness via a button. When they confirm, begin the next block immediately.
+- A summary is NOT the same as teaching. Even if the student is tired, finish the block first, then stop.
+- Only after ALL_BLOCKS_COMPLETE, tell the student to type "quiz me".`,
     quiz:
       `QUIZ MODE: Generate exactly 10 MCQs on "${topicName}" in UNIPORT exam style. Return ONLY a raw JSON array — no markdown fences, no preamble: [{"q":"...","opts":["A","B","C","D"],"a":0}] where "a" is the 0-based index of the correct answer.`,
     exam:
@@ -174,6 +189,8 @@ export default function CourseTutorPage() {
   const [error,       setError]       = useState<string | null>(null);
   const [started,     setStarted]     = useState(false);
   const [aiUsage,     setAiUsage]     = useState<AIUsage | null>(null);
+  const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
+  const [nextBlockName,        setNextBlockName]        = useState<string | null>(null);
 
   // Quiz
   const [quizPhase,  setQuizPhase]  = useState<QuizPhase>('idle');
@@ -330,6 +347,7 @@ export default function CourseTutorPage() {
     // Reset all mode UIs
     setMode('learn');
     setMessages([]);
+    setAwaitingConfirmation(false); setNextBlockName(null);
     setQuizPhase('idle'); setQuizQs([]); setQuizAns({}); setQuizResult(null);
     setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null);
     setTimerOn(false); setExamTimer(2700);
@@ -344,6 +362,7 @@ export default function CourseTutorPage() {
     setMode(m);
     setStarted(false);
     setMessages([]);
+    setAwaitingConfirmation(false); setNextBlockName(null);
     setQuizPhase('idle'); setQuizQs([]); setQuizAns({}); setQuizResult(null);
     setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null);
     setTimerOn(false); setExamTimer(2700); setExamQIdx(0);
@@ -392,8 +411,11 @@ export default function CourseTutorPage() {
       const condensed = await condense(updated);
       if (condensed.length !== updated.length) { updated = condensed; setMessages(condensed); }
       const reply = await callAI(getPrompt(mode), condensed, setAiUsage);
-      const final: Msg[] = [...condensed, { role: 'assistant', content: reply }];
+      const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
+      const final: Msg[] = [...condensed, { role: 'assistant', content: gate.reply }];
       setMessages(final);
+      setAwaitingConfirmation(gate.awaitingConfirmation);
+      setNextBlockName(gate.nextBlock);
       await saveConv(activeCourseId, activeTopic, mode, final);
       const tok = await getToken();
       maybeUpdateProfile(final.filter(m => !m.isSummary), tok);
@@ -950,6 +972,19 @@ export default function CourseTutorPage() {
                 </div>
 
                 <div className="border-t border-border bg-card/50 p-3 flex-shrink-0">
+                  {awaitingConfirmation && nextBlockName && mode === 'learn' && (
+                    <button
+                      onClick={async () => {
+                        setAwaitingConfirmation(false);
+                        setNextBlockName(null);
+                        setInput(`Ready for ${nextBlockName}`);
+                        setTimeout(() => send(), 0);
+                      }}
+                      className="w-full mb-2 px-4 py-2.5 rounded-xl border border-primary/40 bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/20 transition-colors flex items-center justify-center gap-2"
+                    >
+                      Ready for {nextBlockName} →
+                    </button>
+                  )}
                   <div className="flex gap-2 items-end">
                     <textarea
                       ref={taRef}
