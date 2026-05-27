@@ -412,10 +412,12 @@ export default function CourseTutorPage() {
     if (!text || loading || !activeTopic || !activeCourseId) return;
     setInput(''); if (taRef.current) taRef.current.style.height = 'auto';
     setError(null);
-    if (/quiz\s*me/i.test(text)) { await switchMode('quiz'); return; }
-    if (/^exam$/i.test(text))    { await switchMode('exam'); return; }
-    if (/^lab$/i.test(text))     { await switchMode('lab'); return; }
-    if (/^scenario$/i.test(text)) { await switchMode('scenario'); return; }
+    if (!started) {
+      if (/quiz\s*me/i.test(text)) { await switchMode('quiz'); return; }
+      if (/^exam$/i.test(text))    { await switchMode('exam'); return; }
+      if (/^lab$/i.test(text))     { await switchMode('lab'); return; }
+      if (/^scenario$/i.test(text)) { await switchMode('scenario'); return; }
+    }
     const userMsg: Msg = { role: 'user', content: text };
     let updated: Msg[] = [...messages, userMsg];
     setMessages(updated); setLoading(true);
@@ -1011,7 +1013,7 @@ export default function CourseTutorPage() {
                         t.style.height = `${Math.min(t.scrollHeight, 120)}px`;
                       }}
                       onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
-                      placeholder={mode === 'lab' ? 'Paste terminal output…' : mode === 'scenario' ? 'Your analysis or decision…' : `Ask about ${activeTopic?.name}… or type "quiz me"`}
+                      placeholder={mode === 'lab' ? 'Paste terminal output…' : mode === 'scenario' ? 'Your analysis or decision…' : `Ask about ${activeTopic?.name}…`}
                       className="flex-1 bg-background border border-border rounded-xl px-4 py-3 text-sm resize-none min-h-[46px] max-h-[120px] focus:outline-none focus:border-primary/50 transition-colors"
                     />
                     <button
@@ -1024,7 +1026,9 @@ export default function CourseTutorPage() {
                   </div>
                   <p className="text-[11px] font-mono text-muted-foreground mt-1.5 px-1">
                     <AIMessageCounter usage={aiUsage} tier={user?.tier} subscriptionExpiresAt={(user as Record<string, unknown> | null)?.subscription_expires_at as string | null} />
-                    ENTER send · SHIFT+ENTER new line · "quiz me" · "exam" · "lab" · "scenario" to switch modes
+                    {started
+                      ? 'ENTER send · SHIFT+ENTER new line'
+                      : 'ENTER send · SHIFT+ENTER new line · "quiz me" · "exam" · "lab" · "scenario" to switch modes'}
                   </p>
                 </div>
               </>
