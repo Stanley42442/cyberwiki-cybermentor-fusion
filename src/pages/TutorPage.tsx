@@ -911,7 +911,7 @@ export default function TutorPage() {
                       <button onClick={send} disabled={loading || !input.trim()} className="w-11 h-11 flex-shrink-0 bg-primary rounded-xl flex items-center justify-center hover:bg-primary/90 disabled:opacity-30"><Send className="h-4 w-4 text-primary-foreground" /></button>
                     </div>
                     <AIMessageCounter usage={aiUsage} tier={user?.tier} subscriptionExpiresAt={(user as Record<string, unknown> | null)?.subscription_expires_at as string | null} />
-                    {/* Desktop hint only — too long for mobile */}
+                    <p className="text-[11px] font-mono text-muted-foreground mt-1 px-1">ENTER = send &nbsp;·&nbsp; SHIFT+ENTER = new line</p>
                   </div>
                 )}
               </>
