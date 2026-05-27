@@ -50,6 +50,7 @@ async function summariseHistory(
       method: 'POST',
       headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${accessToken}` },
       body: JSON.stringify({
+        task: 'system',
         model: 'gemma-4-31b-it',
         system_instruction: { parts: [{ text: 'You are a precise summariser for AI cybersecurity tutoring sessions. Retain all educational and career context. Be concise and specific.' }] },
         contents: [{ role: 'user', parts: [{ text: summaryPrompt }] }],
@@ -137,7 +138,21 @@ ${RW_KB}
 
 ALWAYS write as much as the concept needs — never truncate mid-thought. ALWAYS use analogies, examples, and real-world scenarios. Use ✅ for correct, 💡 for hints, ⚠️ for mistakes, 🔥 for excellent. When a student is wrong, explain what went wrong and guide them to the right answer. ALWAYS connect every concept to the ${career?.title ?? 'cybersecurity'} career path.
 
-${mode === 'learn' ? `You are in LEARN mode. Teach one concept at a time with depth and enthusiasm. Explain the what, the why, and the how. ALWAYS use a real-world scenario or analogy for every concept. After covering 2-3 concepts, ask a Socratic check question before moving on. When the topic basics are covered, invite the student to test themselves by typing "quiz me".` : ''}
+${mode === 'learn' ? `You are in LEARN mode. Teach this topic in structured blocks with depth and enthusiasm. Explain the what, the why, and the how. ALWAYS use a real-world Nigerian/African analogy for every concept. Do a Socratic comprehension check after every 2-3 concepts — challenge the student before moving on.
+
+PACING RULES — non-negotiable:
+- If you outline multiple blocks or areas at the start, you MUST teach every single one fully. Never skip or fold a block into a summary.
+- After completing a block and the student has answered the check question, append this exact marker at the very end of your response: <!--BLOCK_COMPLETE:Name of Next Block-->
+- If ALL blocks are now complete, append: <!--ALL_BLOCKS_COMPLETE-->
+- Do NOT append either marker in any other situation.
+- Do NOT advance to the next block on your own — the student will click a button to confirm readiness.
+- Even if the student is tired or says "just tell me", you may answer the current question only — do NOT summarize remaining blocks. After answering, stop and tell them to come back when ready.
+- Only after ALL_BLOCKS_COMPLETE, invite the student to type "quiz me".
+
+COMMUNICATION RULES:
+- Direct Output Only: no meta-commentary, no "I will now explain...", no "Let me check...", no "Moving on to...". Just teach.
+- No Section Numbers: never reference numbering from course material (e.g. say "the storage layer" not "section 2.3.1").
+- No Code Blocks for plain text: triple backticks for actual code and commands only.` : ''}
 ${mode === 'quiz' ? `You are in QUIZ mode. Generate exactly 10 questions as a raw JSON array: [{"q":"...","opts":["A","B","C","D"],"a":0}] where "a" is the 0-based index of the correct answer. Return ONLY the raw JSON array — no markdown fences, no explanation, no preamble.` : ''}
 ${mode === 'exam' ? `MODE: EXAM — Generate a full 45-mark exam on "${topic?.title ?? 'Cybersecurity'}". Return ONLY raw JSON: {"sections":[{"name":"Section A — Short Answer (5×3 marks)","total_marks":15,"questions":[{"q":"...","marks":3},...5 questions]},{"name":"Section B — Application (3×5 marks)","total_marks":15,"questions":[{"q":"...","marks":5},...3 questions]},{"name":"Section C — Scenario Analysis (2×6 marks)","total_marks":12,"questions":[{"q":"...","marks":6},...2 questions]},{"name":"Section D — Career Impact (1×3 marks)","total_marks":3,"questions":[{"q":"...","marks":3}]}]}. Make questions practical and scenario-based.` : ''}
 ${mode === 'lab' ? `You are in LAB mode. Act as a hands-on instructor. Give the student a real terminal command to run for this topic. When they paste output back, read it and guide the next step.` : ''}
@@ -147,6 +162,16 @@ CRITICAL: Your output must contain ONLY your spoken reply to the student — not
 }
 
 // ─── Markdown renderer ────────────────────────────────────────
+function parseBlockGate(raw: string) {
+  const blockMatch = raw.match(/<!--BLOCK_COMPLETE:(.+?)-->/);
+  const allDone    = /<!--ALL_BLOCKS_COMPLETE-->/.test(raw);
+  const reply = raw
+    .replace(/<!--BLOCK_COMPLETE:.+?-->/g, '')
+    .replace(/<!--ALL_BLOCKS_COMPLETE-->/g, '')
+    .trim();
+  return { reply, awaitingConfirmation: !!blockMatch, nextBlock: blockMatch?.[1]?.trim() ?? null, allDone };
+}
+
 function renderMD(t: string): string {
   return t
     .replace(/```([\s\S]*?)```/g, (_, c) => `<pre class="bg-black/40 border border-border rounded-lg p-4 my-3 overflow-x-auto font-mono text-sm text-primary/90 leading-relaxed">${c.trim()}</pre>`)
@@ -265,6 +290,8 @@ export default function TutorPage() {
   const [dbTopics, setDbTopics] = useState<{ id: string; name: string; slug: string; description: string | null; source_section: string | null; topic_order: number }[]>([]);
   const [summarising, setSummarising] = useState(false);
   const [aiUsage, setAiUsage] = useState<AIUsage | null>(null);
+  const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
+  const [nextBlockName,        setNextBlockName]        = useState<string | null>(null);
 
   const [quizPhase, setQuizPhase] = useState<QuizPhase>('idle');
   const [quizQs, setQuizQs] = useState<QuizQ[]>([]);
@@ -403,6 +430,7 @@ export default function TutorPage() {
     // Cache miss — show UI immediately with empty state, load in background
     setMessages([]);
     setStarted(false);
+    setAwaitingConfirmation(false); setNextBlockName(null);
 
     const saved = await loadConversation(t.id, mode);
     // Only apply if the user hasn't switched to another topic while we were loading
@@ -476,8 +504,11 @@ export default function TutorPage() {
         setMessages(condensed);
       }
       const reply = await callAI(sys, condensed, setAiUsage);
-      const final: Msg[] = [...condensed, { role: 'assistant', content: reply }];
+      const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
+      const final: Msg[] = [...condensed, { role: 'assistant', content: gate.reply }];
       setMessages(final);
+      setAwaitingConfirmation(gate.awaitingConfirmation);
+      setNextBlockName(gate.nextBlock);
       await saveConversation(final);
       // ── Silently update learner profile in background ──────
       const tok = await getToken();
@@ -488,6 +519,7 @@ export default function TutorPage() {
 
   const switchMode = async (m: Mode) => {
     setMode(m);
+    setAwaitingConfirmation(false); setNextBlockName(null);
     setQuizPhase('idle'); setQuizQs([]); setQuizAns({}); setQuizResult(null);
     setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null);
     setTimerOn(false); setExamTimer(2700);
@@ -849,6 +881,19 @@ export default function TutorPage() {
                 </div>
                 {started && mode !== 'quiz' && mode !== 'exam' && (
                   <div className="border-t border-border bg-card/50 p-3 flex-shrink-0">
+                    {awaitingConfirmation && nextBlockName && mode === 'learn' && (
+                      <button
+                        onClick={async () => {
+                          setAwaitingConfirmation(false);
+                          setNextBlockName(null);
+                          setInput(`Ready for ${nextBlockName}`);
+                          setTimeout(() => send(), 0);
+                        }}
+                        className="w-full mb-2 px-4 py-2.5 rounded-xl border border-primary/40 bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/20 transition-colors flex items-center justify-center gap-2"
+                      >
+                        Ready for {nextBlockName} →
+                      </button>
+                    )}
                     <div className="flex gap-2 items-end">
                       <textarea ref={taRef} rows={1} value={input}
                         placeholder={mode === 'lab' ? 'Paste your terminal output...' : mode === 'scenario' ? 'Your analysis...' : 'Answer or ask anything...'}
