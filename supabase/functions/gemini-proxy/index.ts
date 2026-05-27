@@ -98,16 +98,14 @@ async function checkRateLimit(
 }
 
 // ── Rate limit increment (only called after successful reply) ─────────────────
+// The RPC handles insert-or-increment atomically — do NOT also upsert here,
+// that was causing every message to count as 2.
 async function incrementRateLimit(
   userId: string,
   bucket: string,
   sb: ReturnType<typeof createClient>
 ) {
-  const { error } = await sb.from('ai_rate_limits').upsert(
-    { user_id: userId, minute_bucket: bucket, call_count: 1 },
-    { onConflict: 'user_id,minute_bucket', ignoreDuplicates: false }
-  );
-  if (!error) await sb.rpc('increment_ai_call_count', { p_user_id: userId, p_bucket: bucket });
+  await sb.rpc('increment_ai_call_count', { p_user_id: userId, p_bucket: bucket });
 }
 
 // ── Primary timeout ───────────────────────────────────────────────────────────
