@@ -141,6 +141,8 @@ COMMUNICATION RULES — follow all of these without exception:
 - No Code Blocks for non-code: never wrap plain text lists or explanations in triple backticks. Code blocks are for actual commands and code snippets only.
 - No Asterisk Actions: never wrap physical actions or stage directions in asterisks — e.g. *(I pause)* or *(writes on board)*. You are a lecturer. Deliver content through spoken words only.
 - No Horizontal Dividers: never use *** or --- as section separators. Use a blank line or natural paragraph break instead.
+- Logic Check Replies: when responding to a student's answer — correct or incorrect — speak conversationally. Never use 💡 Hint:, 📝 Exam Tip:, or ⚠️ Common Mistake: labels in your live response. Those labels are for teaching blocks only, not for replies to the student.
+- Teach Before You Demand: never ask a student to "use the correct term" or "say it professionally" without first modelling the professional language yourself. When a student answers informally or vaguely, first say: "The professional way to express that is: '...'" — then explain why that phrasing is used — then invite them to apply it. When introducing any concept, give the student the exact sentence a professional would use to describe it in a real working context.
 - Stay in character: you are the lecturer. Start speaking immediately.`;
 
   const modeDirectives: Record<Mode, string> = {
@@ -219,9 +221,10 @@ export default function CourseTutorPage() {
   const [examQIdx,   setExamQIdx]   = useState(0);
 
   // In-memory cache: "course-{cid}-{slug}:course-{mode}" → Msg[]
-  const convCache   = useRef<Map<string, Msg[]>>(new Map());
-  const courseRefs  = useRef<Record<string, HTMLButtonElement | null>>({});
-  const sidebarRef  = useRef<HTMLDivElement>(null);
+  const convCache      = useRef<Map<string, Msg[]>>(new Map());
+  const courseRefs     = useRef<Record<string, HTMLButtonElement | null>>({});
+  const topicBtnRefs   = useRef<Record<string, HTMLButtonElement | null>>({});
+  const sidebarRef     = useRef<HTMLDivElement>(null);
 
   const msgsEnd = useRef<HTMLDivElement>(null);
   const taRef   = useRef<HTMLTextAreaElement>(null);
@@ -274,6 +277,44 @@ export default function CourseTutorPage() {
     }, 120);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlCourseId, courses.length]);
+
+  // ── Auto-resume last topic (no URL param) ────────────────────────────────────
+  useEffect(() => {
+    if (!user || !courses.length || urlCourseId) return;
+    const saved = localStorage.getItem(`lastCourseTopic_${user.id}`);
+    if (!saved) return;
+    let lastCourseId: string, lastTopicId: string;
+    try { ({ courseId: lastCourseId, topicId: lastTopicId } = JSON.parse(saved)); }
+    catch { return; }
+    if (!courses.find(c => c.id === lastCourseId)) return;
+    setExpandedCourse(lastCourseId);
+    const resume = async () => {
+      let topics = topicsByCourse[lastCourseId];
+      if (!topics) {
+        setTopicsLoading(p => ({ ...p, [lastCourseId]: true }));
+        const { data } = await supabase.from('course_topics').select('*').eq('course_id', lastCourseId).order('topic_order');
+        topics = data ?? [];
+        setTopicsByCourse(p => ({ ...p, [lastCourseId]: topics }));
+        setTopicsLoading(p => ({ ...p, [lastCourseId]: false }));
+      }
+      const match = topics.find(t => t.id === lastTopicId);
+      if (match) selectTopic(lastCourseId, match);
+    };
+    resume();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, courses.length]);
+
+  // ── Scroll sidebar to active topic whenever it changes ───────────────────────
+  useEffect(() => {
+    if (!activeTopic) return;
+    setTimeout(() => {
+      const btn = topicBtnRefs.current[activeTopic.id];
+      const sidebar = sidebarRef.current;
+      if (btn && sidebar) {
+        sidebar.scrollTo({ top: btn.offsetTop - sidebar.clientHeight / 3, behavior: 'smooth' });
+      }
+    }, 150);
+  }, [activeTopic?.id]);
 
   // ── Load study note when active course changes ───────────────────────────────
   useEffect(() => {
@@ -355,6 +396,8 @@ export default function CourseTutorPage() {
     setError(null);
     setStarted(false);
     setSidebarOpen(false);
+    // Persist for resume on next visit
+    if (user) localStorage.setItem(`lastCourseTopic_${user.id}`, JSON.stringify({ courseId: cid, topicId: topic.id }));
     // Reset all mode UIs
     setMode('learn');
     setMessages([]);
@@ -365,7 +408,7 @@ export default function CourseTutorPage() {
     // Load existing learn conversation
     const saved = await loadConversation(cid, topic, 'learn');
     if (saved.length) { setMessages(saved); setStarted(true); }
-  }, [loadConversation]);
+  }, [user, loadConversation]);
 
   // ── Switch mode ──────────────────────────────────────────────────────────────
   const switchMode = useCallback(async (m: Mode) => {
@@ -633,6 +676,7 @@ export default function CourseTutorPage() {
                               return (
                                 <button
                                   key={topic.slug}
+                                  ref={el => { topicBtnRefs.current[topic.id] = el; }}
                                   onClick={() => selectTopic(course.id, topic)}
                                   className={`w-full flex items-center gap-2 pl-8 pr-4 py-2 text-left transition-colors min-h-[36px] relative ${isActive ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-secondary/40 hover:text-foreground'}`}
                                 >
