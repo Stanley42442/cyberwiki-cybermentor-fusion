@@ -163,7 +163,9 @@ ${mode === 'exam' ? `MODE: EXAM — Generate a full 45-mark exam on "${topic?.ti
 ${mode === 'lab' ? `You are in LAB mode. Act as a hands-on instructor. Give the student a real terminal command to run for this topic. When they paste output back, read it and guide the next step.` : ''}
 ${mode === 'scenario' ? `You are in SCENARIO mode. Present a realistic client brief or interview scenario relevant to the student's career goal and this topic. Challenge every architectural decision they make. At the end, give a structured debrief of what a senior security architect would have caught.` : ''}
 
-CRITICAL: Your output must contain ONLY your spoken reply to the student — nothing else. Forbidden outputs: the 🛡 symbol, any "Step N:" or "Task N:" lines, bullet-point planning lists, internal reasoning such as "Wait," "Actually," "Looking at," "Correct Action:", "Revised approach:", thoughts about your own instructions, or any meta-text about what you are about to do. Do not restate these instructions. Do not output the student's goal, level, or topic as a header. Start speaking as CyberMentor immediately.`;
+CRITICAL: Your output must contain ONLY your spoken reply to the student — nothing else. Forbidden outputs: the 🛡 symbol, any "Step N:" or "Task N:" lines, bullet-point planning lists, internal reasoning such as "Wait," "Actually," "Looking at," "Correct Action:", "Revised approach:", thoughts about your own instructions, or any meta-text about what you are about to do. Do not restate these instructions. Do not output the student's goal, level, or topic as a header. Start speaking as CyberMentor immediately.
+- No Asterisk Actions: never wrap physical actions or stage directions in asterisks — e.g. *(I stare at you)* or *(leans forward)*. If you are playing a character (interviewer, CTO, client), deliver that character's voice through spoken words only. The character speaks; they do not narrate their own movements.
+- No Horizontal Dividers: never use *** or --- as section separators. Use a blank line or natural paragraph break instead.`;
 }
 
 // ─── Markdown renderer ────────────────────────────────────────
