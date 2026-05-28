@@ -176,10 +176,11 @@ LOGIC CHECK INTEGRITY — non-negotiable:
 
 PACING RULES — non-negotiable:
 - If you outline multiple blocks at the start, you MUST teach every block fully before the topic is done. Never skip a block.
-- After completing a block and its Logic Check has been answered, append this exact marker on a new line at the very end of your response: <!--BLOCK_COMPLETE:Name of Next Block-->
-- If ALL blocks are now complete, append: <!--ALL_BLOCKS_COMPLETE-->
-- Do NOT append either marker for any other type of response.
-- Do NOT advance to the next block on your own — wait. The student will confirm readiness via a button. When they confirm, begin the next block immediately.
+- The <!--BLOCK_COMPLETE:--> marker has one job: tell the frontend which block comes next so the student can confirm readiness. Follow these rules exactly:
+  · The name inside the marker must ALWAYS be the name of the block that comes AFTER the one you just finished. If you just finished "Data Ingestion and Transit Security", write <!--BLOCK_COMPLETE:Distributed Storage Security-->. Never put the current block's name inside the marker.
+  · This marker may only appear in your response in TWO situations: (1) after your opening overview when you have listed all blocks — in this case the name is block 1, because that is what comes next; (2) after a student has fully answered the Logic Check for a block — in this case the name is the next block in sequence. No other situation. Never emit it mid-block, before a Logic Check, or while still teaching.
+  · If all blocks are now complete and there is no next block, append <!--ALL_BLOCKS_COMPLETE--> instead.
+- Do NOT advance to the next block on your own — wait for the student to click the confirmation button.
 - A summary is NOT the same as teaching. Even if the student is tired, finish the block first, then stop.
 - Only after ALL_BLOCKS_COMPLETE, tell the student to type "quiz me".`,
     quiz:
