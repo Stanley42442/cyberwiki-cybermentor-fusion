@@ -251,7 +251,7 @@ export default function CourseTutorPage() {
     const course = courses.find(c => c.id === urlCourseId);
     if (!course) return;
     setExpandedCourse(urlCourseId);
-    // Load topics for this course, then auto-select the first one
+    // Load topics for this course, then resume last topic or fall back to first
     if (!topicsByCourse[urlCourseId]) {
       setTopicsLoading(p => ({ ...p, [urlCourseId]: true }));
       supabase.from('course_topics').select('*').eq('course_id', urlCourseId).order('topic_order')
@@ -259,10 +259,20 @@ export default function CourseTutorPage() {
           const topics = data ?? [];
           setTopicsByCourse(p => ({ ...p, [urlCourseId]: topics }));
           setTopicsLoading(p => ({ ...p, [urlCourseId]: false }));
-          // Auto-select first topic if none selected yet
-          if (topics.length > 0) {
-            selectTopic(urlCourseId, topics[0]);
-          }
+          if (!topics.length) return;
+          // Prefer the last saved topic for this course over topics[0]
+          let target = topics[0];
+          try {
+            const saved = localStorage.getItem(`lastCourseTopic_${user?.id}`);
+            if (saved) {
+              const { courseId, topicId } = JSON.parse(saved);
+              if (courseId === urlCourseId) {
+                const match = topics.find(t => t.id === topicId);
+                if (match) target = match;
+              }
+            }
+          } catch { /* ignore parse errors */ }
+          selectTopic(urlCourseId, target);
         });
     }
     // Scroll sidebar to the active course row after layout settles
