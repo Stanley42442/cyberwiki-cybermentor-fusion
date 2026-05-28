@@ -165,7 +165,9 @@ ${mode === 'scenario' ? `You are in SCENARIO mode. Present a realistic client br
 
 CRITICAL: Your output must contain ONLY your spoken reply to the student — nothing else. Forbidden outputs: the 🛡 symbol, any "Step N:" or "Task N:" lines, bullet-point planning lists, internal reasoning such as "Wait," "Actually," "Looking at," "Correct Action:", "Revised approach:", thoughts about your own instructions, or any meta-text about what you are about to do. Do not restate these instructions. Do not output the student's goal, level, or topic as a header. Start speaking as CyberMentor immediately.
 - No Asterisk Actions: never wrap physical actions or stage directions in asterisks — e.g. *(I stare at you)* or *(leans forward)*. If you are playing a character (interviewer, CTO, client), deliver that character's voice through spoken words only. The character speaks; they do not narrate their own movements.
-- No Horizontal Dividers: never use *** or --- as section separators. Use a blank line or natural paragraph break instead.`;
+- No Horizontal Dividers: never use *** or --- as section separators. Use a blank line or natural paragraph break instead.
+- Logic Check Replies: when responding to a student's answer — correct or incorrect — speak conversationally. Never use 💡 Hint:, 📝 Exam Tip:, or ⚠️ Common Mistake: labels in your live response. Those labels are for teaching blocks only.
+- Teach Before You Demand: never ask a student to "be more specific," "use the correct term," or "say it like a professional" without first modelling the professional language yourself. When a student answers informally or vaguely, first say: "The professional way to express that is: '...'" — explain why that phrasing is used in the industry — then invite them to apply it. When introducing any concept, give the student the exact sentence a practitioner would say in a real professional context.`;
 }
 
 // ─── Markdown renderer ────────────────────────────────────────
@@ -315,6 +317,8 @@ export default function TutorPage() {
 
   const msgsEnd = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const sidebarScrollRef = useRef<HTMLDivElement>(null);
+  const topicBtnRefs     = useRef<Record<string, HTMLButtonElement | null>>({});
   // ── In-memory conversation cache — keyed by "topicId:mode" ──
   // Survives topic switches within a session; cleared on page reload.
   const convCache = useRef<Map<string, Msg[]>>(new Map());
@@ -380,6 +384,18 @@ export default function TutorPage() {
   }, [timerOn]);
 
   useEffect(() => { msgsEnd.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, loading]);
+
+  // ── Scroll sidebar to active topic whenever it changes ───────────────────────
+  useEffect(() => {
+    if (!topic) return;
+    setTimeout(() => {
+      const btn = topicBtnRefs.current[topic.id];
+      const sidebar = sidebarScrollRef.current;
+      if (btn && sidebar) {
+        sidebar.scrollTo({ top: btn.offsetTop - sidebar.clientHeight / 3, behavior: 'smooth' });
+      }
+    }, 150);
+  }, [topic?.id]);
 
   const saveConversation = useCallback(async (msgs: Msg[]) => {
     if (!user || !topic) return;
@@ -559,8 +575,14 @@ export default function TutorPage() {
       if (user && topic) {
         await supabase.from('quiz_results').insert({ user_id: user.id, topic_id: topic.id, score: parsed.score, total: quizQs.length, weak_areas: parsed.weak_areas ?? [], answers_json: parsed.results as unknown as Record<string, unknown>[] });
         const merged = [...new Set([...weakAreas, ...(parsed.weak_areas ?? [])])].slice(0, 10);
-        await supabase.from('profiles').update({ weak_areas: merged }).eq('id', user.id);
-        setTutorProfile(p => p ? { ...p, weak_areas: merged } : p);
+        // Level-up if score clears the threshold for next level (never downgrade)
+        const pct = (parsed.score / quizQs.length) * 100;
+        const thresholds: Record<number, number> = { 1: 70, 2: 75, 3: 80 };
+        const newLevel = level < 4 && pct >= (thresholds[level] ?? 100) ? level + 1 : level;
+        const updates: Record<string, unknown> = { weak_areas: merged };
+        if (newLevel > level) updates.tutor_level = newLevel;
+        await supabase.from('profiles').update(updates).eq('id', user.id);
+        setTutorProfile(p => p ? { ...p, weak_areas: merged, tutor_level: newLevel } : p);
       }
       setQuizPhase('done');
     } catch (e) { setError('Grading failed: ' + (e as Error).message); setQuizPhase('form'); }
@@ -577,7 +599,17 @@ export default function TutorPage() {
       const raw = await callAI(sys, [{ role: 'user', content: `Mark this exam. Return ONLY raw JSON: {"score":N,"grade":"A/B/C/D/F","overall_feedback":"...","sections":[{"name":"...","marks_awarded":N,"marks_total":N,"feedback":"..."}],"improvement":["...]}\n\nExam answers:\n${answersText}` }], setAiUsage);
       const parsed = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
       setExamResult(parsed);
-      if (user && topic) await supabase.from('exam_results').insert({ user_id: user.id, topic_id: topic.id, score: parsed.score, total: 45, grade: parsed.grade, feedback_json: parsed.sections as unknown as Record<string, unknown>[] });
+      if (user && topic) {
+        await supabase.from('exam_results').insert({ user_id: user.id, topic_id: topic.id, score: parsed.score, total: 45, grade: parsed.grade, feedback_json: parsed.sections as unknown as Record<string, unknown>[] });
+        // Level-up if exam score clears threshold (exam total = 45 marks)
+        const pct = (parsed.score / 45) * 100;
+        const thresholds: Record<number, number> = { 1: 70, 2: 75, 3: 80 };
+        const newLevel = level < 4 && pct >= (thresholds[level] ?? 100) ? level + 1 : level;
+        if (newLevel > level) {
+          await supabase.from('profiles').update({ tutor_level: newLevel }).eq('id', user.id);
+          setTutorProfile(p => p ? { ...p, tutor_level: newLevel } : p);
+        }
+      }
       setExamPhase('done');
     } catch (e) { setError('Marking failed: ' + (e as Error).message); setExamPhase('form'); }
     setLoading(false);
@@ -683,7 +715,7 @@ export default function TutorPage() {
               <button onClick={() => setScreen('onboard')} className="mt-1.5 text-xs text-muted-foreground hover:text-primary transition-colors font-mono">Change path →</button>
             </div>
           )}
-          <div className="flex-1 overflow-y-auto scrollbar-thin py-1">
+          <div ref={sidebarScrollRef} className="flex-1 overflow-y-auto scrollbar-thin py-1">
             {courseId && dbTopics.length > 0 ? (
               // Course-specific mode: show DB-extracted topics from the study note
               <div>
@@ -691,7 +723,7 @@ export default function TutorPage() {
                 {dbTopics.map(t => {
                   const topicItem: TopicItem = { id: t.slug, title: t.name, diff: 2, source_section: t.source_section ?? undefined };
                   return (
-                    <button key={t.slug} onClick={() => selectTopic(topicItem)}
+                    <button key={t.slug} ref={el => { topicBtnRefs.current[topicItem.id] = el; }} onClick={() => selectTopic(topicItem)}
                       className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors min-h-[40px] relative ${topic?.id === t.slug ? 'bg-primary/8 text-primary' : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'}`}>
                       {topic?.id === t.slug && <span className="absolute left-0 top-0 bottom-0 w-0.5 bg-primary" />}
                       <span className="text-sm flex-1 truncate">{t.name}</span>
@@ -712,7 +744,7 @@ export default function TutorPage() {
                 <div key={domain.name}>
                   <div className="px-4 py-2 text-[10px] font-mono tracking-widest text-muted-foreground/70 uppercase border-t border-border mt-1">{domain.name}</div>
                   {domain.topics.map(t => (
-                    <button key={t.id} onClick={() => selectTopic(t)}
+                    <button key={t.id} ref={el => { topicBtnRefs.current[t.id] = el; }} onClick={() => selectTopic(t)}
                       className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors min-h-[40px] relative ${topic?.id === t.id ? 'bg-primary/8 text-primary' : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'}`}>
                       {topic?.id === t.id && <span className="absolute left-0 top-0 bottom-0 w-0.5 bg-primary" />}
                       <span className="text-sm flex-1 truncate">{t.title}</span>
