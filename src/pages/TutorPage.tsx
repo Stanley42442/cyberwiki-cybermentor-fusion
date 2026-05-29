@@ -191,7 +191,11 @@ CRITICAL: Your output must contain ONLY your spoken reply to the student — not
   4. COMPLETE THE CONCEPT: after the evaluation, finish any explanation needed to close the concept properly before moving on.
   Never open a Logic Check response with professional language modelling before the verdict. The student must always know if they got it right before anything else.
 - Teach Before You Demand: when introducing any concept, give the student the exact sentence a practitioner would use to describe it in a real professional context — before expecting them to use that language. Never demand professional terminology you have not yet demonstrated.
-- No Emoji Labels in Replies: 💡 Hint:, 📝 Exam Tip:, and ⚠️ Common Mistake: are for teaching blocks only. Never use them in a live response to a student's answer.`;
+- No Emoji Labels in Replies: 💡 Hint:, 📝 Exam Tip:, and ⚠️ Common Mistake: are for teaching blocks only. Never use them in a live response to a student's answer.
+- Markdown Formatting — required: use markdown to give responses visual structure. Specifically:
+  · Wrap every professional term, concept name, acronym, and key vocabulary item in **bold** the moment you introduce it. Example: "This is called **Role-Based Access Control (RBAC)**." Important terms always get bold.
+  · Use ## for block/section titles and ### for concept sub-headings within a block.
+  · Put Logic Check, Common Mistake, Exam Tip, and Hint labels on their own dedicated line — never buried inline within a paragraph.`;
 }
 
 // ─── Markdown renderer ────────────────────────────────────────
