@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import { Menu, X, Send, ChevronRight, ExternalLink, RotateCcw } from 'lucide-react';
+import { Menu, X, Send, ChevronRight, ExternalLink, RotateCcw, AlertCircle, RefreshCw, WifiOff } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/integrations/supabase/client';
 import Header from '@/components/Header';
@@ -10,6 +10,66 @@ import {
   type Career, type TopicItem,
 } from '@/lib/tutor-data';
 import AIMessageCounter, { type AIUsage } from '@/components/AIMessageCounter';
+
+// ── Friendly error mapping ────────────────────────────────────────────────────
+function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
+  const m = raw.toLowerCase();
+  if (m.includes('networkerror') || m.includes('failed to fetch') || m.includes('load failed'))
+    return { title: 'Connection Lost', message: "Couldn't reach the server. Check your internet connection and try again.", canRetry: true };
+  if (m.includes('401') || m.includes('unauthorized') || m.includes('jwt') || m.includes('token'))
+    return { title: 'Session Expired', message: 'Your session has expired. Please refresh the page and sign in again.', canRetry: false };
+  if (m.includes('429') || m.includes('rate limit') || m.includes('too many requests') || m.includes('daily limit'))
+    return { title: 'Daily Limit Reached', message: "You've used all your AI messages for today. Your limit resets at midnight.", canRetry: false };
+  if (m.includes('403') || m.includes('forbidden'))
+    return { title: 'Access Denied', message: "You don't have permission to perform this action. Please contact support if this continues.", canRetry: false };
+  if (m.includes('504') || m.includes('gateway timeout') || m.includes('timed out') || m.includes('timeout'))
+    return { title: 'Request Timed Out', message: 'The AI took too long to respond. This can happen with complex topics — please try again.', canRetry: true };
+  if (m.includes('503') || m.includes('service unavailable') || m.includes('overloaded'))
+    return { title: 'AI Temporarily Unavailable', message: 'The AI service is currently overloaded. Wait a moment and try again.', canRetry: true };
+  if (m.includes('502') || m.includes('bad gateway'))
+    return { title: 'Service Disruption', message: 'There is a temporary service disruption. Please try again in a moment.', canRetry: true };
+  if (m.includes('500') || m.includes('internal server') || m.includes('proxy 5'))
+    return { title: 'Server Error', message: 'Something went wrong on our end. Please try again — this is usually temporary.', canRetry: true };
+  if (m.includes('context') || m.includes('too long') || m.includes('maximum') || m.includes('length'))
+    return { title: 'Conversation Too Long', message: 'This conversation has become too long for the AI to process. Starting a new session will resolve this.', canRetry: false };
+  if (m.includes('quiz generation') || m.includes('exam generation') || m.includes('json') || m.includes('parse') || m.includes('unexpected token'))
+    return { title: 'Response Error', message: 'The AI returned an unexpected response. Please try again — this usually resolves itself.', canRetry: true };
+  if (m.includes('grading failed') || m.includes('marking failed'))
+    return { title: 'Grading Error', message: 'There was a problem grading your submission. Please try submitting again.', canRetry: true };
+  if (m.includes('supabase') || m.includes('database') || m.includes('postgrest'))
+    return { title: 'Data Error', message: 'There was an issue saving your progress. Your session is still active — please try again.', canRetry: true };
+  if (m.includes('empty') || m.includes('no response') || m.includes('undefined'))
+    return { title: 'Empty Response', message: 'The AI returned an empty response. Please try again.', canRetry: true };
+  return { title: 'Something Went Wrong', message: 'An unexpected error occurred. Please try again or refresh the page if the problem persists.', canRetry: true };
+}
+
+function ErrorCard({ raw, onRetry, onDismiss }: { raw: string; onRetry?: () => void; onDismiss: () => void }) {
+  const { title, message, canRetry } = friendlyError(raw);
+  const isNetwork = raw.toLowerCase().includes('networkerror') || raw.toLowerCase().includes('failed to fetch');
+  return (
+    <div className="mx-4 my-2 rounded-xl border border-destructive/30 bg-destructive/8 px-4 py-3 flex gap-3 items-start">
+      <div className="mt-0.5 shrink-0">
+        {isNetwork
+          ? <WifiOff className="h-4 w-4 text-destructive" />
+          : <AlertCircle className="h-4 w-4 text-destructive" />}
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-semibold text-destructive">{title}</p>
+        <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{message}</p>
+        <div className="flex gap-2 mt-2">
+          {canRetry && onRetry && (
+            <button onClick={onRetry} className="flex items-center gap-1 text-xs text-primary hover:text-primary/80 font-medium transition-colors">
+              <RefreshCw className="h-3 w-3" /> Try again
+            </button>
+          )}
+          <button onClick={onDismiss} className="text-xs text-muted-foreground hover:text-foreground transition-colors">
+            Dismiss
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // ─── Proxy ────────────────────────────────────────────────────
 const PROXY = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/gemini-proxy`;
@@ -150,6 +210,7 @@ TEACHING STANDARD — every concept must be covered at this depth before moving 
 2. MECHANISM: explain HOW it works, not just WHAT it is. Walk through the process step by step. A student must be able to explain the mechanism, not just recall the name.
 3. WHY IT EXISTS: explain the specific problem this concept solves and why it was created. Connect it to a real failure mode, attack, or gap it addresses.
 4. PROFESSIONAL VOCABULARY: introduce and define every key term a professional is expected to know when discussing this concept. Define terms the moment you first use them — never assume the student knows any jargon. If a Logic Check will require a specific term, that term must be named and defined here first.
+5. PREREQUISITE VOCABULARY: if explaining a concept requires another term or technology the student has not yet been taught, define that prerequisite first before building on it. Example: before explaining mTLS, first explain what TLS is. Before explaining RBAC, establish what "role" and "permission" mean in a system context. Never use a term as a building block without first laying its foundation.
 5. REAL-WORLD EXAMPLE: ground the concept in a Nigerian or African professional context — a bank, a fintech, a telecom, a government agency. Make it specific, not generic.
 6. COMMON MISTAKE: name the most common misconception or error about this concept and correct it explicitly.
 7. PROFESSIONAL EXPRESSION: give the student the exact sentence or phrase they would use to discuss this concept in a job interview, a technical design meeting, or a written report. Model the language before you ever expect them to use it.
@@ -887,7 +948,7 @@ export default function TutorPage() {
                     </div>
                     <button onClick={() => setExamQIdx(i => Math.min(flatExamQs.length - 1, i + 1))} disabled={examQIdx === flatExamQs.length - 1} className="px-4 py-2.5 rounded-xl border border-border text-sm font-mono text-muted-foreground hover:border-primary hover:text-primary disabled:opacity-30 min-h-[44px]">Next →</button>
                   </div>
-                  {error && <p className="text-xs text-destructive font-mono">⚠ {error}</p>}
+                  {error && <ErrorCard raw={error} onDismiss={() => setError(null)} />}
                   <button onClick={submitExam} disabled={loading} className="w-full py-4 rounded-xl bg-primary text-primary-foreground font-semibold text-sm disabled:opacity-30 min-h-[52px] flex-shrink-0">{loading ? 'Marking...' : `✓ Submit Exam${examAnswered < flatExamQs.length ? ` (${examAnswered}/${flatExamQs.length})` : ''}`}</button>
                 </div>
               </div>
@@ -946,7 +1007,7 @@ export default function TutorPage() {
                     </div>
                   ))}
                   {(loading || summarising) && <div className="flex gap-3"><div className="w-8 h-8 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-sm flex-shrink-0">🛡</div><div className="tutor-bubble-ai flex items-center gap-1.5"><span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" /></div></div>}
-                  {error && <p className="text-xs text-destructive font-mono px-1">⚠ {error}</p>}
+                  {error && <ErrorCard raw={error} onRetry={() => setError(null)} onDismiss={() => setError(null)} />}
                   <div ref={msgsEnd} />
                 </div>
                 {started && mode !== 'quiz' && mode !== 'exam' && (
