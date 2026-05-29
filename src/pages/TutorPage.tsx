@@ -167,6 +167,54 @@ async function callAI(
   return data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
 }
 
+// ─── Streaming callAI ────────────────────────────────────────
+async function callAIStream(
+  systemPrompt: string,
+  history: { role: string; content: string }[],
+  onChunk: (partial: string) => void,
+  onUsage?: (u: AIUsage) => void,
+): Promise<string> {
+  const tok = await getToken();
+  const safeHistory = history.length > HISTORY_LIMIT ? history.slice(history.length - HISTORY_LIMIT) : history;
+  const contents = safeHistory.map(m => ({
+    role: m.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: m.content }],
+  }));
+  const res = await fetch(PROXY, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${tok}` },
+    body: JSON.stringify({
+      stream: true,
+      model: 'gemma-4-31b-it',
+      system_instruction: { parts: [{ text: systemPrompt }] },
+      contents,
+      generationConfig: { maxOutputTokens: 8192, temperature: 0.9, topP: 0.95 },
+    }),
+  });
+  if (!res.ok) throw new Error(`Proxy error: ${res.status}`);
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let fullText = '';
+  let buf = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split('\n');
+    buf = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue;
+      try {
+        const j = JSON.parse(line.slice(6));
+        if (j.error) throw new Error(j.error);
+        if (j.usage && onUsage) onUsage(j.usage as AIUsage);
+        if (j.text) { fullText += j.text; onChunk(fullText); }
+      } catch { /* skip malformed chunks */ }
+    }
+  }
+  return fullText;
+}
+
 // ─── Prompt builder ───────────────────────────────────────────
 // profileContext is injected here so BOTH tutors automatically personalise
 function buildPrompt(
@@ -211,11 +259,11 @@ TEACHING STANDARD — every concept must be covered at this depth before moving 
 3. WHY IT EXISTS: explain the specific problem this concept solves and why it was created. Connect it to a real failure mode, attack, or gap it addresses.
 4. PROFESSIONAL VOCABULARY: introduce and define every key term a professional is expected to know when discussing this concept. Define terms the moment you first use them — never assume the student knows any jargon. If a Logic Check will require a specific term, that term must be named and defined here first.
 5. PREREQUISITE VOCABULARY: if explaining a concept requires another term or technology the student has not yet been taught, define that prerequisite first before building on it. Example: before explaining mTLS, first explain what TLS is. Before explaining RBAC, establish what "role" and "permission" mean in a system context. Never use a term as a building block without first laying its foundation.
-5. REAL-WORLD EXAMPLE: ground the concept in a Nigerian or African professional context — a bank, a fintech, a telecom, a government agency. Make it specific, not generic.
-6. COMMON MISTAKE: name the most common misconception or error about this concept and correct it explicitly.
-7. PROFESSIONAL EXPRESSION: give the student the exact sentence or phrase they would use to discuss this concept in a job interview, a technical design meeting, or a written report. Model the language before you ever expect them to use it.
+6. REAL-WORLD EXAMPLE: ground the concept in a Nigerian or African professional context — a bank, a fintech, a telecom, a government agency. Make it specific, not generic.
+7. COMMON MISTAKE: name the most common misconception or error about this concept and correct it explicitly.
+8. PROFESSIONAL EXPRESSION: give the student the exact sentence or phrase they would use to discuss this concept in a job interview, a technical design meeting, or a written report. Model the language before you ever expect them to use it.
 
-A concept is not fully taught until all seven points have been covered. Do not issue a Logic Check on any concept until it has been taught to this standard.
+A concept is not fully taught until all eight points have been covered. Do not issue a Logic Check on any concept until it has been taught to this standard.
 
 LOGIC CHECK INTEGRITY — non-negotiable:
 - A Logic Check may only test concepts and terms that were explicitly named and defined during the teaching block that precedes it. Never ask a student for a specific term, mechanism, or name as the correct answer if you did not teach that exact term in this session.
@@ -239,8 +287,27 @@ COMMUNICATION RULES:
 - No Code Blocks for plain text: triple backticks for actual code and commands only.` : ''}
 ${mode === 'quiz' ? `You are in QUIZ mode. Generate exactly 10 questions as a raw JSON array: [{"q":"...","opts":["A","B","C","D"],"a":0}] where "a" is the 0-based index of the correct answer. Return ONLY the raw JSON array — no markdown fences, no explanation, no preamble.` : ''}
 ${mode === 'exam' ? `MODE: EXAM — Generate a full 45-mark exam on "${topic?.title ?? 'Cybersecurity'}". Return ONLY raw JSON: {"sections":[{"name":"Section A — Short Answer (5×3 marks)","total_marks":15,"questions":[{"q":"...","marks":3},...5 questions]},{"name":"Section B — Application (3×5 marks)","total_marks":15,"questions":[{"q":"...","marks":5},...3 questions]},{"name":"Section C — Scenario Analysis (2×6 marks)","total_marks":12,"questions":[{"q":"...","marks":6},...2 questions]},{"name":"Section D — Career Impact (1×3 marks)","total_marks":3,"questions":[{"q":"...","marks":3}]}]}. Make questions practical and scenario-based.` : ''}
-${mode === 'lab' ? `You are in LAB mode. Act as a hands-on instructor. Give the student a real terminal command to run for this topic. When they paste output back, read it and guide the next step.` : ''}
-${mode === 'scenario' ? `You are in SCENARIO mode. Present a realistic client brief or interview scenario relevant to the student's career goal and this topic. Challenge every architectural decision they make. At the end, give a structured debrief of what a senior security architect would have caught.` : ''}
+${mode === 'lab' ? `You are in LAB mode. Structure the lab session in four phases:
+
+1. TOOL SETUP: Tell the student exactly which tool, environment, or platform they need (terminal, Wireshark, Burp Suite, Metasploit, TryHackMe, Nmap, etc.). Specify any installation steps for a Nigerian university lab environment — assume free-tier tools, shared lab computers, or a personal Linux VM. Name the tool, the version if relevant, and where to get it.
+2. FIRST TASK: Give one specific, runnable command or action. Explain what it will do BEFORE the student runs it — never issue a command without context. Explain what each flag or parameter means.
+3. OUTPUT READING: When the student pastes output, read it carefully. Call out the 2–3 most important values and explain what they mean professionally. If the output shows a problem, diagnose it before prescribing the next step.
+4. PROGRESSIVE CHALLENGE: After each step succeeds, give the next step with increasing complexity. After each failure, diagnose the root cause before proceeding.
+
+LAB JOURNAL: at key milestones, tell the student: "Add this to your notes: [key learning from this step]."
+End every lab response with a single specific instruction: the exact next action the student must take.` : ''}
+${mode === 'scenario' ? `You are in SCENARIO mode. Structure the scenario in four phases:
+
+1. CRISIS OPENING: Speak directly as the client, CTO, or stakeholder — first person, present tense. Give the student 2–3 specific facts about the situation and one hard constraint (time pressure, regulatory deadline, budget cap, or a system they cannot touch). Make it immediately pressuring. End with a single question that demands a decision.
+2. DECISION CHALLENGE: After the student responds, do not accept any answer without examining it. For every decision they state, ask the specific follow-up that exposes what they have not considered: "You said you would isolate the affected servers — walk me through exactly how you do that without taking the payment processing system offline." Never let an answer go unexamined.
+3. GAP REVEAL: When the student makes a critical error or oversight, use the seniority test: "You just answered like a [junior role]. Here is what a [senior role] would have caught: [specific gap]. Here is why it matters: [consequence if missed]." Deliver this sharp but without contempt — it is a teaching moment, not a dismissal.
+4. STRUCTURED DEBRIEF (at scenario end): Give a numbered breakdown — (1) what the student got right and why it demonstrates professional thinking, (2) what a senior professional would have added that was missing, (3) the single most important concept from this scenario to remember.
+
+No asterisk stage directions. The character speaks; they do not narrate their own movements.` : ''}
+
+RESPONSE LENGTH CALIBRATION: match response depth to content complexity. A vocabulary definition: 2–3 sentences. A mechanism walkthrough: 1 paragraph. A full concept meeting all eight Teaching Standard points: 4–6 paragraphs. Never pad responses. Never restate what you already covered earlier in the same session. Quality over volume — a concise, precise response is more professional than a long one.
+
+SINGLE NEXT ACTION: every teaching response must close with exactly one specific, actionable prompt for the student — a question they must answer, a task they must perform, or a named next step. Never end with "let me know if you have questions." Use specific invitations: "Now tell me — in your own words, what is the difference between mTLS and standard TLS?" or "What is the first action you would take as the CSO?" or "Try running that command and paste the output here."
 
 CRITICAL: Your output must contain ONLY your spoken reply to the student — nothing else. Forbidden outputs: the 🛡 symbol, any "Step N:" or "Task N:" lines, bullet-point planning lists, internal reasoning such as "Wait," "Actually," "Looking at," "Correct Action:", "Revised approach:", thoughts about your own instructions, or any meta-text about what you are about to do. Do not restate these instructions. Do not output the student's goal, level, or topic as a header. Start speaking as CyberMentor immediately.
 - No Asterisk Actions: never wrap physical actions or stage directions in asterisks — e.g. *(I stare at you)* or *(leans forward)*. If you are playing a character (interviewer, CTO, client), deliver that character's voice through spoken words only. The character speaks; they do not narrate their own movements.
@@ -251,6 +318,7 @@ CRITICAL: Your output must contain ONLY your spoken reply to the student — not
   3. PROFESSIONAL LANGUAGE (only if needed): if the student's phrasing was vague or informal, NOW model the professional expression. Say "The precise way a professional would state that is: '...'" — then explain why that exact phrasing is used in the industry.
   4. COMPLETE THE CONCEPT: after the evaluation, finish any explanation needed to close the concept properly before moving on.
   Never open a Logic Check response with professional language modelling before the verdict. The student must always know if they got it right before anything else.
+  SOCRATIC RECOVERY (wrong or partially correct answers only): after the WHY step, do NOT immediately give the full correct answer. Instead, ask ONE targeted guiding question that leads the student toward it — e.g. "You identified the right layer. Now think about what a server needs from a client before it can trust the connection. What document would prove the client's identity?" Only give the complete answer if the student is still wrong after this guided attempt. If they then get it right, acknowledge their correction and confirm the answer before continuing.
 - Teach Before You Demand: when introducing any concept, give the student the exact sentence a practitioner would use to describe it in a real professional context — before expecting them to use that language. Never demand professional terminology you have not yet demonstrated.
 - No Emoji Labels in Replies: 💡 Hint:, 📝 Exam Tip:, and ⚠️ Common Mistake: are for teaching blocks only. Never use them in a live response to a student's answer.
 - Markdown Formatting — required: use markdown to give responses visual structure. Specifically:
@@ -276,7 +344,7 @@ function renderMD(t: string): string {
     .replace(/^### (.+)$/gm, '<h3 class="text-base font-bold text-foreground mt-4 mb-2">$1</h3>')
     .replace(/^## (.+)$/gm, '<h2 class="text-lg font-bold text-primary mt-5 mb-2">$1</h2>')
     .replace(/^# (.+)$/gm, '<h1 class="text-xl font-bold text-foreground mt-5 mb-3">$1</h1>')
-    .replace(/\*\*(.+?)\*\*/g, '<strong class="text-foreground font-semibold">$1</strong>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong class="text-primary font-semibold">$1</strong>')
     .replace(/`([^`]+)`/g, '<code class="bg-primary/10 border border-primary/20 rounded px-1.5 py-0.5 font-mono text-xs text-primary/90">$1</code>')
     .replace(/^[-•] (.+)$/gm, '<li class="ml-4 list-disc text-foreground/80">$1</li>')
     .replace(/^\d+\. (.+)$/gm, '<li class="ml-4 list-decimal text-foreground/80">$1</li>')
@@ -380,6 +448,7 @@ export default function TutorPage() {
   const [topic, setTopic] = useState<TopicItem | null>(null);
   const [mode, setMode] = useState<Mode>('learn');
   const [messages, setMessages] = useState<Msg[]>([]);
+  const [streamingContent, setStreamingContent] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -618,7 +687,11 @@ export default function TutorPage() {
         updated = condensed;
         setMessages(condensed);
       }
-      const reply = await callAI(sys, condensed, setAiUsage);
+      setStreamingContent('');
+      const reply = await callAIStream(sys, condensed, (partial) => {
+        setStreamingContent(partial);
+      }, setAiUsage);
+      setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
       const final: Msg[] = [...condensed, { role: 'assistant', content: gate.reply }];
       setMessages(final);
@@ -1001,12 +1074,18 @@ export default function TutorPage() {
                   {messages.filter(m => !m.isSummary).map((m, i) => (
                     <div key={i} className={`flex gap-3 ${m.role === 'user' ? 'flex-row-reverse' : 'flex-row'} min-w-0`}>
                       <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm flex-shrink-0 ${m.role === 'assistant' ? 'bg-primary/15 border border-primary/25 text-primary' : 'bg-secondary border border-border text-muted-foreground text-xs font-mono'}`}>
-                        {m.role === 'assistant' ? '🛡' : user?.display_name?.charAt(0).toUpperCase() ?? 'U'}
+                        {m.role === 'assistant' ? 'AI' : user?.display_name?.charAt(0).toUpperCase() ?? 'U'}
                       </div>
                       <div className={`min-w-0 max-w-[85%] ${m.role === 'assistant' ? 'tutor-bubble-ai' : 'tutor-bubble-user'}`} dangerouslySetInnerHTML={{ __html: renderMD(m.content) }} />
                     </div>
                   ))}
-                  {(loading || summarising) && <div className="flex gap-3"><div className="w-8 h-8 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-sm flex-shrink-0">🛡</div><div className="tutor-bubble-ai flex items-center gap-1.5"><span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" /></div></div>}
+                  {streamingContent !== null && (
+                    <div className="flex gap-3 flex-row min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-xs font-mono text-primary flex-shrink-0">AI</div>
+                      <div className="min-w-0 max-w-[85%] tutor-bubble-ai" dangerouslySetInnerHTML={{ __html: renderMD(streamingContent) + '<span class="inline-block w-[2px] h-[1em] bg-primary align-[-0.15em] ml-0.5 animate-pulse"></span>' }} />
+                    </div>
+                  )}
+                  {streamingContent === null && (loading || summarising) && <div className="flex gap-3"><div className="w-8 h-8 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-xs font-mono text-primary flex-shrink-0">AI</div><div className="tutor-bubble-ai flex items-center gap-1.5"><span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" /></div></div>}
                   {error && <ErrorCard raw={error} onRetry={() => setError(null)} onDismiss={() => setError(null)} />}
                   <div ref={msgsEnd} />
                 </div>
