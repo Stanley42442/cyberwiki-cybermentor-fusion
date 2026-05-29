@@ -369,11 +369,11 @@ type QuizPhase = 'idle' | 'loading' | 'form' | 'grading' | 'done';
 type ExamPhase = 'idle' | 'loading' | 'form' | 'grading' | 'done';
 
 const MODES: { id: Mode; label: string; emoji: string }[] = [
-  { id: 'learn', label: 'Learn', emoji: '📖' },
-  { id: 'quiz', label: 'Quiz', emoji: '❓' },
-  { id: 'exam', label: 'Exam', emoji: '📝' },
-  { id: 'lab', label: 'Lab', emoji: '🧪' },
-  { id: 'scenario', label: 'Scenario', emoji: '🏢' },
+  { id: 'learn',    label: 'LEARN',    emoji: '📖' },
+  { id: 'quiz',     label: 'QUIZ',     emoji: '❓' },
+  { id: 'lab',      label: 'LAB',      emoji: '🧪' },
+  { id: 'scenario', label: 'SCENARIO', emoji: '🏢' },
+  { id: 'exam',     label: 'EXAM',     emoji: '📝' },
 ];
 
 // ── Selective context extraction ──────────────────────────────────────────────
@@ -930,11 +930,11 @@ export default function TutorPage() {
             {topic?.thmUrl && <a href={topic.thmUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-primary/30 bg-primary/5 text-primary text-xs font-mono hover:bg-primary/10 transition-colors">🔬 TryHackMe <ExternalLink className="h-3 w-3" /></a>}
             {started && mode !== 'quiz' && mode !== 'exam' && <button onClick={() => { setMessages([]); setStarted(false); }} className="p-1.5 rounded-lg text-muted-foreground hover:text-primary transition-colors" title="Reset"><RotateCcw className="h-3.5 w-3.5" /></button>}
           </div>
-          <div className="flex items-center gap-2 px-3 py-2 border-b border-border flex-shrink-0 overflow-x-auto">
+          <div className="flex items-center gap-1.5 px-3 py-2 border-b border-border flex-shrink-0 overflow-x-auto">
             {MODES.map(m => (
               <button key={m.id} onClick={() => switchMode(m.id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-all flex-shrink-0 min-h-[36px] ${mode === m.id ? 'bg-primary/15 border border-primary/40 text-primary' : 'border border-border text-muted-foreground hover:text-foreground'}`}>
-                <span>{m.emoji}</span> {m.label}
+                className={`px-4 py-1 rounded-full text-[11px] font-mono font-semibold tracking-widest uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-primary text-primary-foreground shadow-sm' : 'border border-border text-muted-foreground hover:border-primary/40 hover:text-foreground'}`}>
+                {m.label}
               </button>
             ))}
           </div>
