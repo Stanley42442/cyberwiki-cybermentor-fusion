@@ -378,24 +378,44 @@ Deno.serve(async (req) => {
       );
 
     } else if (body.stream) {
-      // ── Streaming chat: Groq SSE → pipe straight to client ───────────────
-      // Rate limit already checked. Increment after first byte received.
+      // ── Streaming chat: Gemini SSE first, Groq as fallback ───────────────
+      // Priority: gemma-4-31b-it → gemini-3.1-flash-lite → llama-3.3-70b → llama-3.1-8b
+      // Rate limit already checked. Increment only after successful stream.
       const enc = new TextEncoder();
       const stream = new ReadableStream<Uint8Array>({
         async start(ctrl) {
+          let streamed = false;
+          // 1st — gemma-4-31b-it (Gemini, best quality, same model as non-streaming)
           try {
-            // Try Groq 70B streaming first (best free-tier quality for streaming)
-            await callGroqStream('llama-3.3-70b-versatile', body, ctrl, enc);
+            await callGeminiStream('gemma-4-31b-it', body, ctrl, enc);
+            streamed = true;
           } catch (e1) {
+            console.warn('[proxy] streaming gemma-4-31b-it failed:', (e1 as Error).message);
+            // 2nd — gemini-3.1-flash-lite (Gemini, fast + reliable)
             try {
-              // Fallback: Groq 8B (fast, handles bursts)
-              await callGroqStream('llama-3.1-8b-instant', body, ctrl, enc);
+              await callGeminiStream('gemini-3.1-flash-lite', body, ctrl, enc);
+              streamed = true;
             } catch (e2) {
-              ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ error: 'Streaming unavailable' })}\n\n`));
+              console.warn('[proxy] streaming gemini-flash-lite failed:', (e2 as Error).message);
+              // 3rd — Groq 70B (generous free tier, good quality)
+              try {
+                await callGroqStream('llama-3.3-70b-versatile', body, ctrl, enc);
+                streamed = true;
+              } catch (e3) {
+                // 4th — Groq 8B (emergency, ~300ms)
+                try {
+                  await callGroqStream('llama-3.1-8b-instant', body, ctrl, enc);
+                  streamed = true;
+                } catch (e4) {
+                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ error: 'Streaming unavailable — all backends failed' })}\n\n`));
+                }
+              }
             }
           }
-          // Send usage after stream completes
-          await incrementRateLimit(user.id, rl.bucket, sb);
+          // Only count against quota if something was actually streamed
+          if (streamed) {
+            await incrementRateLimit(user.id, rl.bucket, sb);
+          }
           ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ usage: { today: rl.today + 1, limit: rl.limit } })}\n\n`));
           ctrl.close();
         },

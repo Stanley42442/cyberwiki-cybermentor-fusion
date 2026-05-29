@@ -118,11 +118,11 @@ interface ExamResult  {
 }
 
 const MODES: { id: Mode; label: string; emoji: string }[] = [
-  { id: 'learn',    label: 'Learn',    emoji: '📖' },
-  { id: 'quiz',     label: 'Quiz',     emoji: '❓' },
-  { id: 'exam',     label: 'Exam',     emoji: '📝' },
-  { id: 'lab',      label: 'Lab',      emoji: '🧪' },
-  { id: 'scenario', label: 'Scenario', emoji: '🏢' },
+  { id: 'learn',    label: 'LEARN',    emoji: '📖' },
+  { id: 'quiz',     label: 'QUIZ',     emoji: '❓' },
+  { id: 'lab',      label: 'LAB',      emoji: '🧪' },
+  { id: 'scenario', label: 'SCENARIO', emoji: '🏢' },
+  { id: 'exam',     label: 'EXAM',     emoji: '📝' },
 ];
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -785,8 +785,12 @@ export default function CourseTutorPage() {
         <aside className={`fixed md:relative top-0 left-0 bottom-0 w-72 z-30 md:z-auto bg-sidebar border-r border-border flex flex-col overflow-hidden transition-transform duration-250 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-border flex-shrink-0">
             <div>
-              <div className="font-mono text-xs text-primary tracking-widest">COURSE TUTOR</div>
-              <div className="text-xs text-muted-foreground mt-0.5">Select course &amp; topic</div>
+              <div className="font-mono text-[11px] text-primary tracking-widest uppercase">CyberWiki · UNIPORT</div>
+              {activeCourse ? (
+                <div className="text-xs text-muted-foreground mt-0.5 truncate">{activeCourse.code} — {activeCourse.title}</div>
+              ) : (
+                <div className="text-xs text-muted-foreground mt-0.5">Select a course to begin</div>
+              )}
             </div>
             <button onClick={() => setSidebarOpen(false)} className="md:hidden p-1.5 rounded-lg hover:bg-secondary text-muted-foreground">
               <X className="h-4 w-4" />
@@ -834,20 +838,31 @@ export default function CourseTutorPage() {
                                 <p className="text-xs text-muted-foreground">No topics yet.</p>
                                 <p className="text-[11px] text-muted-foreground/60 mt-0.5">Topics appear after contributions are approved.</p>
                               </div>
-                            ) : topics.map(topic => {
-                              const isActive = activeTopic?.slug === topic.slug && activeCourseId === course.id;
-                              return (
-                                <button
-                                  key={topic.slug}
-                                  ref={el => { topicBtnRefs.current[topic.id] = el; }}
-                                  onClick={() => selectTopic(course.id, topic)}
-                                  className={`w-full flex items-center gap-2 pl-8 pr-4 py-2 text-left transition-colors min-h-[36px] relative ${isActive ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-secondary/40 hover:text-foreground'}`}
-                                >
-                                  {isActive && <span className="absolute left-0 top-0 bottom-0 w-0.5 bg-primary" />}
-                                  <span className="text-xs flex-1 truncate">{topic.name}</span>
-                                </button>
-                              );
-                            })}
+                            ) : (
+                              <>
+                                <div className="flex items-center justify-between px-4 pt-2 pb-1">
+                                  <span className="text-[9px] font-mono tracking-widest text-muted-foreground/50 uppercase">Topics</span>
+                                  <span className="text-[9px] font-mono text-primary/70">
+                                    {(() => { const idx = topics.findIndex(t => t.slug === activeTopic?.slug && activeCourseId === course.id); return idx >= 0 ? `${idx + 1} / ${topics.length}` : `0 / ${topics.length}`; })()}
+                                  </span>
+                                </div>
+                                {topics.map(topic => {
+                                  const isActive = activeTopic?.slug === topic.slug && activeCourseId === course.id;
+                                  return (
+                                    <button
+                                      key={topic.slug}
+                                      ref={el => { topicBtnRefs.current[topic.id] = el; }}
+                                      onClick={() => selectTopic(course.id, topic)}
+                                      className={`w-full flex items-center gap-2.5 pl-5 pr-4 py-2 text-left transition-colors min-h-[34px] relative ${isActive ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-secondary/40 hover:text-foreground'}`}
+                                    >
+                                      {/* Dot indicator */}
+                                      <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 transition-colors ${isActive ? 'bg-primary' : 'bg-muted-foreground/30'}`} />
+                                      <span className="text-xs flex-1 truncate">{topic.name}</span>
+                                    </button>
+                                  );
+                                })}
+                              </>
+                            )}
                           </div>
                         )}
                       </div>
@@ -888,8 +903,14 @@ export default function CourseTutorPage() {
               )}
             </div>
             <div className="flex items-center gap-2">
+              {/* Today's usage counter — matches mockup "Today 3 / 20" */}
+              {aiUsage && (
+                <span className="text-[11px] font-mono text-muted-foreground border border-border px-2.5 py-1 rounded-full">
+                  Today <span className="text-primary font-semibold">{aiUsage.today}</span> / {aiUsage.limit}
+                </span>
+              )}
               {condensedCount > 0 && (
-                <span className="text-xs font-mono text-muted-foreground border border-border px-2 py-1 rounded-lg">📦 {condensedCount} condensed</span>
+                <span className="text-xs font-mono text-muted-foreground border border-border px-2 py-1 rounded-lg">📦 {condensedCount}</span>
               )}
               {(started || visibleMessages.length > 0) && mode !== 'quiz' && mode !== 'exam' && (
                 <button onClick={clearChat} className="p-1.5 rounded text-muted-foreground hover:text-primary transition-colors" title="Clear chat">
@@ -899,16 +920,15 @@ export default function CourseTutorPage() {
             </div>
           </div>
 
-          {/* Mode bar */}
           {activeTopic && (
-            <div className="flex items-center gap-2 px-3 py-2 border-b border-border flex-shrink-0 overflow-x-auto">
+            <div className="flex items-center gap-1.5 px-3 py-2 border-b border-border flex-shrink-0 overflow-x-auto">
               {MODES.map(m => (
                 <button
                   key={m.id}
                   onClick={() => switchMode(m.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-all flex-shrink-0 min-h-[36px] ${mode === m.id ? 'bg-primary/15 border border-primary/40 text-primary' : 'border border-border text-muted-foreground hover:text-foreground'}`}
+                  className={`px-4 py-1 rounded-full text-[11px] font-mono font-semibold tracking-widest uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-primary text-primary-foreground shadow-sm' : 'border border-border text-muted-foreground hover:border-primary/40 hover:text-foreground'}`}
                 >
-                  <span>{m.emoji}</span> {m.label}
+                  {m.label}
                 </button>
               ))}
             </div>
@@ -1169,29 +1189,40 @@ export default function CourseTutorPage() {
                     </div>
                   )}
                   {visibleMessages.map((m, i) => (
-                    <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                      <div className={`max-w-[85%] rounded-2xl px-4 py-3 ${m.role === 'user' ? 'bg-primary text-primary-foreground rounded-tr-sm' : 'bg-secondary text-secondary-foreground rounded-tl-sm border border-border'}`}>
-                        {m.role === 'assistant'
-                          ? <SafeMarkdown content={m.content} />
-                          : <p className="text-sm whitespace-pre-wrap">{m.content}</p>}
-                      </div>
+                    <div key={i} className={`flex gap-3 min-w-0 ${m.role === 'user' ? 'flex-row-reverse' : 'flex-row'}`}>
+                      {/* Avatar badge */}
+                      {m.role === 'assistant' ? (
+                        <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
+                      ) : (
+                        <div className="w-7 h-7 rounded-lg bg-secondary border border-border flex items-center justify-center text-[11px] font-mono font-semibold text-muted-foreground flex-shrink-0 mt-0.5">
+                          {user?.display_name?.charAt(0).toUpperCase() ?? 'U'}
+                        </div>
+                      )}
+                      {/* Message content */}
+                      {m.role === 'assistant' ? (
+                        <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
+                          <SafeMarkdown content={m.content} />
+                        </div>
+                      ) : (
+                        <div className="min-w-0 max-w-[85%] rounded-2xl rounded-tr-sm px-4 py-3 text-sm leading-7 break-words" style={{ background: 'hsl(192 100% 50% / 0.07)', border: '1px solid hsl(192 100% 50% / 0.2)', color: 'hsl(192 100% 80%)' }}>
+                          <p className="whitespace-pre-wrap">{m.content}</p>
+                        </div>
+                      )}
                     </div>
                   ))}
                   {streamingContent !== null && (
-                    <div className="flex justify-start">
-                      <div className="bg-secondary border border-border rounded-2xl rounded-tl-sm px-4 py-3 max-w-[85%]">
+                    <div className="flex gap-3 flex-row min-w-0">
+                      <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
+                      <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
                         <SafeMarkdown content={streamingContent + '\u258c'} />
                       </div>
                     </div>
                   )}
                   {streamingContent === null && (loading || summarising) && (
-                    <div className="flex justify-start">
-                      <div className="bg-secondary border border-border rounded-2xl rounded-tl-sm px-4 py-3">
-                        <div className="flex gap-1">
-                          {[0, 1, 2].map(i => (
-                            <div key={i} className="w-2 h-2 rounded-full bg-primary animate-bounce" style={{ animationDelay: `${i * 0.15}s` }} />
-                          ))}
-                        </div>
+                    <div className="flex gap-3 flex-row min-w-0">
+                      <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
+                      <div className="flex items-center gap-1 py-1">
+                        <span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" />
                       </div>
                     </div>
                   )}
@@ -1225,7 +1256,7 @@ export default function CourseTutorPage() {
                         t.style.height = `${Math.min(t.scrollHeight, 120)}px`;
                       }}
                       onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
-                      placeholder={mode === 'lab' ? 'Paste terminal output…' : mode === 'scenario' ? 'Your analysis or decision…' : `Ask about ${activeTopic?.name}…`}
+                      placeholder={mode === 'lab' ? 'Paste terminal output or ask about the lab…' : mode === 'scenario' ? 'Your analysis or decision…' : 'Ask a question or respond to the Logic Check…'}
                       className="flex-1 bg-background border border-border rounded-xl px-4 py-3 text-sm resize-none min-h-[46px] max-h-[120px] focus:outline-none focus:border-primary/50 transition-colors"
                     />
                     <button

@@ -198,7 +198,9 @@
 
   /* ── AI chat bubbles ──────────────────────────────────────────────────── */
   .tutor-bubble-ai {
-    @apply bg-card border border-border rounded-xl rounded-tl-sm p-4 text-sm leading-7;
+    @apply rounded-xl rounded-tl-sm p-4 text-sm leading-7;
+    background: hsl(220 58% 9% / 0.4);
+    border: 1px solid hsl(220 45% 18% / 0.6);
     color: hsl(210 20% 82%);
     /* Prevent code / long URLs blowing out mobile width */
     overflow-wrap: break-word;
