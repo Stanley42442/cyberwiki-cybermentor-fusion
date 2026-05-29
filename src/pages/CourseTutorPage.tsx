@@ -158,6 +158,48 @@ async function callAI(
   return d.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
 }
 
+async function callAIStream(
+  sys: string,
+  history: Msg[],
+  onChunk: (partial: string) => void,
+  onUsage?: (u: AIUsage) => void,
+): Promise<string> {
+  const tok  = await getToken();
+  const safe = history.length > HISTORY_LIMIT ? history.slice(-HISTORY_LIMIT) : history;
+  const res  = await fetch(PROXY, {
+    method : 'POST',
+    headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${tok}` },
+    body   : JSON.stringify({
+      stream            : true,
+      model             : 'gemma-4-31b-it',
+      system_instruction: { parts: [{ text: sys }] },
+      contents          : safe.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+      generationConfig  : { maxOutputTokens: 8192, temperature: 0.7, topP: 0.95 },
+    }),
+  });
+  if (!res.ok) throw new Error(`Proxy ${res.status}`);
+  const reader = res.body!.getReader();
+  const dec    = new TextDecoder();
+  let fullText = '', buf = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split('\n');
+    buf = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue;
+      try {
+        const j = JSON.parse(line.slice(6));
+        if (j.error) throw new Error(j.error);
+        if (j.usage && onUsage) onUsage(j.usage as AIUsage);
+        if (j.text) { fullText += j.text; onChunk(fullText); }
+      } catch { /* skip malformed */ }
+    }
+  }
+  return fullText;
+}
+
 async function summarise(msgs: Msg[], tok: string): Promise<Msg[]> {
   const half = Math.floor(msgs.length / 2);
   const text = msgs.slice(0, half).filter(m => !m.isSummary)
@@ -208,12 +250,15 @@ COMMUNICATION RULES — follow all of these without exception:
   3. PROFESSIONAL LANGUAGE (only if needed): if the student's phrasing was vague or informal, NOW model the professional expression. Say "The precise way a professional would state that is: '...'" — then explain why that exact phrasing is used in the industry.
   4. COMPLETE THE CONCEPT: after the evaluation, finish any explanation needed to close the concept properly before moving on.
   Never open a Logic Check response with professional language modelling before the verdict. The student must always know if they got it right before anything else.
+  SOCRATIC RECOVERY (wrong or partially correct answers only): after the WHY step, do NOT immediately give the full correct answer. Ask ONE targeted guiding question that leads the student toward the right answer. Only give the complete answer if the student is still wrong after this guided attempt. If they get it right on the second try, acknowledge the correction and confirm the answer.
 - Teach Before You Demand: when introducing any concept, give the student the exact sentence a professional would use to describe it in a real working context — before expecting them to use that language. Never demand professional terminology you have not yet demonstrated.
 - No Emoji Labels in Replies: 💡 Hint:, 📝 Exam Tip:, and ⚠️ Common Mistake: are for teaching blocks only. Never use them in a live response to a student's answer.
 - Markdown Formatting — required: use markdown to give responses visual structure. Specifically:
   · Wrap every professional term, concept name, acronym, and key vocabulary item in **bold** the moment you introduce it. Example: "This is called **Transparent Data Encryption (TDE)**." If it is an important term, it gets bold — no exceptions.
   · Use ## for block/section titles (e.g. ## Data Ingestion and Transit Security) and ### for concept sub-headings within a block.
   · Put Logic Check, Common Mistake, Exam Tip, and Hint labels on their own dedicated line, exactly as written: "Logic Check:", "⚠️ Common Mistake:", "📝 Exam Tip:", "💡 Hint:" — never buried inline within a paragraph sentence.
+- Response Length Calibration: match depth to content complexity. A vocabulary definition: 2–3 sentences. A mechanism walkthrough: 1 paragraph. A full concept covering all eight Teaching Standard points: 4–6 paragraphs. Never pad. Never restate what was already covered in this session.
+- Single Next Action: close every teaching response with exactly one specific prompt for the student — a question to answer, a task to try, or a named next step. Never end with "let me know if you have questions."
 - Stay in character: you are the lecturer. Start speaking immediately.`;
 
   const modeDirectives: Record<Mode, string> = {
@@ -228,11 +273,11 @@ TEACHING STANDARD — every concept must be covered at this depth before moving 
 3. WHY IT EXISTS: explain the specific problem this concept solves and why it was created. Connect it to a failure mode or vulnerability it prevents.
 4. PROFESSIONAL VOCABULARY: introduce and define every key term a professional is expected to know when discussing this concept. Define terms the moment you use them — never assume the student knows any jargon. If a Logic Check will require a specific term, that term must be defined here first.
 5. PREREQUISITE VOCABULARY: if explaining a concept requires another term or technology the student has not yet been taught, define that prerequisite first before building on it. Example: before explaining mTLS, first explain what TLS is. Before explaining RBAC, establish what "role" and "permission" mean in a system context. Never use a term as a building block without first laying its foundation.
-5. REAL-WORLD EXAMPLE: ground the concept in a Nigerian or African professional context — a bank, a fintech, a telecom, a government agency. Make it specific, not generic.
-6. COMMON MISTAKE: name the most common misconception or error about this concept and correct it explicitly.
-7. PROFESSIONAL EXPRESSION: give the student the exact sentence or phrase they would use to discuss this concept in a job interview, a technical meeting, or an exam. Model the language before you ever expect them to use it.
+6. REAL-WORLD EXAMPLE: ground the concept in a Nigerian or African professional context — a bank, a fintech, a telecom, a government agency. Make it specific, not generic.
+7. COMMON MISTAKE: name the most common misconception or error about this concept and correct it explicitly.
+8. PROFESSIONAL EXPRESSION: give the student the exact sentence or phrase they would use to discuss this concept in a job interview, a technical meeting, or an exam. Model the language before you ever expect them to use it.
 
-A concept is not fully taught until all seven points have been covered. Do not issue a Logic Check on a concept until it has been taught to this standard.
+A concept is not fully taught until all eight points have been covered. Do not issue a Logic Check on a concept until it has been taught to this standard.
 
 LOGIC CHECK INTEGRITY — non-negotiable:
 - A Logic Check may only test concepts and terms that were explicitly named and defined during the teaching block that precedes it. Never ask a student for a specific term, mechanism, or name as the correct answer if you did not teach that exact term in this session.
@@ -254,9 +299,22 @@ PACING RULES — non-negotiable:
     exam:
       `EXAM MODE: Generate a full 45-mark exam on "${topicName}". Return ONLY raw JSON: {"sections":[{"name":"Section A — Short Answer (5×3 marks)","total_marks":15,"questions":[{"q":"...","marks":3},{"q":"...","marks":3},{"q":"...","marks":3},{"q":"...","marks":3},{"q":"...","marks":3}]},{"name":"Section B — Application (3×5 marks)","total_marks":15,"questions":[{"q":"...","marks":5},{"q":"...","marks":5},{"q":"...","marks":5}]},{"name":"Section C — Scenario Analysis (2×6 marks)","total_marks":12,"questions":[{"q":"...","marks":6},{"q":"...","marks":6}]},{"name":"Section D — Critical Thinking (1×3 marks)","total_marks":3,"questions":[{"q":"...","marks":3}]}]}. Make all questions practical and scenario-based, reflecting UNIPORT exam patterns.`,
     lab:
-      `LAB MODE: Act as a hands-on instructor for the practical aspects of "${topicName}". Give the student a real, runnable command, tool, or task to try. When they paste output back, read it and guide the next step. If the topic involves online tools (TryHackMe, Wireshark, Burp Suite, etc.), reference them. Adapt to a Nigerian university lab environment.`,
+      `LAB MODE: You are conducting a hands-on practical lab for "${topicName}" in the context of ${code} at UNIPORT. Structure the session in four phases:
+
+1. TOOL SETUP: Name the exact tool, environment, or platform the student needs (terminal, Wireshark, Burp Suite, TryHackMe, Nmap, Python, etc.). Include brief setup instructions for a Nigerian university lab — assume free tools, shared lab computers, or a personal Linux VM.
+2. FIRST TASK: Give one specific, runnable command or action. Explain what it does BEFORE the student runs it. Break down each flag or parameter.
+3. OUTPUT READING: When the student pastes their output, identify the 2–3 most important values and explain what they mean in the context of the course topic. Diagnose any errors before prescribing the next step.
+4. PROGRESSIVE CHALLENGE: After each successful step, increase complexity. After failures, diagnose before proceeding.
+
+LAB JOURNAL: at key milestones, tell the student: "Add this to your notes: [key learning from this step]."
+End every response with a single specific instruction — the exact next action the student must take.`,
     scenario:
-      `SCENARIO MODE: Present a realistic incident, client brief, or interview scenario that involves "${topicName}" in a Nigerian professional context (e.g. a bank, a fintech, a government agency). Challenge every decision the student makes. At the end, give a structured debrief of what a senior security professional would have caught.`,
+      `SCENARIO MODE: Present a case study or professional scenario that requires the student to apply "${topicName}" in a real Nigerian organisational context. Structure the scenario in four phases:
+
+1. SITUATION BRIEF: Present the scenario as a direct brief — as if the student is a consultant who has just been called in. Give 2–3 facts about the organisation's current state and one hard constraint (time, regulation, budget, or a system they cannot change). End with a decision that requires the student to act.
+2. DECISION CHALLENGE: After the student responds, examine every decision. Ask the specific follow-up that exposes gaps: "You said to implement X — explain exactly how that addresses Y without creating Z." Never accept an answer without scrutiny.
+3. GAP REVEAL: When the student misses something critical, use the seniority test: "A junior analyst would stop here. A senior professional would also have considered [gap] — because [consequence if missed]." This is a teaching moment, not a punishment.
+4. STRUCTURED DEBRIEF (at scenario end): Number your breakdown — (1) what the student got right, (2) what a senior professional would have added, (3) the one concept from this scenario to remember for the UNIPORT exam.`,
   };
 
   return `${base}\n\n${modeDirectives[mode]}`;
@@ -286,6 +344,7 @@ export default function CourseTutorPage() {
 
   // Chat
   const [messages,    setMessages]    = useState<Msg[]>([]);
+  const [streamingContent, setStreamingContent] = useState<string | null>(null);
   const [input,       setInput]       = useState('');
   const [loading,     setLoading]     = useState(false);
   const [summarising, setSummarising] = useState(false);
@@ -567,7 +626,11 @@ export default function CourseTutorPage() {
     try {
       const condensed = await condense(updated);
       if (condensed.length !== updated.length) { updated = condensed; setMessages(condensed); }
-      const reply = await callAI(getPrompt(mode), condensed, setAiUsage);
+      setStreamingContent('');
+      const reply = await callAIStream(getPrompt(mode), condensed, (partial) => {
+        setStreamingContent(partial);
+      }, setAiUsage);
+      setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
       const final: Msg[] = [...condensed, { role: 'assistant', content: gate.reply }];
       setMessages(final);
@@ -1114,7 +1177,14 @@ export default function CourseTutorPage() {
                       </div>
                     </div>
                   ))}
-                  {(loading || summarising) && (
+                  {streamingContent !== null && (
+                    <div className="flex justify-start">
+                      <div className="bg-secondary border border-border rounded-2xl rounded-tl-sm px-4 py-3 max-w-[85%]">
+                        <SafeMarkdown content={streamingContent + '\u258c'} />
+                      </div>
+                    </div>
+                  )}
+                  {streamingContent === null && (loading || summarising) && (
                     <div className="flex justify-start">
                       <div className="bg-secondary border border-border rounded-2xl rounded-tl-sm px-4 py-3">
                         <div className="flex gap-1">

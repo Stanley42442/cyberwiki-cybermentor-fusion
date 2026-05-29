@@ -42,6 +42,7 @@ const DEFAULT_DAILY_LIMIT = 20;
 interface GeminiRequest {
   model?: string;
   task?: 'chat' | 'system';
+  stream?: boolean;
   system_instruction?: { parts: { text: string }[] };
   contents: { role: string; parts: { text: string }[] }[];
   generationConfig?: { maxOutputTokens?: number; temperature?: number; topP?: number };
@@ -205,6 +206,117 @@ async function callGroq(modelId: string, req: GeminiRequest): Promise<string> {
   return t;
 }
 
+// ── Streaming helpers ────────────────────────────────────────────────────────
+// callGeminiStream: Gemini with ?alt=sse returns standard SSE format
+async function callGeminiStream(
+  modelId: string,
+  req: GeminiRequest,
+  ctrl: ReadableStreamDefaultController<Uint8Array>,
+  enc: TextEncoder,
+): Promise<void> {
+  const keys = parseGeminiKeys();
+  if (!keys.length) throw new Error('GEMINI_API_KEYS not set');
+  const body: Record<string, unknown> = { contents: req.contents };
+  if (req.system_instruction) body.system_instruction = req.system_instruction;
+  if (req.generationConfig) body.generationConfig = req.generationConfig;
+  
+  for (const key of keys) {
+    try {
+      const r = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:streamGenerateContent?key=${key}&alt=sse`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      );
+      if (isRateLimit(r.status)) {
+        console.warn(`[proxy] ${modelId} rate-limited on key …${key.slice(-4)}`);
+        continue;
+      }
+      if (!r.ok) throw new Error(`Gemini/${modelId} HTTP ${r.status}: ${await r.text()}`);
+      
+      const reader = r.body!.getReader();
+      const dec    = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          try {
+            const j = JSON.parse(line.slice(6));
+            const parts = j.candidates?.[0]?.content?.parts;
+            if (parts?.length) {
+              const target = parts.find((p: Record<string, unknown>) => p.text && !p.thought) ?? parts[parts.length - 1];
+              const t = target?.text as string | undefined;
+              if (t) ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: t })}\n\n`));
+            }
+          } catch { /* skip malformed */ }
+        }
+      }
+      return;
+    } catch (e) {
+      if (isRateLimit((e as { status?: number })?.status ?? 0)) {
+        console.warn(`[proxy] ${modelId} rate-limit on key …${key.slice(-4)}, trying next`);
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw new Error(`Gemini/${modelId}: all ${keys.length} keys failed`);
+}
+
+// callGroqStream: Groq supports standard SSE streaming (OpenAI-compat format)
+async function callGroqStream(
+  modelId: string,
+  req: GeminiRequest,
+  ctrl: ReadableStreamDefaultController<Uint8Array>,
+  enc: TextEncoder,
+): Promise<void> {
+  const key = Deno.env.get('GROQ_API_KEY');
+  if (!key) throw new Error('GROQ_API_KEY not set');
+  const sys  = req.system_instruction?.parts?.map(p => p.text).join('\n') ?? '';
+  const msgs = [
+    ...(sys ? [{ role: 'system', content: sys }] : []),
+    ...req.contents.map(c => ({
+      role: c.role === 'model' ? 'assistant' : 'user',
+      content: c.parts.map(p => p.text).join(''),
+    })),
+  ];
+  const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model: modelId,
+      messages: msgs,
+      max_tokens: req.generationConfig?.maxOutputTokens ?? 8192,
+      temperature: req.generationConfig?.temperature ?? 0.9,
+      stream: true,
+    }),
+  });
+  if (!r.ok) throw new Error(`Groq/${modelId} HTTP ${r.status}: ${await r.text()}`);
+  const reader = r.body!.getReader();
+  const dec    = new TextDecoder();
+  let buf = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split('\n');
+    buf = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue;
+      const payload = line.slice(6).trim();
+      if (payload === '[DONE]') return;
+      try {
+        const j = JSON.parse(payload);
+        const chunk = j.choices?.[0]?.delta?.content;
+        if (chunk) ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: chunk })}\n\n`));
+      } catch { /* skip */ }
+    }
+  }
+}
+
 // ── Main handler ──────────────────────────────────────────────────────────────
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
@@ -264,6 +376,33 @@ Deno.serve(async (req) => {
         }),
         { headers: { ...cors, 'Content-Type': 'application/json' } }
       );
+
+    } else if (body.stream) {
+      // ── Streaming chat: Groq SSE → pipe straight to client ───────────────
+      // Rate limit already checked. Increment after first byte received.
+      const enc = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        async start(ctrl) {
+          try {
+            // Try Groq 70B streaming first (best free-tier quality for streaming)
+            await callGroqStream('llama-3.3-70b-versatile', body, ctrl, enc);
+          } catch (e1) {
+            try {
+              // Fallback: Groq 8B (fast, handles bursts)
+              await callGroqStream('llama-3.1-8b-instant', body, ctrl, enc);
+            } catch (e2) {
+              ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ error: 'Streaming unavailable' })}\n\n`));
+            }
+          }
+          // Send usage after stream completes
+          await incrementRateLimit(user.id, rl.bucket, sb);
+          ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ usage: { today: rl.today + 1, limit: rl.limit } })}\n\n`));
+          ctrl.close();
+        },
+      });
+      return new Response(stream, {
+        headers: { ...cors, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' },
+      });
 
     } else {
       // ── Chat: quality first, speed as fallback ────────────────────────────

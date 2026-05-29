@@ -1,56 +1,57 @@
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@300;400;500;600;700&family=Share+Tech+Mono&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
-  /* ── Dark mode (default) — cybersecurity platform, cyan/navy palette ── */
+  /* ── Dark mode (default) — UNIPORT CyberWiki: navy + gold + cybersecurity palette ── */
   :root {
-    --background: 217 62% 8%;
-    --foreground: 210 25% 90%;
-    --card: 217 55% 11%;
-    --card-foreground: 210 25% 90%;
-    --popover: 217 55% 11%;
-    --popover-foreground: 210 25% 90%;
-    --primary: 192 100% 50%;
-    --primary-foreground: 217 62% 6%;
-    --secondary: 217 50% 15%;
-    --secondary-foreground: 210 20% 80%;
-    --muted: 217 50% 13%;
-    --muted-foreground: 215 20% 50%;
-    --accent: 192 100% 50%;
-    --accent-foreground: 217 62% 6%;
+    --background: 220 65% 6%;
+    --foreground: 214 28% 88%;
+    --card: 220 58% 9%;
+    --card-foreground: 214 28% 88%;
+    --popover: 220 58% 9%;
+    --popover-foreground: 214 28% 88%;
+    --primary: 220 92% 58%;
+    --primary-foreground: 220 65% 6%;
+    --secondary: 220 50% 14%;
+    --secondary-foreground: 214 22% 78%;
+    --muted: 220 50% 12%;
+    --muted-foreground: 218 22% 48%;
+    --accent: 220 92% 58%;
+    --accent-foreground: 220 65% 6%;
     --destructive: 0 84% 60%;
     --destructive-foreground: 210 40% 98%;
-    --border: 217 45% 18%;
-    --input: 217 45% 18%;
-    --ring: 192 100% 50%;
+    --border: 220 45% 16%;
+    --input: 220 45% 16%;
+    --ring: 220 92% 58%;
     --radius: 0.75rem;
-    --cyber-glow: 192 100% 50%;
+    --gold: 40 90% 52%;
+    --gold-foreground: 220 65% 6%;
     --cyan: 192 100% 50%;
 
     /* Sidebar */
-    --sidebar-background: 217 62% 6%;
-    --sidebar-foreground: 210 25% 90%;
-    --sidebar-primary: 192 100% 50%;
-    --sidebar-primary-foreground: 217 62% 6%;
-    --sidebar-accent: 217 50% 13%;
-    --sidebar-accent-foreground: 210 25% 90%;
-    --sidebar-border: 217 50% 15%;
-    --sidebar-ring: 192 100% 50%;
+    --sidebar-background: 220 65% 5%;
+    --sidebar-foreground: 214 28% 88%;
+    --sidebar-primary: 220 92% 58%;
+    --sidebar-primary-foreground: 220 65% 6%;
+    --sidebar-accent: 220 50% 12%;
+    --sidebar-accent-foreground: 214 28% 88%;
+    --sidebar-border: 220 45% 14%;
+    --sidebar-ring: 220 92% 58%;
 
     /* ── Study note heading palette (dark mode) ── */
-    --md-h1-color: 192 100% 65%;
-    --md-h1-bar: 192 100% 50%;
-    --md-h2-color: 165 80% 55%;
-    --md-h2-border: 165 80% 40%;
-    --md-h3-color: 210 100% 72%;
-    --md-h3-dot: 210 100% 65%;
+    --md-h1-color: 220 92% 70%;
+    --md-h1-bar: 220 92% 58%;
+    --md-h2-color: 192 100% 60%;
+    --md-h2-border: 192 100% 50%;
+    --md-h3-color: 40 90% 62%;
+    --md-h3-dot: 40 90% 52%;
     --md-h4-color: 280 60% 72%;
-    --md-strong-color: 192 100% 75%;
-    --md-code-bg: 217 50% 14%;
-    --md-code-color: 165 80% 60%;
+    --md-strong-color: 192 100% 68%;
+    --md-code-bg: 220 50% 12%;
+    --md-code-color: 192 100% 62%;
     --md-table-header-bg: 192 100% 50% / 0.12;
     --md-table-row-alt: 217 50% 13% / 0.6;
     --md-table-border: 217 45% 22%;
