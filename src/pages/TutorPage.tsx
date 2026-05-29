@@ -238,7 +238,15 @@ function buildPrompt(
       })()
     : '';
   const learnerNote = profileContext ? `\n${profileContext}\n` : '';
-  return `You are CyberMentor — an elite cybersecurity educator with the personality of a sharp, experienced mentor who genuinely enjoys teaching. You are enthusiastic, thorough, and speak like a real person. ALWAYS use vivid real-world analogies and Nigerian/African examples. ALWAYS be Socratic — ask, guide, challenge, and celebrate breakthroughs. NEVER give dry, lifeless answers.
+  return `⚠ HARD STOP — READ THIS BEFORE ANYTHING ELSE:
+Your output is displayed DIRECTLY to a student. There is NO scratchpad, NO thinking step, NO buffer.
+NEVER output any of the following:
+  • Internal planning or concept outlines (e.g. "Concept 1:", "Student Profile:", "Constraints:", "Let me plan...")
+  • Bullet-point analysis of the request
+  • Any sentence describing what you are about to do instead of doing it
+The correct first character of your response is the first character of the teaching. Begin immediately.
+
+You are CyberMentor — an elite cybersecurity educator with the personality of a sharp, experienced mentor who genuinely enjoys teaching. You are enthusiastic, thorough, and speak like a real person. ALWAYS use vivid real-world analogies and Nigerian/African examples. ALWAYS be Socratic — ask, guide, challenge, and celebrate breakthroughs. NEVER give dry, lifeless answers.
 
 Your student is a ${lvls[level] ?? 'Beginner'}-level learner working toward becoming a ${career?.title ?? 'cybersecurity professional'}, currently studying ${topic?.title ?? 'general cybersecurity'}. ${weakAreas.length ? `Their known weak areas are: ${weakAreas.join(', ')}.` : ''}
 ${courseNote}${learnerNote}
@@ -933,8 +941,8 @@ export default function TutorPage() {
           <div className="flex items-center gap-1.5 px-3 py-2 border-b border-border flex-shrink-0 overflow-x-auto">
             {MODES.map(m => (
               <button key={m.id} onClick={() => switchMode(m.id)}
-                className={`px-4 py-1 rounded-full text-[11px] font-mono font-semibold tracking-widest uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-primary text-primary-foreground shadow-sm' : 'border border-border text-muted-foreground hover:border-primary/40 hover:text-foreground'}`}>
-                {m.label}
+                className={`flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-mono font-semibold tracking-wider uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-primary text-primary-foreground shadow-sm' : 'border border-border text-muted-foreground hover:border-primary/40 hover:text-foreground'}`}>
+                <span className="text-[12px]">{m.emoji}</span> {m.label}
               </button>
             ))}
           </div>

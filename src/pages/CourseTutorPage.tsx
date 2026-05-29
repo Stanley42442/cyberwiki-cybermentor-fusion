@@ -233,7 +233,18 @@ function buildPrompt(
   mode: Mode,
 ): string {
   const noteSection = studyNote ? `\n\nCOURSE STUDY MATERIAL:\n${studyNote.slice(0, 6000)}` : '';
-  const base = `You are an academic lecturer teaching the topic "${topicName}" within ${code} — ${title} at UNIPORT Nigeria.
+  const base = `⚠ HARD STOP — READ THIS BEFORE ANYTHING ELSE:
+Your output is displayed DIRECTLY to a student. There is NO scratchpad. There is NO thinking step. There is NO buffer.
+The moment you write a word, the student sees it.
+NEVER output any of the following — not even one character of it:
+  • Internal planning (e.g. "Concept 1:", "Student Profile:", "Constraints:", "Let me plan...")
+  • Bullet-point analysis of the request before responding
+  • Structured notes about what you are going to cover
+  • Any sentence that describes what you are about to do instead of doing it
+If you find yourself writing role analysis, concept outlines, or constraint checklists — STOP IMMEDIATELY. Delete it. Begin the actual teaching content.
+The correct first character of your response is the first character of the teaching, NOT an analysis of how you will teach.
+
+You are an academic lecturer teaching the topic "${topicName}" within ${code} — ${title} at UNIPORT Nigeria.
 ${topicDesc ? `It covers: ${topicDesc}` : ''}
 ${profileCtx ? `\nStudent context: ${profileCtx}` : ''}${noteSection}
 
@@ -784,10 +795,13 @@ export default function CourseTutorPage() {
         {/* ── Sidebar ── */}
         <aside className={`fixed md:relative top-0 left-0 bottom-0 w-72 z-30 md:z-auto bg-sidebar border-r border-border flex flex-col overflow-hidden transition-transform duration-250 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-border flex-shrink-0">
-            <div>
-              <div className="font-mono text-[11px] text-primary tracking-widest uppercase">CyberWiki · UNIPORT</div>
+            <div className="min-w-0 flex-1 pr-2">
+              <div className="font-mono text-[10px] text-primary tracking-widest uppercase">CyberWiki · UNIPORT</div>
               {activeCourse ? (
-                <div className="text-xs text-muted-foreground mt-0.5 truncate">{activeCourse.code} — {activeCourse.title}</div>
+                <>
+                  <div className="font-mono text-[11px] text-gold font-semibold mt-0.5">{activeCourse.code}</div>
+                  <div className="text-[11px] text-muted-foreground truncate">{activeCourse.title}</div>
+                </>
               ) : (
                 <div className="text-xs text-muted-foreground mt-0.5">Select a course to begin</div>
               )}
@@ -821,7 +835,7 @@ export default function CourseTutorPage() {
                         >
                           <BookOpen className="w-3.5 h-3.5 flex-shrink-0 text-muted-foreground" />
                           <div className="flex-1 min-w-0">
-                            <div className="font-mono text-[11px] text-primary">{course.code}</div>
+                            <div className="font-mono text-[11px] text-gold font-semibold">{course.code}</div>
                             <div className="text-xs text-muted-foreground truncate">{course.title}</div>
                           </div>
                           <ChevronRight className={`w-3.5 h-3.5 text-muted-foreground transition-transform flex-shrink-0 ${isExp ? 'rotate-90' : ''}`} />
@@ -842,7 +856,7 @@ export default function CourseTutorPage() {
                               <>
                                 <div className="flex items-center justify-between px-4 pt-2 pb-1">
                                   <span className="text-[9px] font-mono tracking-widest text-muted-foreground/50 uppercase">Topics</span>
-                                  <span className="text-[9px] font-mono text-primary/70">
+                                  <span className="text-[9px] font-mono text-gold font-semibold">
                                     {(() => { const idx = topics.findIndex(t => t.slug === activeTopic?.slug && activeCourseId === course.id); return idx >= 0 ? `${idx + 1} / ${topics.length}` : `0 / ${topics.length}`; })()}
                                   </span>
                                 </div>
@@ -895,7 +909,7 @@ export default function CourseTutorPage() {
             <div className="flex-1 min-w-0">
               {activeTopic ? (
                 <>
-                  <div className="font-mono text-[11px] text-primary">{activeCourse?.code}</div>
+                  <div className="font-mono text-[11px] text-gold font-semibold">{activeCourse?.code}</div>
                   <div className="font-semibold text-sm text-foreground truncate">{activeTopic.name}</div>
                 </>
               ) : (
@@ -906,7 +920,7 @@ export default function CourseTutorPage() {
               {/* Today's usage counter — matches mockup "Today 3 / 20" */}
               {aiUsage && (
                 <span className="text-[11px] font-mono text-muted-foreground border border-border px-2.5 py-1 rounded-full">
-                  Today <span className="text-primary font-semibold">{aiUsage.today}</span> / {aiUsage.limit}
+                  Today <span className="text-gold font-bold">{aiUsage.today}</span> / {aiUsage.limit}
                 </span>
               )}
               {condensedCount > 0 && (
@@ -926,9 +940,9 @@ export default function CourseTutorPage() {
                 <button
                   key={m.id}
                   onClick={() => switchMode(m.id)}
-                  className={`px-4 py-1 rounded-full text-[11px] font-mono font-semibold tracking-widest uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-primary text-primary-foreground shadow-sm' : 'border border-border text-muted-foreground hover:border-primary/40 hover:text-foreground'}`}
+                  className={`flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-mono font-semibold tracking-wider uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-primary text-primary-foreground shadow-sm' : 'border border-border text-muted-foreground hover:border-primary/40 hover:text-foreground'}`}
                 >
-                  {m.label}
+                  <span className="text-[12px]">{m.emoji}</span> {m.label}
                 </button>
               ))}
             </div>
@@ -964,7 +978,7 @@ export default function CourseTutorPage() {
                   {mode === 'learn' ? '📖' : mode === 'lab' ? '🧪' : '🏢'}
                 </div>
                 <div>
-                  <div className="font-mono text-xs text-primary mb-1">{activeCourse?.code}</div>
+                  <div className="font-mono text-xs text-gold font-semibold mb-1">{activeCourse?.code}</div>
                   <h2 className="font-bold text-xl text-foreground mb-1">{activeTopic.name}</h2>
                   <p className="text-sm text-muted-foreground max-w-sm mx-auto">
                     {mode === 'learn'    && 'Guided teaching with depth, analogies, and real-world examples.'}
@@ -983,7 +997,7 @@ export default function CourseTutorPage() {
               <div className="flex-1 flex flex-col items-center justify-center py-16 gap-5 text-center">
                 <div className="text-4xl">❓</div>
                 <div>
-                  <div className="font-mono text-xs text-primary mb-1">{activeCourse?.code}</div>
+                  <div className="font-mono text-xs text-gold font-semibold mb-1">{activeCourse?.code}</div>
                   <h2 className="font-bold text-xl text-foreground mb-1">{activeTopic.name}</h2>
                   <p className="text-sm text-muted-foreground max-w-sm mx-auto">10 multiple-choice questions. Answer all, then submit at once for AI grading.</p>
                 </div>
@@ -998,7 +1012,7 @@ export default function CourseTutorPage() {
               <div className="flex-1 flex flex-col items-center justify-center py-16 gap-5 text-center">
                 <div className="text-4xl">📝</div>
                 <div>
-                  <div className="font-mono text-xs text-primary mb-1">{activeCourse?.code}</div>
+                  <div className="font-mono text-xs text-gold font-semibold mb-1">{activeCourse?.code}</div>
                   <h2 className="font-bold text-xl text-foreground mb-1">{activeTopic.name}</h2>
                   <p className="text-sm text-muted-foreground max-w-sm mx-auto">45-mark exam. 45-minute timer. AI marks and gives feedback per section.</p>
                 </div>
@@ -1066,7 +1080,7 @@ export default function CourseTutorPage() {
             {mode === 'quiz' && quizPhase === 'done' && quizResult && (
               <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
                 <div className="card-cyber p-8 text-center">
-                  <div className="font-mono text-6xl font-bold text-primary mb-2">{quizResult.score}/{quizQs.length}</div>
+                  <div className="font-mono text-6xl font-bold text-gold mb-2">{quizResult.score}/{quizQs.length}</div>
                   <div className="text-muted-foreground text-sm">{quizResult.score >= 8 ? '🔥 Excellent!' : quizResult.score >= 6 ? '✅ Good work' : '💡 Keep practising'}</div>
                 </div>
                 {quizResult.overall_feedback && (
@@ -1147,8 +1161,8 @@ export default function CourseTutorPage() {
             {mode === 'exam' && examPhase === 'done' && examResult && (
               <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
                 <div className="card-cyber p-8 text-center">
-                  <div className="font-mono text-7xl font-bold text-primary mb-1">{examResult.grade}</div>
-                  <div className="font-mono text-2xl text-primary/70">{examResult.score}/45</div>
+                  <div className="font-mono text-7xl font-bold text-gold mb-1">{examResult.grade}</div>
+                  <div className="font-mono text-2xl text-gold/70">{examResult.score}/45</div>
                 </div>
                 {examResult.overall_feedback && (
                   <div className="card-cyber p-4 text-sm text-foreground leading-7">{examResult.overall_feedback}</div>
