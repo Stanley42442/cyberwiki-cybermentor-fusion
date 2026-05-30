@@ -75,7 +75,19 @@ function CalloutCard({ type, body }: { type: string; body: string }) {
   );
 }
 
-// ── Callout preprocessor ──────────────────────────────────────────────────────
+// Emit a callout block, prefixing EVERY line with '>' so that multi-paragraph
+// bodies (Logic Check scenarios that span several paragraphs) stay inside the
+// blockquote and are not ejected as plain text by the markdown parser.
+function emitCalloutBlock(type: string, body: string): string {
+  const firstLine = body.split('\n')[0] ?? '';
+  const restLines = body.split('\n').slice(1);
+  const lines: string[] = [`> [CALLOUT:${type}] ${firstLine}`];
+  for (const line of restLines) {
+    // Blank lines inside the blockquote must still carry '>' to stay inside
+    lines.push(line.trim() === '' ? '>' : `> ${line}`);
+  }
+  return lines.join('\n');
+}
 // Converts ALL callout signals in the raw AI text into `> [CALLOUT:type] body`
 // blockquote lines that the blockquote renderer then splits and styles.
 //
@@ -124,8 +136,16 @@ function matchCalloutPattern(line: string): PatternEntry | undefined {
 function stripCalloutTrigger(text: string, patterns: PatternEntry[]): string {
   let out = text;
   for (const { pattern } of patterns) out = out.replace(pattern, '').trim();
-  // Also strip bold wrappers that might wrap the trigger
+  // Strip bold wrappers that might wrap the trigger keyword
   out = out.replace(/^\*{1,3}[^*]+\*{1,3}\s*:?\s*/, '').trim();
+  // Strip connector phrases left behind after the trigger keyword is removed.
+  // e.g. "In a professional context" → strips → ", you would say:" → strips → body
+  out = out.replace(
+    /^[,\s]*(you\s+would\s+(say|express|state|describe|write|phrase)\s*(this\s*(as|professionally|in|to|is))?|this\s+(is|would\s+be)\s+(expressed|stated|said|described|phrased)\s*(as)?|is\s+to\s+say)[:\s,]*/i,
+    ''
+  ).trim();
+  // Finally strip any leading punctuation remnants (colon, comma, dash) left over
+  out = out.replace(/^[,:\-–—\s]+/, '').trim();
   return out;
 }
 
@@ -145,7 +165,7 @@ function preprocessCallouts(text: string): string {
       let body = (directTag[2] ?? '').trim();
       // Strip any emoji/keyword prefix that follows the tag
       body = stripCalloutTrigger(body, CALLOUT_PATTERNS);
-      out.push(`> [CALLOUT:${type}] ${body}`);
+      out.push(emitCalloutBlock(type, body));
       i++;
       continue;
     }
@@ -180,7 +200,7 @@ function preprocessCallouts(text: string): string {
       }
       let body = block.join('\n').trim();
       body = stripCalloutTrigger(body, CALLOUT_PATTERNS);
-      out.push(`> [CALLOUT:${patternEntry.type}] ${body}`);
+      out.push(emitCalloutBlock(patternEntry.type, body));
       continue;
     }
 
