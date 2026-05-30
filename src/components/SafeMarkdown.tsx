@@ -31,40 +31,77 @@ function preprocessLatex(text: string): string {
 }
 
 // ── Callout block preprocessor ───────────────────────────────────────────────
-// Detects AI output patterns and wraps them in blockquotes with a CALLOUT marker
-// so the blockquote renderer can style them as cards.
+// Handles TWO formats the AI may output:
+//   Format A (emoji-led):    "⚠️ Common Mistake: ..."
+//   Format B (tag-led):      "[CALLOUT:common-mistake] ⚠️ Common Mistake: ..."
+// Both get converted into a blockquote so the blockquote renderer styles them.
 const CALLOUT_PATTERNS: { pattern: RegExp; type: string }[] = [
-  { pattern: /^🔍?\s*Logic Check\s*:/i,     type: 'logic-check'    },
-  { pattern: /^⚠️\s*Common Mistake\s*:/i,    type: 'common-mistake' },
-  { pattern: /^📝\s*Exam Tip\s*:/i,          type: 'exam-tip'       },
-  { pattern: /^💡\s*Hint\s*:/i,              type: 'hint'           },
-  { pattern: /^✅\s*Correct/i,               type: 'correct'        },
-  { pattern: /^🔥/,                          type: 'excellent'      },
+  { pattern: /^🔍?\s*Logic\s*Check\s*:/i,           type: 'logic-check'            },
+  { pattern: /^⚠️?\s*Common\s*Mistake\s*:/i,         type: 'common-mistake'         },
+  { pattern: /^📝\s*Exam\s*Tip\s*:/i,                type: 'exam-tip'               },
+  { pattern: /^💡\s*Hint\s*:/i,                      type: 'hint'                   },
+  { pattern: /^✅\s*Correct/i,                       type: 'correct'                },
+  { pattern: /^🔥/,                                  type: 'excellent'              },
+  { pattern: /^Professional\s*(expression|way)/i,    type: 'professional-expression'},
 ];
+
+// Map explicit [CALLOUT:type] tag names the AI may emit to canonical types
+const TAG_TYPE_MAP: Record<string, string> = {
+  'common-mistake':          'common-mistake',
+  'logic-check':             'logic-check',
+  'exam-tip':                'exam-tip',
+  'hint':                    'hint',
+  'correct':                 'correct',
+  'excellent':               'excellent',
+  'professional-expression': 'professional-expression',
+};
 
 function preprocessCallouts(text: string): string {
   const lines = text.split('\n');
   const out: string[] = [];
   let i = 0;
+
   while (i < lines.length) {
     const line = lines[i];
-    const match = CALLOUT_PATTERNS.find(({ pattern }) => pattern.test(line.trim()));
-    if (match) {
+    const trimmed = line.trim();
+
+    // ── Format B: line starts with [CALLOUT:type] ─────────────────────────
+    const directTag = trimmed.match(/^\[CALLOUT:([^\]]+)\]\s*(.*)/s);
+    if (directTag) {
+      const rawType = directTag[1].trim();
+      const type = TAG_TYPE_MAP[rawType] ?? rawType;
+      // Strip any emoji label that follows the tag (e.g. "⚠️ Common Mistake:")
+      let body = directTag[2] ?? '';
+      for (const { pattern } of CALLOUT_PATTERNS) body = body.replace(pattern, '').trim();
+      out.push(`> [CALLOUT:${type}] ${body}`);
+      i++;
+      continue;
+    }
+
+    // ── Format A: line starts with an emoji / keyword ─────────────────────
+    const emojiMatch = CALLOUT_PATTERNS.find(({ pattern }) => pattern.test(trimmed));
+    if (emojiMatch) {
       const block: string[] = [line];
       i++;
+      // Absorb continuation lines (non-empty, not a new callout trigger)
       while (
         i < lines.length &&
         lines[i].trim() !== '' &&
-        !CALLOUT_PATTERNS.some(({ pattern }) => pattern.test(lines[i].trim()))
+        !CALLOUT_PATTERNS.some(({ pattern }) => pattern.test(lines[i].trim())) &&
+        !lines[i].trim().match(/^\[CALLOUT:/)
       ) {
         block.push(lines[i]);
         i++;
       }
-      out.push(`> [CALLOUT:${match.type}] ${block.join(' ')}`);
-    } else {
-      out.push(line);
-      i++;
+      // Strip the trigger prefix from the joined block
+      let body = block.join(' ');
+      for (const { pattern } of CALLOUT_PATTERNS) body = body.replace(pattern, '').trim();
+      out.push(`> [CALLOUT:${emojiMatch.type}] ${body}`);
+      continue;
     }
+
+    out.push(line);
+    i++;
   }
   return out.join('\n');
 }
@@ -74,13 +111,24 @@ function preprocess(text: string): string {
 }
 
 // ── Callout card styles ───────────────────────────────────────────────────────
-const CALLOUT_STYLES: Record<string, { border: string; bg: string; label: string; labelColor: string }> = {
-  'logic-check':    { border: 'border-cyan-400/60',    bg: 'bg-cyan-400/5',    label: '🔍 Logic Check',    labelColor: 'text-cyan-400'    },
-  'common-mistake': { border: 'border-amber-400/60',   bg: 'bg-amber-400/5',   label: '⚠️ Common Mistake', labelColor: 'text-amber-400'   },
-  'exam-tip':       { border: 'border-violet-400/60',  bg: 'bg-violet-400/5',  label: '📝 Exam Tip',        labelColor: 'text-violet-400'  },
-  'hint':           { border: 'border-sky-400/60',     bg: 'bg-sky-400/5',     label: '💡 Hint',            labelColor: 'text-sky-400'     },
-  'correct':        { border: 'border-emerald-400/60', bg: 'bg-emerald-400/5', label: '✅ Correct',          labelColor: 'text-emerald-400' },
-  'excellent':      { border: 'border-orange-400/60',  bg: 'bg-orange-400/5',  label: '🔥',                 labelColor: 'text-orange-400'  },
+// Colours match the mockup:
+//   logic-check            → blue
+//   common-mistake         → red
+//   professional-expression → gold / amber (italic)
+//   exam-tip               → violet
+//   correct / excellent    → green / orange
+const CALLOUT_STYLES: Record<string, {
+  border: string; bg: string;
+  label: string; labelColor: string;
+  italic?: boolean;
+}> = {
+  'logic-check':             { border: 'border-blue-500/60',   bg: 'bg-blue-500/5',   label: 'LOGIC CHECK',         labelColor: 'text-blue-400'  },
+  'common-mistake':          { border: 'border-red-500/60',    bg: 'bg-red-500/5',    label: '⚠ COMMON MISTAKE',    labelColor: 'text-red-400'   },
+  'professional-expression': { border: 'border-yellow-500/50', bg: 'bg-yellow-500/5', label: 'PROFESSIONAL EXPRESSION', labelColor: 'text-yellow-400', italic: true },
+  'exam-tip':                { border: 'border-violet-400/60', bg: 'bg-violet-400/5', label: '📝 EXAM TIP',          labelColor: 'text-violet-400'},
+  'hint':                    { border: 'border-sky-400/60',    bg: 'bg-sky-400/5',    label: '💡 HINT',              labelColor: 'text-sky-400'   },
+  'correct':                 { border: 'border-emerald-400/60',bg: 'bg-emerald-400/5',label: '✓ CORRECT',            labelColor: 'text-emerald-400'},
+  'excellent':               { border: 'border-orange-400/60', bg: 'bg-orange-400/5', label: '🔥 EXCELLENT',         labelColor: 'text-orange-400'},
 };
 
 // ── Helper: extract plain text from React children ────────────────────────────
@@ -118,31 +166,40 @@ const components: Components = {
     );
   },
   pre: ({ children }) => <>{children}</>,
+
   blockquote: ({ children }) => {
     const raw = extractText(children);
+
+    // ── Styled callout card ───────────────────────────────────────────────
     const calloutMatch = raw.match(/^\[CALLOUT:([^\]]+)\]\s*/);
     if (calloutMatch) {
       const type = calloutMatch[1];
       const style = CALLOUT_STYLES[type];
       if (style) {
-        let body = raw.replace(/^\[CALLOUT:[^\]]+\]\s*/, '');
-        for (const { pattern } of CALLOUT_PATTERNS) body = body.replace(pattern, '').trim();
+        const body = raw.replace(/^\[CALLOUT:[^\]]+\]\s*/, '').trim();
         return (
-          <div className={`my-3 rounded-lg border-l-4 ${style.border} ${style.bg} px-4 py-3`}>
-            <span className={`text-xs font-bold uppercase tracking-wide ${style.labelColor} block mb-1`}>
+          <div className={`my-4 rounded-r-lg border-l-4 ${style.border} ${style.bg} px-4 py-3`}>
+            <span className={`text-[10px] font-mono font-bold tracking-widest ${style.labelColor} block mb-2`}>
               {style.label}
             </span>
-            <p className="text-sm leading-relaxed text-foreground/90">{body}</p>
+            <p className={`text-sm leading-relaxed text-foreground/90 ${style.italic ? 'italic' : ''}`}>{body}</p>
           </div>
         );
       }
     }
+
+    // ── Default blockquote → gold professional-expression style ───────────
+    // Plain > blockquotes in AI output are almost always professional expressions
     return (
-      <blockquote className="border-l-2 border-primary/40 pl-4 my-3 text-muted-foreground italic text-sm">
-        {children}
+      <blockquote className="my-4 rounded-r-lg border-l-4 border-yellow-500/50 bg-yellow-500/5 px-4 py-3">
+        <span className="text-[10px] font-mono font-bold tracking-widest text-yellow-400 block mb-2">
+          PROFESSIONAL EXPRESSION
+        </span>
+        <p className="text-sm leading-relaxed text-foreground/90 italic">{extractText(children)}</p>
       </blockquote>
     );
   },
+
   hr: () => <hr className="border-border my-4" />,
   a: ({ href, children }) => (
     <a

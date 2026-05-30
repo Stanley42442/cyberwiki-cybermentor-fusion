@@ -940,7 +940,7 @@ export default function CourseTutorPage() {
                 <button
                   key={m.id}
                   onClick={() => switchMode(m.id)}
-                  className={`flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-mono font-semibold tracking-wider uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-primary text-primary-foreground shadow-sm' : 'border border-border text-muted-foreground hover:border-primary/40 hover:text-foreground'}`}
+                  className={`flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-mono font-semibold tracking-wider uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-gold text-black shadow-sm' : 'border border-border text-muted-foreground hover:border-gold/40 hover:text-foreground'}`}
                 >
                   <span className="text-[12px]">{m.emoji}</span> {m.label}
                 </button>

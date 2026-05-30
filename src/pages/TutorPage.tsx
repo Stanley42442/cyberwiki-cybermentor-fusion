@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/integrations/supabase/client';
 import Header from '@/components/Header';
 import { useLearnerProfile } from '@/lib/learner-profile';
+import SafeMarkdown from '@/components/SafeMarkdown';
 import {
   KB, RW_KB, CAREERS, DOMAINS, prepQuestions,
   type Career, type TopicItem,
@@ -941,7 +942,7 @@ export default function TutorPage() {
           <div className="flex items-center gap-1.5 px-3 py-2 border-b border-border flex-shrink-0 overflow-x-auto">
             {MODES.map(m => (
               <button key={m.id} onClick={() => switchMode(m.id)}
-                className={`flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-mono font-semibold tracking-wider uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-primary text-primary-foreground shadow-sm' : 'border border-border text-muted-foreground hover:border-primary/40 hover:text-foreground'}`}>
+                className={`flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-mono font-semibold tracking-wider uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-gold text-black shadow-sm' : 'border border-border text-muted-foreground hover:border-gold/40 hover:text-foreground'}`}>
                 <span className="text-[12px]">{m.emoji}</span> {m.label}
               </button>
             ))}
@@ -1084,13 +1085,23 @@ export default function TutorPage() {
                       <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm flex-shrink-0 ${m.role === 'assistant' ? 'bg-primary/15 border border-primary/25 text-primary' : 'bg-secondary border border-border text-muted-foreground text-xs font-mono'}`}>
                         {m.role === 'assistant' ? 'AI' : user?.display_name?.charAt(0).toUpperCase() ?? 'U'}
                       </div>
-                      <div className={`min-w-0 max-w-[85%] ${m.role === 'assistant' ? 'tutor-bubble-ai' : 'tutor-bubble-user'}`} dangerouslySetInnerHTML={{ __html: renderMD(m.content) }} />
+                      {m.role === 'assistant' ? (
+                        <div className="min-w-0 max-w-[85%] tutor-bubble-ai">
+                          <SafeMarkdown content={m.content} />
+                        </div>
+                      ) : (
+                        <div className="min-w-0 max-w-[85%] tutor-bubble-user">
+                          <p className="text-sm whitespace-pre-wrap">{m.content}</p>
+                        </div>
+                      )}
                     </div>
                   ))}
                   {streamingContent !== null && (
                     <div className="flex gap-3 flex-row min-w-0">
                       <div className="w-8 h-8 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-xs font-mono text-primary flex-shrink-0">AI</div>
-                      <div className="min-w-0 max-w-[85%] tutor-bubble-ai" dangerouslySetInnerHTML={{ __html: renderMD(streamingContent) + '<span class="inline-block w-[2px] h-[1em] bg-primary align-[-0.15em] ml-0.5 animate-pulse"></span>' }} />
+                      <div className="min-w-0 max-w-[85%] tutor-bubble-ai">
+                        <SafeMarkdown content={streamingContent + '\u258c'} />
+                      </div>
                     </div>
                   )}
                   {streamingContent === null && (loading || summarising) && <div className="flex gap-3"><div className="w-8 h-8 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-xs font-mono text-primary flex-shrink-0">AI</div><div className="tutor-bubble-ai flex items-center gap-1.5"><span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" /></div></div>}
