@@ -270,7 +270,13 @@ TEACHING STANDARD — every concept must be covered at this depth before moving 
 5. PREREQUISITE VOCABULARY: if explaining a concept requires another term or technology the student has not yet been taught, define that prerequisite first before building on it. Example: before explaining mTLS, first explain what TLS is. Before explaining RBAC, establish what "role" and "permission" mean in a system context. Never use a term as a building block without first laying its foundation.
 6. REAL-WORLD EXAMPLE: ground the concept in a Nigerian or African professional context — a bank, a fintech, a telecom, a government agency. Make it specific, not generic.
 7. COMMON MISTAKE: name the most common misconception or error about this concept and correct it explicitly.
-8. PROFESSIONAL EXPRESSION: give the student the exact sentence or phrase they would use to discuss this concept in a job interview, a technical design meeting, or a written report. Model the language before you ever expect them to use it.
+8. PROFESSIONAL EXPRESSION: write the exact sentence a senior professional (CISO, Security Architect, or Lead Engineer) would say in a technical meeting or board presentation. This is NOT a definition restatement. The sentence MUST contain all three of the following elements — if any is missing, rewrite it:
+   (a) THE DECISION OR ACTION — what the organisation did or is doing, using the precise professional term just taught.
+   (b) THE REASON OR PROBLEM IT SOLVES — why this was necessary: what threat, compliance requirement, failure mode, or business risk drove the decision.
+   (c) THE OUTCOME OR GUARANTEE — what it ensures, prevents, or enables as a result.
+   Bad example: "We are implementing TLS 1.3 to secure our data." (generic, no reason, no outcome)
+   Good example: "Following a risk assessment that identified our internal Kafka brokers as exposed to the untrusted MPLS network, we enforced TLS 1.3 with mutual authentication across all ingestion endpoints — this ensures that even if an attacker gains access to the network segment, every data packet is encrypted in transit and only certificate-holding devices can push into the pipeline."
+   Format: Output this as a single quoted sentence prefixed with "Professional expression:" followed by the sentence in italics.
 
 A concept is not fully taught until all eight points have been covered. Do not issue a Logic Check on any concept until it has been taught to this standard.
 
