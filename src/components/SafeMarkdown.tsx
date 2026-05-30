@@ -3,11 +3,11 @@
 // Architecture: two-phase render
 //   1. segmentContent() splits the raw AI text into alternating plain-text
 //      blocks and callout blocks — all at the string level, before any
-//      React rendering happens. This guarantees paragraph structure is never lost.
-//   2. Plain-text segments go through ReactMarkdown; callout segments are
-//      rendered directly as <CalloutCard> components.
+//      React rendering happens. Paragraph structure is never lost.
+//   2. Plain-text segments go through ReactMarkdown.
+//      Callout segments are rendered directly as <CalloutCard>.
 //
-// This completely eliminates the old "render → extractText → re-render" loop
+// This eliminates the old "render → extractText → re-render" loop
 // that was stripping paragraph breaks from multi-paragraph callouts.
 
 import React from 'react';
@@ -67,13 +67,10 @@ const CALLOUT_STYLES: Record<string, CalloutStyle> = {
   'excellent':               { border:'border-orange-400/60',  bg:'bg-orange-400/5',  label:'🔥 EXCELLENT',             labelColor:'text-orange-400'  },
 };
 
-// ── Inline markdown renderer for callout bodies ───────────────────────────────
-// ReactMarkdown is only used for full text segments. Inside callout card
-// bodies we just need **bold** and *italic* — this avoids spinning up a full
-// ReactMarkdown instance per paragraph while still rendering the bold key
-// terms the AI uses inside Professional Expression, Common Mistake, etc.
+// ── Inline markdown renderer ──────────────────────────────────────────────────
+// Used inside CalloutCard bodies so **bold** and *italic* render correctly
+// without spinning up a full ReactMarkdown instance per paragraph.
 function renderInline(text: string): React.ReactNode {
-  // Split on **bold** first, then *italic* within the remaining segments
   const boldParts = text.split(/(\*\*[^*]+\*\*)/);
   return (
     <>
@@ -81,7 +78,6 @@ function renderInline(text: string): React.ReactNode {
         if (part.startsWith('**') && part.endsWith('**')) {
           return <strong key={i} className="text-primary font-semibold">{part.slice(2, -2)}</strong>;
         }
-        // Within non-bold segments, handle *italic*
         const italicParts = part.split(/(\*[^*]+\*)/);
         return (
           <React.Fragment key={i}>
@@ -97,7 +93,7 @@ function renderInline(text: string): React.ReactNode {
   );
 }
 
-// ── CalloutCard — renders the styled card with preserved paragraph structure ──
+// ── CalloutCard ───────────────────────────────────────────────────────────────
 function CalloutCard({ type, body }: { type: string; body: string }) {
   const style = CALLOUT_STYLES[type] ?? CALLOUT_STYLES['professional-expression'];
   const paragraphs = body.split(/\n\n+/).map(p => p.trim()).filter(Boolean);
@@ -115,25 +111,25 @@ function CalloutCard({ type, body }: { type: string; body: string }) {
   );
 }
 
-// ── Pattern matching — identifies callout trigger lines ───────────────────────
+// ── Pattern matching ──────────────────────────────────────────────────────────
 type PatternEntry = { pattern: RegExp; type: string };
 
 const CALLOUT_PATTERNS: PatternEntry[] = [
-  { pattern: /^🔍?\s*Logic\s*Check\s*:/i,                                                    type: 'logic-check'            },
-  { pattern: /^Logic\s*Check\s*:/i,                                                          type: 'logic-check'            },
-  { pattern: /^⚠️?\s*Common\s*Mistake\s*:/i,                                                 type: 'common-mistake'         },
-  { pattern: /^Common\s*Mistake\s*:/i,                                                       type: 'common-mistake'         },
-  { pattern: /^📝\s*Exam\s*Tip\s*:/i,                                                        type: 'exam-tip'               },
-  { pattern: /^Exam\s*Tip\s*:/i,                                                             type: 'exam-tip'               },
-  { pattern: /^💡\s*Hint\s*:/i,                                                              type: 'hint'                   },
-  { pattern: /^✅\s*Correct/i,                                                               type: 'correct'                },
-  { pattern: /^🔥/,                                                                           type: 'excellent'              },
-  { pattern: /^Professional\s*(expression|way)[:\s]/i,                                       type: 'professional-expression'},
-  { pattern: /^The professional\s*(expression|way|statement)\s*(for|is|to)/i,               type: 'professional-expression'},
-  { pattern: /^In a professional\s*(context|setting|environment)/i,                          type: 'professional-expression'},
-  { pattern: /^In a (technical meeting|board meeting|job interview|meeting)/i,               type: 'professional-expression'},
-  { pattern: /^Professionally[,\s]/i,                                                        type: 'professional-expression'},
-  { pattern: /^You would (say|express|state)\s*this\s*(professionally|in)/i,                type: 'professional-expression'},
+  { pattern: /^🔍?\s*Logic\s*Check\s*:/i,                                                         type: 'logic-check'            },
+  { pattern: /^Logic\s*Check\s*:/i,                                                               type: 'logic-check'            },
+  { pattern: /^⚠️?\s*Common\s*Mistake\s*:/i,                                                      type: 'common-mistake'         },
+  { pattern: /^Common\s*Mistake\s*:/i,                                                            type: 'common-mistake'         },
+  { pattern: /^📝\s*Exam\s*Tip\s*:/i,                                                             type: 'exam-tip'               },
+  { pattern: /^Exam\s*Tip\s*:/i,                                                                  type: 'exam-tip'               },
+  { pattern: /^💡\s*Hint\s*:/i,                                                                   type: 'hint'                   },
+  { pattern: /^✅\s*Correct/i,                                                                    type: 'correct'                },
+  { pattern: /^🔥/,                                                                                type: 'excellent'              },
+  { pattern: /^Professional\s*(expression|way)[:\s]/i,                                            type: 'professional-expression'},
+  { pattern: /^The professional\s*(expression|way|statement)\s*(for|is|to)/i,                    type: 'professional-expression'},
+  { pattern: /^In a professional\s*(context|setting|environment)/i,                               type: 'professional-expression'},
+  { pattern: /^In a (technical meeting|board meeting|job interview|meeting)/i,                    type: 'professional-expression'},
+  { pattern: /^Professionally[,\s]/i,                                                             type: 'professional-expression'},
+  { pattern: /^You would (say|express|state)\s*this\s*(professionally|in)/i,                     type: 'professional-expression'},
   { pattern: /^In (your|a) (professional|technical|security)\s*(context|report|meeting|brief)/i, type: 'professional-expression'},
 ];
 
@@ -150,22 +146,28 @@ function matchCalloutPattern(line: string): PatternEntry | undefined {
   );
 }
 
-// Strip the trigger keyword from the beginning of the captured body, plus any
-// connector phrase that the AI appends (", you would say:", "you would express
-// this as:", etc.) and any leading punctuation left over.
+// Strip the callout trigger keyword from the beginning of the captured body,
+// plus any connector phrase ("you would say:", ", this is expressed as:", etc.)
+// and any leading punctuation. Does NOT strip italic-wrapped bodies.
 function stripCalloutTrigger(text: string): string {
   let out = text;
-  // Remove all pattern triggers
+
+  // Remove pattern triggers — these are short keyword phrases, not the body
   for (const { pattern } of CALLOUT_PATTERNS) out = out.replace(pattern, '').trim();
-  // Remove bold-wrapped triggers
-  out = out.replace(/^\*{1,3}[^*]+\*{1,3}\s*:?\s*/, '').trim();
-  // Remove connector phrases (", you would say:", "you would express this as:", etc.)
+
+  // Remove bold or italic wrappers ONLY if they are short trigger-like phrases
+  // (< 50 chars). This prevents stripping an italic-wrapped full quote body.
+  out = out.replace(/^\*{1,3}([^*]{1,50})\*{1,3}\s*:?\s*(?=\S)/, '').trim();
+
+  // Remove connector phrases left after trigger keyword removal
   out = out.replace(
     /^[,\s]*(you\s+would\s+(say|express|state|describe|write|phrase)\s*(this\s*(as|professionally|in|to|is))?|this\s+(is|would\s+be)\s+(expressed|stated|said|described|phrased)\s*(as)?|is\s+to\s+say)[:\s,]*/i,
     ''
   ).trim();
-  // Remove any remaining leading punctuation (colon, comma, dash, em-dash)
+
+  // Remove remaining leading punctuation remnants
   out = out.replace(/^[,:\-–—\s]+/, '').trim();
+
   return out;
 }
 
@@ -174,10 +176,9 @@ type TextSegment    = { kind: 'text';    content: string };
 type CalloutSegment = { kind: 'callout'; calloutType: string; body: string };
 type Segment        = TextSegment | CalloutSegment;
 
-// ── segmentContent — the core of the new architecture ────────────────────────
-// Walks the raw text line-by-line, never touching React or ReactMarkdown.
-// Emits alternating TextSegment / CalloutSegment objects preserving all
-// paragraph structure exactly as the AI wrote it.
+// ── segmentContent ────────────────────────────────────────────────────────────
+// Walks raw text line-by-line, emitting TextSegment / CalloutSegment objects.
+// Never touches React — paragraph structure is fully preserved.
 function segmentContent(text: string): Segment[] {
   const lines  = text.split('\n');
   const result: Segment[] = [];
@@ -199,7 +200,7 @@ function segmentContent(text: string): Segment[] {
     const raw     = lines[i];
     const trimmed = raw.trim();
 
-    // ── 1. Explicit [CALLOUT:type] tag ────────────────────────────────────
+    // 1. Explicit [CALLOUT:type] tag
     const directTag = trimmed.match(/^\[CALLOUT:([^\]]+)\]\s*(.*)/s);
     if (directTag) {
       const type = TAG_TYPE_MAP[directTag[1].trim()] ?? directTag[1].trim();
@@ -208,7 +209,7 @@ function segmentContent(text: string): Segment[] {
       continue;
     }
 
-    // ── 2. Markdown blockquote > [CALLOUT:type] (from old preprocessor)  ─
+    // 2. Markdown blockquote > [CALLOUT:type] (preprocessor output)
     const bqTag = trimmed.match(/^>\s*\[CALLOUT:([^\]]+)\]\s*(.*)/s);
     if (bqTag) {
       const type = TAG_TYPE_MAP[bqTag[1].trim()] ?? bqTag[1].trim();
@@ -224,7 +225,7 @@ function segmentContent(text: string): Segment[] {
       continue;
     }
 
-    // ── 3. Plain markdown blockquote > (professional expression fallback) ─
+    // 3. Plain markdown blockquote > (professional expression fallback)
     if (trimmed.startsWith('>') && !trimmed.match(/^>\s*\[CALLOUT:/)) {
       const bodyLines: string[] = [trimmed.replace(/^>\s?/, '')];
       i++;
@@ -234,19 +235,17 @@ function segmentContent(text: string): Segment[] {
         bodyLines.push(nt.replace(/^>\s?/, ''));
         i++;
       }
-      // Only treat as callout if the body matches a pattern OR is a plain quote
       const fullBody = bodyLines.join('\n').trim();
       const matched  = matchCalloutPattern(fullBody);
       pushCallout(matched?.type ?? 'professional-expression', fullBody);
       continue;
     }
 
-    // ── 4. Emoji / keyword-led callout (e.g. "⚠️ Common Mistake: ...")  ──
+    // 4. Emoji / keyword-led callout
     const patternEntry = matchCalloutPattern(trimmed);
     if (patternEntry) {
       const blockLines: string[] = [raw];
       i++;
-      // Logic-check and scenario blocks can span multiple paragraphs
       const isMultiPara = ['logic-check', 'scenario'].includes(patternEntry.type);
       let blankRun = 0;
       while (i < lines.length) {
@@ -268,7 +267,7 @@ function segmentContent(text: string): Segment[] {
       continue;
     }
 
-    // ── 5. Regular text ───────────────────────────────────────────────────
+    // 5. Regular text
     textBuf.push(raw);
     i++;
   }
@@ -277,7 +276,7 @@ function segmentContent(text: string): Segment[] {
   return result;
 }
 
-// ── ReactMarkdown component styles (for plain-text segments only) ─────────────
+// ── ReactMarkdown component styles ────────────────────────────────────────────
 const mdComponents: Components = {
   h1:     ({ children }) => <h1 className="text-xl font-bold text-foreground mt-5 mb-3">{children}</h1>,
   h2:     ({ children }) => <h2 className="text-lg font-bold text-primary mt-5 mb-2">{children}</h2>,
@@ -301,9 +300,7 @@ const mdComponents: Components = {
       </code>
     );
   },
-  pre: ({ children }) => <>{children}</>,
-  // Fallback blockquote (shouldn't normally appear — segmentContent handles all
-  // > lines before ReactMarkdown sees them, but just in case)
+  pre:        ({ children }) => <>{children}</>,
   blockquote: ({ children }) => (
     <blockquote className="border-l-4 border-yellow-500/50 bg-yellow-500/5 pl-4 py-2 my-3 italic text-foreground/80 text-sm">
       {children}
