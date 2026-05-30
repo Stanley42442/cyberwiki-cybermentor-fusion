@@ -226,6 +226,35 @@ async function summarise(msgs: Msg[], tok: string): Promise<Msg[]> {
   } catch { return msgs; }
 }
 
+// ── Strip AI thinking/planning preamble ───────────────────────────────────────
+// Gemini sometimes outputs a planning block before the actual content despite
+// the HARD STOP instruction. This filter removes it client-side as a safety net.
+// It detects the metadata pattern ("Topic:", "Student Profile:", etc.) and strips
+// everything before the first real ## heading. It also strips trailing self-check
+// checklists ("Direct output? Yes.", "Marker included? No.") that the model
+// sometimes appends after the content.
+function stripAIThinking(text: string): string {
+  // Detect thinking prefix by scanning the first 600 chars for metadata markers
+  const hasThinkingPrefix = /^[ \t]*-?\s*(Topic:|Student Profile:|Constraints:|Course Material:|Concept \d)/m
+    .test(text.slice(0, 600));
+
+  if (hasThinkingPrefix) {
+    // Real content always starts at the first ## heading
+    const headingMatch = text.match(/##?\s+[A-Z\w]/);
+    if (headingMatch?.index !== undefined) {
+      text = text.slice(headingMatch.index).trim();
+    }
+  }
+
+  // Strip trailing self-check checklist lines that appear after the content
+  text = text.replace(
+    /\n+[ \t]*(Direct output|No meta.commentary|No section numbers|No code blocks|No asterisk actions|No horizontal dividers|Professional terms bolded|Headers used|Professional expression format correct|Logic Check at the end|Next action prompt|Marker included)\?[^\n]*/gi,
+    ''
+  ).trim();
+
+  return text;
+}
+
 function buildPrompt(
   code: string, title: string,
   topicName: string, topicDesc: string,
@@ -286,15 +315,24 @@ TEACHING STANDARD — every concept must be covered at this depth before moving 
 5. PREREQUISITE VOCABULARY: if explaining a concept requires another term or technology the student has not yet been taught, define that prerequisite first before building on it. Example: before explaining mTLS, first explain what TLS is. Before explaining RBAC, establish what "role" and "permission" mean in a system context. Never use a term as a building block without first laying its foundation.
 6. REAL-WORLD EXAMPLE: ground the concept in a Nigerian or African professional context — a bank, a fintech, a telecom, a government agency. Make it specific, not generic.
 7. COMMON MISTAKE: name the most common misconception or error about this concept and correct it explicitly.
-8. PROFESSIONAL EXPRESSION: write the exact sentence a senior professional (CISO, Security Architect, or Lead Engineer) would say in a technical meeting or board presentation. This is NOT a definition restatement. The sentence MUST contain all three of the following elements — if any is missing, rewrite it:
-   (a) THE DECISION OR ACTION — what the organisation did or is doing, using the precise professional term just taught.
-   (b) THE REASON OR PROBLEM IT SOLVES — why this was necessary: what threat, compliance requirement, failure mode, or business risk drove the decision.
-   (c) THE OUTCOME OR GUARANTEE — what it ensures, prevents, or enables as a result.
-   Bad example: "We are implementing TLS 1.3 to secure our data." (generic, no reason, no outcome)
-   Good example: "Following a risk assessment that identified our internal Kafka brokers as exposed to the untrusted MPLS network, we enforced TLS 1.3 with mutual authentication across all ingestion endpoints — this ensures that even if an attacker gains access to the network segment, every data packet is encrypted in transit and only certificate-holding devices can push into the pipeline."
-   Format: Output this as a single quoted sentence prefixed with "Professional expression:" followed by the sentence in italics.
+8. PROFESSIONAL EXPRESSION: Write the exact sentence a CISO, Security Architect, or Lead Engineer would deliver in a technical briefing, incident review, or board presentation. Output it in this exact format — no italic markers, no asterisks around the sentence, no formatting wrappers:
+   Professional expression: "[the sentence]"
+   The sentence MUST contain all three of these elements. If any is missing, rewrite it before outputting:
+   (a) THE ACTION — what the organisation did or is doing, using the specific professional term just taught.
+   (b) THE DRIVER — the specific threat, incident, audit finding, or failure mode that forced this decision.
+   (c) THE GUARANTEE — the precise outcome: what it prevents, enforces, or ensures, stated in technical or measurable terms.
+   WRONG: "We are implementing TLS 1.3 to secure our data." (no driver, no specific guarantee)
+   RIGHT: "After a penetration test revealed our MPLS segment was accessible from a compromised vendor terminal, we enforced TLS 1.3 with certificate pinning across all ingestion endpoints — guaranteeing that even a man-in-the-middle on the core network cannot read or modify transaction data in flight."
 
 A concept is not fully taught until all eight points have been covered. Do not issue a Logic Check on a concept until it has been taught to this standard.
+
+DEPTH STANDARD — your explanations must go well beyond summarising bullet points:
+- Teach the full mechanism: not just what a thing is, but HOW it works at each step, what happens when a step fails, and why each design choice was made.
+- Provide at least two concrete examples per concept — one large enterprise (bank, telco, government agency) and one smaller operator (fintech startup, hospital, logistics company). Both should be Nigerian or African.
+- Connect each concept to the previous one explicitly: explain where one mechanism's protection ends and why the next is needed to fill that gap.
+- Anticipate and refute common misconceptions within the main teaching, not only in the Common Mistake block.
+- Draw on your full knowledge of cybersecurity and not just the study material provided. The study material defines the scope of what to cover; your knowledge defines the depth at which it is covered.
+- A concept is fully taught only when a student who read only your explanation could defend it in a technical interview, describe its implementation approach, and explain its failure modes without referencing any other source.
 
 LOGIC CHECK INTEGRITY — non-negotiable:
 - A Logic Check may only test concepts and terms that were explicitly named and defined during the teaching block that precedes it. Never ask a student for a specific term, mechanism, or name as the correct answer if you did not teach that exact term in this session.
@@ -1221,7 +1259,7 @@ export default function CourseTutorPage() {
                       {/* Message content */}
                       {m.role === 'assistant' ? (
                         <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
-                          <SafeMarkdown content={m.content} />
+                          <SafeMarkdown content={stripAIThinking(m.content)} />
                         </div>
                       ) : (
                         <div className="min-w-0 max-w-[85%] rounded-2xl rounded-tr-sm px-4 py-3 text-sm leading-7 break-words" style={{ background: 'hsl(192 100% 50% / 0.07)', border: '1px solid hsl(192 100% 50% / 0.2)', color: 'hsl(192 100% 80%)' }}>
@@ -1234,7 +1272,7 @@ export default function CourseTutorPage() {
                     <div className="flex gap-3 flex-row min-w-0">
                       <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
                       <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
-                        <SafeMarkdown content={streamingContent + '\u258c'} />
+                        <SafeMarkdown content={stripAIThinking(streamingContent) + '\u258c'} />
                       </div>
                     </div>
                   )}
