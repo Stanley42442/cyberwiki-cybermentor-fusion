@@ -10,6 +10,7 @@
 // This completely eliminates the old "render → extractText → re-render" loop
 // that was stripping paragraph breaks from multi-paragraph callouts.
 
+import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Components } from 'react-markdown';
@@ -66,6 +67,36 @@ const CALLOUT_STYLES: Record<string, CalloutStyle> = {
   'excellent':               { border:'border-orange-400/60',  bg:'bg-orange-400/5',  label:'🔥 EXCELLENT',             labelColor:'text-orange-400'  },
 };
 
+// ── Inline markdown renderer for callout bodies ───────────────────────────────
+// ReactMarkdown is only used for full text segments. Inside callout card
+// bodies we just need **bold** and *italic* — this avoids spinning up a full
+// ReactMarkdown instance per paragraph while still rendering the bold key
+// terms the AI uses inside Professional Expression, Common Mistake, etc.
+function renderInline(text: string): React.ReactNode {
+  // Split on **bold** first, then *italic* within the remaining segments
+  const boldParts = text.split(/(\*\*[^*]+\*\*)/);
+  return (
+    <>
+      {boldParts.map((part, i) => {
+        if (part.startsWith('**') && part.endsWith('**')) {
+          return <strong key={i} className="text-primary font-semibold">{part.slice(2, -2)}</strong>;
+        }
+        // Within non-bold segments, handle *italic*
+        const italicParts = part.split(/(\*[^*]+\*)/);
+        return (
+          <React.Fragment key={i}>
+            {italicParts.map((ip, j) =>
+              ip.startsWith('*') && ip.endsWith('*')
+                ? <em key={j}>{ip.slice(1, -1)}</em>
+                : ip
+            )}
+          </React.Fragment>
+        );
+      })}
+    </>
+  );
+}
+
 // ── CalloutCard — renders the styled card with preserved paragraph structure ──
 function CalloutCard({ type, body }: { type: string; body: string }) {
   const style = CALLOUT_STYLES[type] ?? CALLOUT_STYLES['professional-expression'];
@@ -77,7 +108,7 @@ function CalloutCard({ type, body }: { type: string; body: string }) {
       </span>
       {paragraphs.map((para, idx) => (
         <p key={idx} className={`text-sm leading-relaxed text-foreground/90 ${style.italic ? 'italic' : ''} ${idx > 0 ? 'mt-2' : ''}`}>
-          {para}
+          {renderInline(para)}
         </p>
       ))}
     </div>
