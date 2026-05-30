@@ -59,14 +59,18 @@ const CALLOUT_STYLES: Record<string, CalloutStyle> = {
 // ── Render a single callout card ──────────────────────────────────────────────
 function CalloutCard({ type, body }: { type: string; body: string }) {
   const style = CALLOUT_STYLES[type] ?? CALLOUT_STYLES['professional-expression'];
+  // Split body on double-newlines to preserve multi-paragraph content (Logic Check)
+  const paragraphs = body.split(/\n\n+/).map(p => p.trim()).filter(Boolean);
   return (
     <div className={`my-4 rounded-r-lg border-l-4 ${style.border} ${style.bg} px-4 py-3`}>
       <span className={`text-[10px] font-mono font-bold tracking-widest ${style.labelColor} block mb-2`}>
         {style.label}
       </span>
-      <p className={`text-sm leading-relaxed text-foreground/90 ${style.italic ? 'italic' : ''}`}>
-        {body}
-      </p>
+      {paragraphs.map((para, idx) => (
+        <p key={idx} className={`text-sm leading-relaxed text-foreground/90 ${style.italic ? 'italic' : ''} ${idx > 0 ? 'mt-2' : ''}`}>
+          {para}
+        </p>
+      ))}
     </div>
   );
 }
@@ -99,7 +103,13 @@ const CALLOUT_PATTERNS: PatternEntry[] = [
   { pattern: /^💡\s*Hint\s*:/i,                       type: 'hint'                   },
   { pattern: /^✅\s*Correct/i,                        type: 'correct'                },
   { pattern: /^🔥/,                                   type: 'excellent'              },
-  { pattern: /^Professional\s*(expression|way)[:\s]/i,type: 'professional-expression'},
+  { pattern: /^Professional\s*(expression|way)[:\s]/i,                        type: 'professional-expression'},
+  { pattern: /^The professional\s*(expression|way|statement)\s*(for|is|to)/i, type: 'professional-expression'},
+  { pattern: /^In a professional\s*(context|setting|environment)/i,           type: 'professional-expression'},
+  { pattern: /^In a (technical meeting|board meeting|job interview|meeting)/i, type: 'professional-expression'},
+  { pattern: /^Professionally[,\s]/i,                                         type: 'professional-expression'},
+  { pattern: /^You would (say|express|state)\s*this\s*(professionally|in)/i,  type: 'professional-expression'},
+  { pattern: /^In (your|a) (professional|technical|security)\s*(context|report|meeting|brief)/i, type: 'professional-expression'},
 ];
 
 function matchCalloutPattern(line: string): PatternEntry | undefined {
@@ -145,17 +155,30 @@ function preprocessCallouts(text: string): string {
     if (patternEntry) {
       const block: string[] = [line];
       i++;
-      // Absorb non-empty continuation lines that aren't new callout triggers
-      while (
-        i < lines.length &&
-        lines[i].trim() !== '' &&
-        !matchCalloutPattern(lines[i].trim()) &&
-        !lines[i].trim().match(/^\[CALLOUT:/)
-      ) {
-        block.push(lines[i]);
+      // For logic-check and scenario types, absorb through blank lines too —
+      // they often span multiple paragraphs (scenario, follow-up question etc.)
+      const isMultiPara = ['logic-check', 'scenario'].includes(patternEntry.type);
+      let blankCount = 0;
+      while (i < lines.length) {
+        const nextTrimmed = lines[i].trim();
+        // Stop at a new callout trigger
+        if (matchCalloutPattern(nextTrimmed) || nextTrimmed.match(/^\[CALLOUT:/)) break;
+        // Stop at a markdown heading
+        if (/^#{1,3}\s/.test(nextTrimmed)) break;
+        // For single-para callouts, stop at the first blank line
+        if (!isMultiPara && nextTrimmed === '') break;
+        // For multi-para callouts, allow up to 2 consecutive blanks before stopping
+        if (nextTrimmed === '') {
+          blankCount++;
+          if (blankCount > 1) break;
+          block.push(lines[i]);
+        } else {
+          blankCount = 0;
+          block.push(lines[i]);
+        }
         i++;
       }
-      let body = block.join(' ').trim();
+      let body = block.join('\n').trim();
       body = stripCalloutTrigger(body, CALLOUT_PATTERNS);
       out.push(`> [CALLOUT:${patternEntry.type}] ${body}`);
       continue;
