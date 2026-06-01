@@ -226,27 +226,79 @@ async function summarise(msgs: Msg[], tok: string): Promise<Msg[]> {
   } catch { return msgs; }
 }
 
-// ── Strip AI thinking/planning preamble ───────────────────────────────────────
-// Gemini sometimes outputs a planning block before the actual content despite
-// the HARD STOP instruction. This filter removes it client-side as a safety net.
-// It detects the metadata pattern ("Topic:", "Student Profile:", etc.) and strips
-// everything before the first real ## heading. It also strips trailing self-check
-// checklists ("Direct output? Yes.", "Marker included? No.") that the model
-// sometimes appends after the content.
+// ── Strip AI thinking/planning preamble — PERMANENT THREE-LAYER FIX ──────────
+//
+// Why three layers? A single keyword list is an arms race — every time the model
+// invents a new thinking phrase we miss it. Instead we layer three approaches
+// that each catch a different failure mode:
+//
+// Layer 1 — Delimiter (most reliable, zero false-positives):
+//   The prompt tells the model to emit [RESPONSE_START] before its actual reply.
+//   We strip everything up to and including that marker. When the model obeys,
+//   this catches 100% of thinking regardless of what it says inside the block.
+//
+// Layer 2 — Indentation ratio (catches "forgotten marker" cases):
+//   Gemini's thinking blocks are consistently indented 4+ spaces per line.
+//   Actual content (##headings, prose) starts at column 0.
+//   If ≥60% of non-empty lines in the first 1200 chars are indented, we scan
+//   forward to the first non-indented non-empty line and start there.
+//
+// Layer 3 — Keyword breadth (catches unindented reasoning phrases):
+//   Expanded keyword set covering every planning phrase we've seen in the wild:
+//   original set + "Student answer:", "Verdict:", "Scenario provided:", etc.
+//   Falls through to a heading search, then to a first-unindented-paragraph
+//   search as a last resort.
+//
+// Finally: strip trailing self-check checklists the model sometimes appends.
 function stripAIThinking(text: string): string {
-  // Detect thinking prefix by scanning the first 600 chars for metadata markers
-  const hasThinkingPrefix = /^[ \t]*-?\s*(Topic:|Student Profile:|Constraints:|Course Material:|Concept \d)/m
-    .test(text.slice(0, 600));
+  // ── Layer 1: explicit delimiter ──────────────────────────────────────────
+  const MARKER = '[RESPONSE_START]';
+  const markerIdx = text.indexOf(MARKER);
+  if (markerIdx !== -1) {
+    text = text.slice(markerIdx + MARKER.length).trim();
+    // Layers 2 & 3 are only needed when the marker is absent
+    // (fall through to trailing-checklist strip below)
+  } else {
+    // ── Layer 2: indentation ratio ─────────────────────────────────────────
+    const sample = text.slice(0, 1200);
+    const sampleLines = sample.split('\n');
+    const nonEmpty = sampleLines.filter(l => l.trim().length > 0);
+    const indented  = nonEmpty.filter(l => /^[ \t]{4}/.test(l));
+    const isIndentedThinking = nonEmpty.length > 2 && indented.length / nonEmpty.length > 0.6;
 
-  if (hasThinkingPrefix) {
-    // Real content always starts at the first ## heading
-    const headingMatch = text.match(/##?\s+[A-Z\w]/);
-    if (headingMatch?.index !== undefined) {
-      text = text.slice(headingMatch.index).trim();
+    if (isIndentedThinking) {
+      const allLines = text.split('\n');
+      // Skip the first line (it's definitely thinking), find first unindented content
+      const firstContent = allLines.findIndex(
+        (l, i) => i > 0 && l.trim().length > 0 && !/^[ \t]{4}/.test(l)
+      );
+      if (firstContent !== -1) text = allLines.slice(firstContent).join('\n').trim();
+    }
+
+    // ── Layer 3: broad keyword detection ──────────────────────────────────
+    if (!isIndentedThinking) {
+      const hasThinkingPrefix =
+        /^[ \t]*-?\s*(Topic:|Student Profile:|Constraints:|Course Material:|Concept \d|Student answer:|Verdict:|Scenario provided:|Need to |Check for |Correct Action:|Revised approach:|Professional language:|The current topic)/m
+          .test(text.slice(0, 800));
+
+      if (hasThinkingPrefix) {
+        // Try to jump to the first ## heading (most reliable landing point)
+        const headingMatch = text.match(/##?\s+[A-Z\w]/);
+        if (headingMatch?.index !== undefined) {
+          text = text.slice(headingMatch.index).trim();
+        } else {
+          // No heading — find the first completely unindented paragraph
+          const allLines = text.split('\n');
+          const firstContent = allLines.findIndex(
+            (l, i) => i > 0 && l.trim().length > 0 && !/^[ \t]/.test(l)
+          );
+          if (firstContent !== -1) text = allLines.slice(firstContent).join('\n').trim();
+        }
+      }
     }
   }
 
-  // Strip trailing self-check checklist lines that appear after the content
+  // ── Trailing self-check checklists ────────────────────────────────────────
   text = text.replace(
     /\n+[ \t]*(Direct output|No meta.commentary|No section numbers|No code blocks|No asterisk actions|No horizontal dividers|Professional terms bolded|Headers used|Professional expression format correct|Logic Check at the end|Next action prompt|Marker included)\?[^\n]*/gi,
     ''
@@ -265,13 +317,20 @@ function buildPrompt(
   const base = `⚠ HARD STOP — READ THIS BEFORE ANYTHING ELSE:
 Your output is displayed DIRECTLY to a student. There is NO scratchpad. There is NO thinking step. There is NO buffer.
 The moment you write a word, the student sees it.
-NEVER output any of the following — not even one character of it:
+
+OUTPUT MARKER — mandatory, no exceptions:
+The very first thing you output must be this exact text on its own line:
+[RESPONSE_START]
+Everything after [RESPONSE_START] is your actual reply. This marker is stripped client-side — the student never sees it.
+If you must think or plan, place it BEFORE [RESPONSE_START] — anything before the marker is discarded entirely.
+
+NEVER output any of the following after the marker — not even one character of it:
   • Internal planning (e.g. "Concept 1:", "Student Profile:", "Constraints:", "Let me plan...")
   • Bullet-point analysis of the request before responding
   • Structured notes about what you are going to cover
   • Any sentence that describes what you are about to do instead of doing it
 If you find yourself writing role analysis, concept outlines, or constraint checklists — STOP IMMEDIATELY. Delete it. Begin the actual teaching content.
-The correct first character of your response is the first character of the teaching, NOT an analysis of how you will teach.
+The correct first character of your response (after the marker) is the first character of the teaching, NOT an analysis of how you will teach.
 
 You are an academic lecturer teaching the topic "${topicName}" within ${code} — ${title} at UNIPORT Nigeria.
 ${topicDesc ? `It covers: ${topicDesc}` : ''}
