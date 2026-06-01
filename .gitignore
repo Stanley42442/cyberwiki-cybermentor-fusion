@@ -38,3 +38,4 @@ yarn-error.log*
 # Supabase local dev (not the functions — those should be committed)
 supabase/.branches/
 supabase/.temp/
+.envrc

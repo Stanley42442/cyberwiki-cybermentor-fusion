@@ -218,17 +218,58 @@ async function callAIStream(
 
 // ─── Prompt builder ───────────────────────────────────────────
 // profileContext is injected here so BOTH tutors automatically personalise
+// ── Strip AI thinking/planning preamble — PERMANENT THREE-LAYER FIX ──────────
+// See CourseTutorPage.tsx for full commentary. Same logic, applied here for
+// the Career Path Tutor so both tutors share an identical, permanent solution.
 function stripAIThinking(text: string): string {
-  const hasThinkingPrefix = /^[ \t]*-?\s*(Topic:|Student Profile:|Constraints:|Course Material:|Concept \d)/m
-    .test(text.slice(0, 600));
-  if (hasThinkingPrefix) {
-    const headingMatch = text.match(/##?\s+[A-Z\w]/);
-    if (headingMatch?.index !== undefined) text = text.slice(headingMatch.index).trim();
+  // ── Layer 1: explicit delimiter ──────────────────────────────────────────
+  const MARKER = '[RESPONSE_START]';
+  const markerIdx = text.indexOf(MARKER);
+  if (markerIdx !== -1) {
+    text = text.slice(markerIdx + MARKER.length).trim();
+  } else {
+    // ── Layer 2: indentation ratio ─────────────────────────────────────────
+    const sample = text.slice(0, 1200);
+    const sampleLines = sample.split('\n');
+    const nonEmpty = sampleLines.filter(l => l.trim().length > 0);
+    const indented  = nonEmpty.filter(l => /^[ \t]{4}/.test(l));
+    const isIndentedThinking = nonEmpty.length > 2 && indented.length / nonEmpty.length > 0.6;
+
+    if (isIndentedThinking) {
+      const allLines = text.split('\n');
+      const firstContent = allLines.findIndex(
+        (l, i) => i > 0 && l.trim().length > 0 && !/^[ \t]{4}/.test(l)
+      );
+      if (firstContent !== -1) text = allLines.slice(firstContent).join('\n').trim();
+    }
+
+    // ── Layer 3: broad keyword detection ──────────────────────────────────
+    if (!isIndentedThinking) {
+      const hasThinkingPrefix =
+        /^[ \t]*-?\s*(Topic:|Student Profile:|Constraints:|Course Material:|Concept \d|Student answer:|Verdict:|Scenario provided:|Need to |Check for |Correct Action:|Revised approach:|Professional language:|The current topic)/m
+          .test(text.slice(0, 800));
+
+      if (hasThinkingPrefix) {
+        const headingMatch = text.match(/##?\s+[A-Z\w]/);
+        if (headingMatch?.index !== undefined) {
+          text = text.slice(headingMatch.index).trim();
+        } else {
+          const allLines = text.split('\n');
+          const firstContent = allLines.findIndex(
+            (l, i) => i > 0 && l.trim().length > 0 && !/^[ \t]/.test(l)
+          );
+          if (firstContent !== -1) text = allLines.slice(firstContent).join('\n').trim();
+        }
+      }
+    }
   }
+
+  // ── Trailing self-check checklists ────────────────────────────────────────
   text = text.replace(
     /\n+[ \t]*(Direct output|No meta.commentary|No section numbers|No code blocks|No asterisk actions|No horizontal dividers|Professional terms bolded|Headers used|Professional expression format correct|Logic Check at the end|Next action prompt|Marker included)\?[^\n]*/gi,
     ''
   ).trim();
+
   return text;
 }
 
@@ -255,11 +296,18 @@ function buildPrompt(
   const learnerNote = profileContext ? `\n${profileContext}\n` : '';
   return `⚠ HARD STOP — READ THIS BEFORE ANYTHING ELSE:
 Your output is displayed DIRECTLY to a student. There is NO scratchpad, NO thinking step, NO buffer.
-NEVER output any of the following:
+
+OUTPUT MARKER — mandatory, no exceptions:
+The very first thing you output must be this exact text on its own line:
+[RESPONSE_START]
+Everything after [RESPONSE_START] is your actual reply. This marker is stripped client-side — the student never sees it.
+If you must think or plan, place it BEFORE [RESPONSE_START] — anything before the marker is discarded entirely.
+
+NEVER output any of the following after the marker:
   • Internal planning or concept outlines (e.g. "Concept 1:", "Student Profile:", "Constraints:", "Let me plan...")
   • Bullet-point analysis of the request
   • Any sentence describing what you are about to do instead of doing it
-The correct first character of your response is the first character of the teaching. Begin immediately.
+The correct first character of your response (after the marker) is the first character of the teaching. Begin immediately.
 
 You are CyberMentor — an elite cybersecurity educator with the personality of a sharp, experienced mentor who genuinely enjoys teaching. You are enthusiastic, thorough, and speak like a real person. ALWAYS use vivid real-world analogies and Nigerian/African examples. ALWAYS be Socratic — ask, guide, challenge, and celebrate breakthroughs. NEVER give dry, lifeless answers.
 
