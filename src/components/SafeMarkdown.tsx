@@ -43,6 +43,7 @@ function preprocessLatex(text: string): string {
 
 // ── Callout type catalogue ────────────────────────────────────────────────────
 const TAG_TYPE_MAP: Record<string, string> = {
+  // ── Course tutor ────────────────────────────────────────
   'logic-check':             'logic-check',
   'common-mistake':          'common-mistake',
   'professional-expression': 'professional-expression',
@@ -50,6 +51,11 @@ const TAG_TYPE_MAP: Record<string, string> = {
   'hint':                    'hint',
   'correct':                 'correct',
   'excellent':               'excellent',
+  // ── Career tutor ────────────────────────────────────────
+  'career-check':            'career-check',
+  'rookie-mistake':          'rookie-mistake',
+  'interview-intel':         'interview-intel',
+  'portfolio-angle':         'portfolio-angle',
 };
 
 interface CalloutStyle {
@@ -65,6 +71,15 @@ const CALLOUT_STYLES: Record<string, CalloutStyle> = {
   'hint':                    { border:'border-sky-400/60',     bg:'bg-sky-400/5',     label:'💡 HINT',                  labelColor:'text-sky-400'     },
   'correct':                 { border:'border-emerald-400/60', bg:'bg-emerald-400/5', label:'✓ CORRECT',                labelColor:'text-emerald-400' },
   'excellent':               { border:'border-orange-400/60',  bg:'bg-orange-400/5',  label:'🔥 EXCELLENT',             labelColor:'text-orange-400'  },
+  // ── Career tutor callout styles ───────────────────────────────────────────
+  // career-check: same visual weight as logic-check (both are Socratic checks)
+  'career-check':            { border:'border-blue-500/60',    bg:'bg-blue-500/5',    label:'CAREER CHECK',             labelColor:'text-blue-400'    },
+  // rookie-mistake: same red as common-mistake — both flag errors
+  'rookie-mistake':          { border:'border-red-500/60',     bg:'bg-red-500/5',     label:'🚫 ROOKIE MISTAKE',        labelColor:'text-red-400'     },
+  // interview-intel: violet to distinguish it — unique to career tutor
+  'interview-intel':         { border:'border-violet-500/60',  bg:'bg-violet-500/5',  label:'🎯 INTERVIEW INTEL',       labelColor:'text-violet-400'  },
+  // portfolio-angle: emerald — growth / achievement framing
+  'portfolio-angle':         { border:'border-emerald-500/50', bg:'bg-emerald-500/5', label:'📁 PORTFOLIO ANGLE',       labelColor:'text-emerald-400' },
 };
 
 // ── Inline markdown renderer ──────────────────────────────────────────────────
@@ -131,6 +146,14 @@ const CALLOUT_PATTERNS: PatternEntry[] = [
   { pattern: /^Professionally[,\s]/i,                                                             type: 'professional-expression'},
   { pattern: /^You would (say|express|state)\s*this\s*(professionally|in)/i,                     type: 'professional-expression'},
   { pattern: /^In (your|a) (professional|technical|security)\s*(context|report|meeting|brief)/i, type: 'professional-expression'},
+  // ── Career tutor patterns ─────────────────────────────────────────────────
+  { pattern: /^Career\s*Check\s*:/i,                                                             type: 'career-check'     },
+  { pattern: /^🎯?\s*Interview\s*Intel\s*:/i,                                                   type: 'interview-intel'  },
+  { pattern: /^Interview\s*Intel\s*:/i,                                                          type: 'interview-intel'  },
+  { pattern: /^🚫?\s*Rookie\s*Mistake\s*:/i,                                                    type: 'rookie-mistake'   },
+  { pattern: /^Rookie\s*Mistake\s*:/i,                                                           type: 'rookie-mistake'   },
+  { pattern: /^📁?\s*Portfolio\s*(Angle|Journal|Note)\s*:/i,                                    type: 'portfolio-angle'  },
+  { pattern: /^Portfolio\s*(Angle|Journal|Note)\s*:/i,                                           type: 'portfolio-angle'  },
 ];
 
 function stripMdWrappers(s: string): string {
@@ -246,7 +269,7 @@ function segmentContent(text: string): Segment[] {
     if (patternEntry) {
       const blockLines: string[] = [raw];
       i++;
-      const isMultiPara = ['logic-check', 'scenario'].includes(patternEntry.type);
+      const isMultiPara = ['logic-check', 'scenario', 'career-check', 'interview-intel'].includes(patternEntry.type);
       let blankRun = 0;
       while (i < lines.length) {
         const nt = lines[i].trim();

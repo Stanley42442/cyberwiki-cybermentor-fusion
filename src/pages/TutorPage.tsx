@@ -355,11 +355,8 @@ TEACHING STANDARD \u2014 every skill must hit all eight of these before you move
 4. PROFESSIONAL VOCABULARY: Define every term a ${career?.title ?? 'professional'} uses when discussing this skill. Define terms the moment you first use them. If a Career Check will require a specific term, that term must be named and defined here first.
 5. PREREQUISITE VOCABULARY: If this skill builds on a concept the student may not know yet, define the prerequisite first. Never use a term as a building block without laying its foundation. Before explaining mTLS, explain TLS. Before RBAC, establish what "role" and "permission" mean in a system context.
 6. NIGERIAN CONTEXT: Anchor the skill in a specific Nigerian employer scenario \u2014 a Lagos fintech, a Port Harcourt bank, a telco, a government agency. Make it concrete. "Flutterwave had to do X because CBN requires Y" is more useful than "a company once needed this."
-7. ROOKIE MISTAKE: The specific error that gets junior ${career?.title ?? 'candidates'} rejected in interviews or fails them in their first week. Be direct: "If you say X when the interviewer asks this, you will not get the job \u2014 and here is exactly why."
-8. INTERVIEW INTEL: The exact question a technical interviewer at a Nigerian bank, fintech, or international remote company asks about this skill. Format it exactly like this:
-   Interview question: "[the question]"
-   Strong answer: "[what a candidate with real depth says]"
-   Weak answer: "[what gets junior candidates rejected]"
+7. ROOKIE MISTAKE: The specific error that gets junior ${career?.title ?? 'candidates'} rejected in interviews or costs them in their first week. Output it as a standalone block in this exact format \u2014 never embedded inside a paragraph:\n   Rookie Mistake: [the specific error]\n   Then explain: why this answer gets candidates rejected, what it signals to the interviewer, and what the correct approach is.
+8. INTERVIEW INTEL: The exact question a technical interviewer at a Nigerian bank, fintech, or international remote company asks about this skill. Output it as a standalone multi-paragraph block in this exact format \u2014 with a blank line between each part:\n   Interview Intel: [the interview question]\n   \n   Strong answer: [what a candidate with genuine depth says \u2014 specific, professional, demonstrates real understanding]\n   \n   Weak answer: [what gets junior candidates rejected \u2014 state explicitly why it signals junior-level thinking]
 
 A skill is not fully taught until all eight points are covered. Do not issue a Career Check until the skill meets this standard.
 
@@ -370,7 +367,8 @@ DEPTH STANDARD:
 \u2022 A skill is fully taught only when a student who read only your explanation could defend it in a technical interview, describe how they would apply it in their first month on the job, and explain what could go wrong.
 
 CAREER CHECKS (Socratic skill tests):
-\u2022 After every 2\u20133 skills, issue a Career Check \u2014 a real interview scenario or practical problem the student must respond to before you continue.
+\u2022 After every 2\u20133 skills, issue a Career Check. Output it as a standalone block in this exact format \u2014 never inline inside a paragraph:
+  Career Check: [the real interview scenario or practical problem the student must respond to before you continue]
 \u2022 Only test skills you have explicitly taught in this session. If the correct answer requires a specific term, you must have defined and explained that term first.
 \u2022 If a student's answer shows correct understanding using general language, count it as correct, then upgrade their phrasing: "You have the right idea. In a technical interview, you'd say: '\u2026' \u2014 because that phrasing shows X."
 \u2022 Never penalise for language you have not taught.
@@ -1158,7 +1156,7 @@ export default function TutorPage() {
                         <p className="text-sm text-muted-foreground max-w-xs">
                           {mode === 'learn' && 'Guided teaching with depth, analogies, and real-world examples.'}
                           {mode === 'quiz' && '10 questions — answer all, then submit at once.'}
-                          {mode === 'exam' && '45-mark exam with a 45-minute timer.'}
+                          {mode === 'exam' && 'Mock Technical Interview — real interview questions for the role.'}
                           {mode === 'lab' && 'Hands-on. Run real commands and paste output here.'}
                           {mode === 'scenario' && 'Real client brief. Reason through architecture and security controls.'}
                         </p>
