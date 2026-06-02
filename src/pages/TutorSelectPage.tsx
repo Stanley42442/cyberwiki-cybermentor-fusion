@@ -92,14 +92,14 @@ const TutorSelectPage = () => {
             {/* Career Path Tutor */}
             <button
               onClick={() => navigate('/tutor/career')}
-              className="card-cyber p-6 text-left group hover:border-[hsl(var(--cyan)/0.6)] transition-all duration-200 hover:-translate-y-0.5"
+              className="card-cyber p-6 text-left group hover:border-[hsl(var(--gold)/0.6)] transition-all duration-200 hover:-translate-y-0.5"
             >
-              <div className="h-11 w-11 rounded-xl bg-[hsl(var(--cyan)/0.1)] border border-[hsl(var(--cyan)/0.25)] flex items-center justify-center mb-4 group-hover:bg-[hsl(var(--cyan)/0.2)] transition-colors">
-                <Brain className="h-5 w-5 text-[hsl(var(--cyan))]" />
+              <div className="h-11 w-11 rounded-xl bg-[hsl(var(--gold)/0.1)] border border-[hsl(var(--gold)/0.25)] flex items-center justify-center mb-4 group-hover:bg-[hsl(var(--gold)/0.2)] transition-colors">
+                <Brain className="h-5 w-5 text-[hsl(var(--gold))]" />
               </div>
               <h2 className="text-lg font-bold text-foreground mb-2 flex items-center justify-between">
                 Career Path Tutor
-                <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:text-[hsl(var(--cyan))] group-hover:translate-x-0.5 transition-all" />
+                <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:text-[hsl(var(--gold))] group-hover:translate-x-0.5 transition-all" />
               </h2>
               <p className="text-sm text-muted-foreground leading-relaxed">
                 Plan your cybersecurity career, identify knowledge gaps, and get a
@@ -107,7 +107,7 @@ const TutorSelectPage = () => {
               </p>
               {user?.career_path && (
                 <div className="mt-4 pt-4 border-t border-border">
-                  <span className="text-xs text-[hsl(var(--cyan))] font-mono">
+                  <span className="text-xs text-[hsl(var(--gold))] font-mono">
                     Current path: {user.career_path}
                   </span>
                 </div>

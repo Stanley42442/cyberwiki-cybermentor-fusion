@@ -12,17 +12,17 @@ const Search = () => {
 
   const courseResults = query.length > 0
     ? courses.filter(c => c.visible && (
-        c.title.toLowerCase().includes(query.toLowerCase()) ||
-        c.code.toLowerCase().includes(query.toLowerCase()) ||
-        c.description.toLowerCase().includes(query.toLowerCase())
+        (c.title ?? '').toLowerCase().includes(query.toLowerCase()) ||
+        (c.code ?? '').toLowerCase().includes(query.toLowerCase()) ||
+        (c.description ?? '').toLowerCase().includes(query.toLowerCase())
       ))
     : [];
 
   const contribResults = query.length > 0
     ? contributions.filter(c =>
-        c.title.toLowerCase().includes(query.toLowerCase()) ||
-        c.content.toLowerCase().includes(query.toLowerCase()) ||
-        c.authorName.toLowerCase().includes(query.toLowerCase())
+        (c.title ?? '').toLowerCase().includes(query.toLowerCase()) ||
+        (c.content ?? '').toLowerCase().includes(query.toLowerCase()) ||
+        (c.authorName ?? '').toLowerCase().includes(query.toLowerCase())
       ).slice(0, 10)
     : [];
 

@@ -813,7 +813,7 @@ const AdminDashboard = () => {
                             }
                           }}
                           disabled={isAutoGenerating || extractingId === c.id}
-                          className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-cyan-500/10 text-cyan-400 hover:bg-cyan-500/20 disabled:opacity-50 min-h-[34px] transition-colors">
+                          className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 disabled:opacity-50 min-h-[34px] transition-colors">
                           {extractingId === c.id ? (
                             <>
                               <svg className="animate-spin h-3 w-3" viewBox="0 0 24 24" fill="none">
