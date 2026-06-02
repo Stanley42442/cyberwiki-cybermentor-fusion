@@ -492,7 +492,22 @@ export default function CourseTutorPage() {
   const msgsEnd = useRef<HTMLDivElement>(null);
   const taRef   = useRef<HTMLTextAreaElement>(null);
 
+  // ── Smooth typewriter streaming ────────────────────────────────────────────
+  // streamRecvRef  — full text received from API so far
+  // streamDispRef  — text currently rendered on screen (trails recv)
+  // streamTimerRef — setInterval handle for the drain loop
+  const streamRecvRef  = useRef<string>('');
+  const streamDispRef  = useRef<string>('');
+  const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // 6 chars per 16ms tick ≈ 375 chars/sec — smooth but never visibly delayed
+  const STREAM_CPT = 6;
+
   // ── Auth guard ──────────────────────────────────────────────────────────────
+  // Cleanup streaming interval on unmount
+  useEffect(() => {
+    return () => { if (streamTimerRef.current) clearInterval(streamTimerRef.current); };
+  }, []);
+
   useEffect(() => { if (!authLoading && !user) navigate('/login'); }, [user, authLoading, navigate]);
   useEffect(() => { msgsEnd.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, loading]);
 
@@ -740,10 +755,29 @@ export default function CourseTutorPage() {
     try {
       const condensed = await condense(updated);
       if (condensed.length !== updated.length) { updated = condensed; setMessages(condensed); }
+      // ── Typewriter stream start ───────────────────────────────────────
+      streamRecvRef.current = '';
+      streamDispRef.current = '';
       setStreamingContent('');
+      if (streamTimerRef.current) clearInterval(streamTimerRef.current);
+      streamTimerRef.current = setInterval(() => {
+        const rcv = streamRecvRef.current;
+        const dis = streamDispRef.current;
+        if (dis.length < rcv.length) {
+          const next = rcv.slice(0, dis.length + STREAM_CPT);
+          streamDispRef.current = next;
+          setStreamingContent(next);
+        }
+      }, 16);
+
       const reply = await callAIStream(getPrompt(mode), condensed, (partial) => {
-        setStreamingContent(partial);
+        streamRecvRef.current = partial;   // just update the receive buffer
       }, setAiUsage);
+
+      // Stream ended — flush remaining chars and stop interval
+      clearInterval(streamTimerRef.current!);
+      streamTimerRef.current = null;
+      streamDispRef.current = reply;
       setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
       const final: Msg[] = [...condensed, { role: 'assistant', content: gate.reply }];

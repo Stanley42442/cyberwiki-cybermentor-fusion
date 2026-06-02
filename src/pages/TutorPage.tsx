@@ -574,6 +574,12 @@ export default function TutorPage() {
   const msgsEnd = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const sidebarScrollRef = useRef<HTMLDivElement>(null);
+
+  // ── Smooth typewriter streaming ────────────────────────────────────────────
+  const streamRecvRef  = useRef<string>('');
+  const streamDispRef  = useRef<string>('');
+  const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const STREAM_CPT = 6;
   const topicBtnRefs     = useRef<Record<string, HTMLButtonElement | null>>({});
   // ── In-memory conversation cache — keyed by "topicId:mode" ──
   // Survives topic switches within a session; cleared on page reload.
@@ -638,6 +644,11 @@ export default function TutorPage() {
     }, 1000);
     return () => clearInterval(t);
   }, [timerOn]);
+
+  // Cleanup streaming interval on unmount
+  useEffect(() => {
+    return () => { if (streamTimerRef.current) clearInterval(streamTimerRef.current); };
+  }, []);
 
   useEffect(() => { msgsEnd.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, loading]);
 
@@ -785,10 +796,29 @@ export default function TutorPage() {
         updated = condensed;
         setMessages(condensed);
       }
+      // ── Typewriter stream start ───────────────────────────────────────
+      streamRecvRef.current = '';
+      streamDispRef.current = '';
       setStreamingContent('');
+      if (streamTimerRef.current) clearInterval(streamTimerRef.current);
+      streamTimerRef.current = setInterval(() => {
+        const rcv = streamRecvRef.current;
+        const dis = streamDispRef.current;
+        if (dis.length < rcv.length) {
+          const next = rcv.slice(0, dis.length + STREAM_CPT);
+          streamDispRef.current = next;
+          setStreamingContent(next);
+        }
+      }, 16);
+
       const reply = await callAIStream(sys, condensed, (partial) => {
-        setStreamingContent(partial);
+        streamRecvRef.current = partial;   // just update the receive buffer
       }, setAiUsage);
+
+      // Stream ended — flush remaining chars and stop interval
+      clearInterval(streamTimerRef.current!);
+      streamTimerRef.current = null;
+      streamDispRef.current = reply;
       setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
       const final: Msg[] = [...condensed, { role: 'assistant', content: gate.reply }];
