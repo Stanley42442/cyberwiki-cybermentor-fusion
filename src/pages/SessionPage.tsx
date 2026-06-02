@@ -75,12 +75,12 @@ function urgencyBadge(days: number): string {
 }
 
 const EVENT_TYPE_META: Record<string, { icon: JSX.Element; label: string; color: string }> = {
-  semester_start: { icon: <GraduationCap className="w-4 h-4" />, label: 'Semester Start',    color: 'text-green-400'  },
+  semester_start: { icon: <GraduationCap className="w-4 h-4" />, label: 'Semester Start',    color: 'text-[hsl(var(--primary))]' },
   semester_end:   { icon: <GraduationCap className="w-4 h-4" />, label: 'Semester End',      color: 'text-amber-400'  },
   exam_period:    { icon: <BookOpen      className="w-4 h-4" />, label: 'Exam Period',        color: 'text-red-400'    },
-  break:          { icon: <Coffee        className="w-4 h-4" />, label: 'Break',              color: 'text-cyan-400'   },
+  break:          { icon: <Coffee        className="w-4 h-4" />, label: 'Break',              color: 'text-[hsl(var(--cyan))]'     },
   holiday:        { icon: <Calendar      className="w-4 h-4" />, label: 'Public Holiday',     color: 'text-purple-400' },
-  registration:   { icon: <Clock        className="w-4 h-4" />, label: 'Registration',       color: 'text-blue-400'   },
+  registration:   { icon: <Clock        className="w-4 h-4" />, label: 'Registration',       color: 'text-[hsl(var(--gold))]'     },
   timetable:      { icon: <Calendar     className="w-4 h-4" />, label: 'Timetable',          color: 'text-primary'    },
   other:          { icon: <Info         className="w-4 h-4" />, label: 'Event',              color: 'text-muted-foreground' },
 };

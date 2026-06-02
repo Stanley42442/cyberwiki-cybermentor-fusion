@@ -389,7 +389,7 @@ const Contribute = () => {
                       </div>
                     )}
                     {!isExtracting && extractedText && extractedText.length > 50 && (
-                      <div className="flex items-center gap-1.5 mt-1.5 text-xs text-green-500">
+                      <div className="flex items-center gap-1.5 mt-1.5 text-xs text-[hsl(var(--primary))]">
                         <CheckCircle2 className="w-3 h-3" />
                         {extractedText.trim().split(/\s+/).filter(Boolean).length.toLocaleString()} words extracted — AI will read the full document
                       </div>
