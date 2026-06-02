@@ -162,7 +162,7 @@ const Profile = () => {
 
   return (
     <Layout>
-      <div className="container mx-auto px-4 py-8 max-w-2xl">
+      <div className="container mx-auto px-4 py-8 max-w-2xl overflow-x-hidden">
         <h1 className="text-3xl font-bold text-foreground mb-6">Profile</h1>
 
         {/* ── Alert for existing users without a real email ── */}
@@ -282,7 +282,7 @@ const Profile = () => {
           {/* Stats */}
           <div className="grid grid-cols-3 gap-4 text-center border-t border-border pt-4">
             <div>
-              <p className="text-2xl font-bold text-foreground">{userContribs.length}</p>
+              <p className="text-2xl font-bold text-foreground truncate">{userContribs.length}</p>
               <p className="text-xs text-muted-foreground">Total</p>
             </div>
             <div>
@@ -302,12 +302,12 @@ const Profile = () => {
           <p className="text-xs text-muted-foreground mb-4">
             Adjust the text size across the entire website. Saved in your browser.
           </p>
-          <div className="flex gap-2 flex-wrap">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {FONT_SIZES.map(({ key, label, px }) => (
               <button
                 key={key}
                 onClick={() => handleFontSize(key)}
-                className={`flex flex-col items-center px-4 py-2.5 rounded-xl border text-sm font-medium transition-all min-w-[80px] ${
+                className={`flex flex-col items-center px-4 py-2.5 rounded-xl border text-sm font-medium transition-all w-full ${
                   fontSize === key
                     ? 'bg-primary text-primary-foreground border-primary shadow-sm'
                     : 'bg-background border-border text-muted-foreground hover:border-primary/40 hover:text-foreground'
@@ -342,7 +342,7 @@ const Profile = () => {
               placeholder={hasRealEmail ? 'New email address' : 'e.g. chidi@gmail.com'}
               value={newEmail}
               onChange={e => setNewEmail(e.target.value)}
-              className="flex-1 px-4 py-2.5 rounded-xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors text-sm"
+              className="flex-1 min-w-0 px-4 py-2.5 rounded-xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors text-sm"
             />
             <button
               type="submit"
