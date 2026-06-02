@@ -1171,11 +1171,11 @@ export default function TutorPage() {
                   )}
                   {messages.filter(m => !m.isSummary).map((m, i) => (
                     <div key={i} className={`flex gap-3 ${m.role === 'user' ? 'flex-row-reverse' : 'flex-row'} min-w-0`}>
-                      <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm flex-shrink-0 ${m.role === 'assistant' ? 'bg-primary/15 border border-primary/25 text-primary' : 'bg-secondary border border-border text-muted-foreground text-xs font-mono'}`}>
+                      <div className={`w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 mt-0.5 ${m.role === 'assistant' ? 'bg-primary/15 border border-primary/25 text-[10px] font-mono font-bold text-primary' : 'bg-secondary border border-border text-[11px] font-mono font-semibold text-muted-foreground'}`}>
                         {m.role === 'assistant' ? 'AI' : user?.display_name?.charAt(0).toUpperCase() ?? 'U'}
                       </div>
                       {m.role === 'assistant' ? (
-                        <div className="min-w-0 max-w-[85%] tutor-bubble-ai">
+                        <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
                           <SafeMarkdown content={stripAIThinking(m.content)} />
                         </div>
                       ) : (
@@ -1187,13 +1187,13 @@ export default function TutorPage() {
                   ))}
                   {streamingContent !== null && (
                     <div className="flex gap-3 flex-row min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-xs font-mono text-primary flex-shrink-0">AI</div>
-                      <div className="min-w-0 max-w-[85%] tutor-bubble-ai">
+                      <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
+                      <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
                         <SafeMarkdown content={stripAIThinking(streamingContent) + '\u258c'} />
                       </div>
                     </div>
                   )}
-                  {streamingContent === null && (loading || summarising) && <div className="flex gap-3"><div className="w-8 h-8 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-xs font-mono text-primary flex-shrink-0">AI</div><div className="tutor-bubble-ai flex items-center gap-1.5"><span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" /></div></div>}
+                  {streamingContent === null && (loading || summarising) && <div className="flex gap-3"><div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div><div className="text-sm leading-7 flex items-center gap-1.5 px-1"><span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" /></div></div>}
                   {error && <ErrorCard raw={error} onRetry={() => setError(null)} onDismiss={() => setError(null)} />}
                   <div ref={msgsEnd} />
                 </div>
