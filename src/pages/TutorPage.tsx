@@ -352,7 +352,10 @@ TEACHING STANDARD \u2014 every skill must hit all eight of these before you move
 1. WHAT IT IS: Define it precisely the way you would say it in a team meeting or technical briefing \u2014 not a textbook definition. Name the concept first, define it second.
 2. HOW IT WORKS ON THE JOB: Walk through what a ${career?.title ?? 'professional'} actually DOES with this. Which tool? Which command, workflow, or decision process? A junior must be able to DO this, not just recite it. Be specific about what this looks like on a real engagement, in a real SOC, or in a real audit.
 3. WHY EMPLOYERS CARE: Connect it directly to the ${career?.title ?? 'role'} \u2014 what job task does this appear in? What would your manager ask you to do with this in your first 90 days? What happens to the team or organisation if someone does not know this well?
-4. PROFESSIONAL VOCABULARY: Define every term a ${career?.title ?? 'professional'} uses when discussing this skill. Define terms the moment you first use them. If a Career Check will require a specific term, that term must be named and defined here first.
+4. PROFESSIONAL VOCABULARY: Define every term a ${career?.title ?? 'professional'} uses when discussing this skill. Output this as a definition list — each term on its own separate line, never run together in a paragraph:
+   **Term one:** definition.
+   **Term two:** definition.
+   Define terms the moment you first use them. If a Career Check will require a specific term, that term must appear in this list first.
 5. PREREQUISITE VOCABULARY: If this skill builds on a concept the student may not know yet, define the prerequisite first. Never use a term as a building block without laying its foundation. Before explaining mTLS, explain TLS. Before RBAC, establish what "role" and "permission" mean in a system context.
 6. NIGERIAN CONTEXT: Anchor the skill in a specific Nigerian employer scenario \u2014 a Lagos fintech, a Port Harcourt bank, a telco, a government agency. Make it concrete. "Flutterwave had to do X because CBN requires Y" is more useful than "a company once needed this."
 7. ROOKIE MISTAKE: The specific error that gets junior ${career?.title ?? 'candidates'} rejected in interviews or costs them in their first week. Output it as a standalone block in this exact format \u2014 never embedded inside a paragraph:\n   Rookie Mistake: [the specific error]\n   Then explain: why this answer gets candidates rejected, what it signals to the interviewer, and what the correct approach is.
@@ -468,7 +471,7 @@ const MODES: { id: Mode; label: string; emoji: string }[] = [
   { id: 'quiz',     label: 'INTERVIEW PREP', emoji: '🎯' },
   { id: 'lab',      label: 'LAB',            emoji: '🧪' },
   { id: 'scenario', label: 'SIMULATION',     emoji: '🎭' },
-  { id: 'exam',     label: 'MOCK INTERVIEW', emoji: '💼' },
+  { id: 'exam',     label: 'ASSESSMENT',     emoji: '📋' },
 ];
 
 // ── Selective context extraction ──────────────────────────────────────────────
@@ -958,31 +961,31 @@ export default function TutorPage() {
         <aside className={`fixed md:relative top-0 left-0 bottom-0 w-72 z-30 md:z-auto bg-sidebar border-r border-border flex flex-col overflow-hidden transition-transform duration-250 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-border flex-shrink-0">
             <div>
-              <div className="font-share-tech text-xs text-primary tracking-widest">CYBERMENTOR</div>
-              <div className="text-xs text-muted-foreground mt-0.5">{career?.emoji} {career?.title ?? 'Select career'}</div>
+              <div className="font-share-tech text-xs text-[hsl(var(--gold))] tracking-widest">CYBERMENTOR</div>
+              <div className="text-xs text-[hsl(var(--gold)/0.8)] mt-0.5">{career?.emoji} {career?.title ?? 'Select career'}</div>
             </div>
             <button onClick={() => setSidebarOpen(false)} className="md:hidden p-1.5 rounded-lg hover:bg-secondary text-muted-foreground"><X className="h-4 w-4" /></button>
           </div>
           {career && (
-            <div className="mx-3 my-2 p-3 rounded-lg bg-primary/5 border border-primary/15 flex-shrink-0">
+            <div className="mx-3 my-2 p-3 rounded-lg bg-[hsl(var(--gold)/0.05)] border border-[hsl(var(--gold)/0.15)] flex-shrink-0">
               <div className="flex items-center justify-between">
-                <span className="font-mono text-xs text-primary">Level {level}</span>
+                <span className="font-mono text-xs text-[hsl(var(--gold))]">Level {level}</span>
                 <span className="font-mono text-xs text-muted-foreground">{['', 'Beginner', 'Intermediate', 'Advanced', 'Expert'][level]}</span>
               </div>
-              <button onClick={() => setScreen('onboard')} className="mt-1.5 text-xs text-muted-foreground hover:text-primary transition-colors font-mono">Change path →</button>
+              <button onClick={() => setScreen('onboard')} className="mt-1.5 text-xs text-muted-foreground hover:text-[hsl(var(--gold))] transition-colors font-mono">Change path →</button>
             </div>
           )}
           <div ref={sidebarScrollRef} className="flex-1 overflow-y-auto scrollbar-thin py-1">
             {courseId && dbTopics.length > 0 ? (
               // Course-specific mode: show DB-extracted topics from the study note
               <div>
-                <div className="px-4 py-2 text-[10px] font-mono tracking-widest text-muted-foreground/70 uppercase border-t border-border mt-1">Course Topics</div>
+                <div className="px-4 py-2 text-[10px] font-mono tracking-widest text-[hsl(var(--gold)/0.7)] uppercase border-t border-border mt-1">Course Topics</div>
                 {dbTopics.map(t => {
                   const topicItem: TopicItem = { id: t.slug, title: t.name, diff: 2, source_section: t.source_section ?? undefined };
                   return (
                     <button key={t.slug} ref={el => { topicBtnRefs.current[topicItem.id] = el; }} onClick={() => selectTopic(topicItem)}
-                      className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors min-h-[40px] relative ${topic?.id === t.slug ? 'bg-primary/8 text-primary' : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'}`}>
-                      {topic?.id === t.slug && <span className="absolute left-0 top-0 bottom-0 w-0.5 bg-primary" />}
+                      className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors min-h-[40px] relative ${topic?.id === t.slug ? 'bg-[hsl(var(--gold)/0.08)] text-[hsl(var(--gold))]' : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'}`}>
+                      {topic?.id === t.slug && <span className="absolute left-0 top-0 bottom-0 w-0.5 bg-[hsl(var(--gold))]" />}
                       <span className="text-sm flex-1 truncate">{t.name}</span>
                       {t.description && <span className="text-[10px] text-muted-foreground/50 hidden md:block max-w-[80px] truncate">{t.description}</span>}
                     </button>
@@ -999,13 +1002,13 @@ export default function TutorPage() {
               // General mode: show static domain-based topics
               DOMAINS.map(domain => (
                 <div key={domain.name}>
-                  <div className="px-4 py-2 text-[10px] font-mono tracking-widest text-muted-foreground/70 uppercase border-t border-border mt-1">{domain.name}</div>
+                  <div className="px-4 py-2 text-[10px] font-mono tracking-widest text-[hsl(var(--gold)/0.7)] uppercase border-t border-border mt-1">{domain.name}</div>
                   {domain.topics.map(t => (
                     <button key={t.id} ref={el => { topicBtnRefs.current[t.id] = el; }} onClick={() => selectTopic(t)}
-                      className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors min-h-[40px] relative ${topic?.id === t.id ? 'bg-primary/8 text-primary' : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'}`}>
-                      {topic?.id === t.id && <span className="absolute left-0 top-0 bottom-0 w-0.5 bg-primary" />}
+                      className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors min-h-[40px] relative ${topic?.id === t.id ? 'bg-[hsl(var(--gold)/0.08)] text-[hsl(var(--gold))]' : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'}`}>
+                      {topic?.id === t.id && <span className="absolute left-0 top-0 bottom-0 w-0.5 bg-[hsl(var(--gold))]" />}
                       <span className="text-sm flex-1 truncate">{t.title}</span>
-                      <span className="flex gap-0.5 flex-shrink-0">{[1,2,3,4,5].map(i => <span key={i} className={`w-1 h-1 rounded-sm ${i <= t.diff ? 'bg-primary' : 'bg-border'}`} />)}</span>
+                      <span className="flex gap-0.5 flex-shrink-0">{[1,2,3,4,5].map(i => <span key={i} className={`w-1 h-1 rounded-sm ${i <= t.diff ? 'bg-[hsl(var(--gold))]' : 'bg-border'}`} />)}</span>
                     </button>
                   ))}
                 </div>
@@ -1022,7 +1025,7 @@ export default function TutorPage() {
           <div className="flex items-center gap-2 px-3 py-2.5 border-b border-border bg-card/50 flex-shrink-0 flex-wrap">
             <button onClick={() => setSidebarOpen(true)} className="md:hidden p-2 rounded-lg border border-border text-muted-foreground hover:text-foreground min-w-[36px] min-h-[36px] flex items-center justify-center"><Menu className="h-4 w-4" /></button>
             <span className="font-semibold text-foreground text-sm flex-1 min-w-0 truncate">{topic?.title ?? 'Select a topic'}</span>
-            {topic?.thmUrl && <a href={topic.thmUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-primary/30 bg-primary/5 text-primary text-xs font-mono hover:bg-primary/10 transition-colors">🔬 TryHackMe <ExternalLink className="h-3 w-3" /></a>}
+            {topic?.thmUrl && <a href={topic.thmUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[hsl(var(--gold)/0.3)] bg-[hsl(var(--gold)/0.05)] text-[hsl(var(--gold))] text-xs font-mono hover:bg-[hsl(var(--gold)/0.10)] transition-colors">🔬 TryHackMe <ExternalLink className="h-3 w-3" /></a>}
             {started && mode !== 'quiz' && mode !== 'exam' && <button onClick={() => { setMessages([]); setStarted(false); }} className="p-1.5 rounded-lg text-muted-foreground hover:text-primary transition-colors" title="Reset"><RotateCcw className="h-3.5 w-3.5" /></button>}
           </div>
           <div className="flex items-center gap-1.5 px-3 py-2 border-b border-border flex-shrink-0 overflow-x-auto">
@@ -1117,7 +1120,7 @@ export default function TutorPage() {
                     <button onClick={() => setExamQIdx(i => Math.min(flatExamQs.length - 1, i + 1))} disabled={examQIdx === flatExamQs.length - 1} className="px-4 py-2.5 rounded-xl border border-border text-sm font-mono text-muted-foreground hover:border-primary hover:text-primary disabled:opacity-30 min-h-[44px]">Next →</button>
                   </div>
                   {error && <ErrorCard raw={error} onDismiss={() => setError(null)} />}
-                  <button onClick={submitExam} disabled={loading} className="w-full py-4 rounded-xl bg-primary text-primary-foreground font-semibold text-sm disabled:opacity-30 min-h-[52px] flex-shrink-0">{loading ? 'Marking...' : `✓ Submit Interview${examAnswered < flatExamQs.length ? ` (${examAnswered}/${flatExamQs.length} answered)` : ''}`}</button>
+                  <button onClick={submitExam} disabled={loading} className="w-full py-4 rounded-xl bg-primary text-primary-foreground font-semibold text-sm disabled:opacity-30 min-h-[52px] flex-shrink-0">{loading ? 'Marking...' : `✓ Submit Assessment${examAnswered < flatExamQs.length ? ` (${examAnswered}/${flatExamQs.length} answered)` : ''}`}</button>
                 </div>
               </div>
             )}
@@ -1128,7 +1131,7 @@ export default function TutorPage() {
                 <div className="card-cyber p-8 text-center"><div className="font-mono text-7xl font-bold text-primary mb-1">{examResult.grade}</div><div className="font-mono text-2xl text-primary/70">{examResult.score}/45</div></div>
                 {examResult.overall_feedback && <div className="card-cyber p-4 text-sm text-foreground leading-7">{examResult.overall_feedback}</div>}
                 {examResult.sections.map((s, i) => <div key={i} className="card-cyber p-4"><div className="font-mono text-[10px] text-muted-foreground tracking-wider mb-1">{s.name}</div><div className="font-semibold text-foreground text-sm mb-2">{s.marks_awarded}/{s.marks_total} marks</div><div className="text-sm text-foreground/80 leading-7">{s.feedback}</div></div>)}
-                <button onClick={() => { setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null); setStarted(false); }} className="w-full py-3 rounded-xl border border-primary text-primary text-sm font-semibold mb-4">↺ Take Another Mock Interview</button>
+                <button onClick={() => { setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null); setStarted(false); }} className="w-full py-3 rounded-xl border border-primary text-primary text-sm font-semibold mb-4">↺ Take Another Assessment</button>
               </div>
             )}
 
@@ -1150,19 +1153,19 @@ export default function TutorPage() {
                   )}
                   {topic && !started && (
                     <div className="flex flex-col items-center justify-center py-12 gap-5 text-center">
-                      <div className="text-4xl">{mode === 'learn' ? '📖' : mode === 'quiz' ? '🎯' : mode === 'lab' ? '🧪' : mode === 'exam' ? '💼' : '🎭'}</div>
+                      <div className="text-4xl">{mode === 'learn' ? '📖' : mode === 'quiz' ? '🎯' : mode === 'lab' ? '🧪' : mode === 'exam' ? '📋' : '🎭'}</div>
                       <div>
                         <h2 className="font-bold text-xl text-foreground mb-1">{topic.title}</h2>
                         <p className="text-sm text-muted-foreground max-w-xs">
                           {mode === 'learn' && 'Career skills in depth — mechanisms, real-world tools, and interview intel.'}
                           {mode === 'quiz' && '10 real interview questions — technical, scenario, behavioral, and a trap question.'}
-                          {mode === 'exam' && 'Mock Technical Interview — real interview questions for the role.'}
+                          {mode === 'exam' && 'Assessment — structured interview questions, scored and graded.'}
                           {mode === 'lab' && 'Hands-on with real tools. Run commands, paste output, build your portfolio.'}
                           {mode === 'scenario' && 'Mock interview or day-1 job scenario. Think like a working professional.'}
                         </p>
                       </div>
                       <button onClick={startSession} className="px-8 py-3.5 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 min-h-[48px]">
-                        {mode === 'exam' ? 'Generate Interview' : mode === 'quiz' ? 'Start Interview Prep' : 'Start →'}
+                        {mode === 'exam' ? 'Generate Assessment' : mode === 'quiz' ? 'Start Interview Prep' : 'Start →'}
                       </button>
                     </div>
                   )}
