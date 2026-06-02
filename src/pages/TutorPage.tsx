@@ -464,11 +464,11 @@ type QuizPhase = 'idle' | 'loading' | 'form' | 'grading' | 'done';
 type ExamPhase = 'idle' | 'loading' | 'form' | 'grading' | 'done';
 
 const MODES: { id: Mode; label: string; emoji: string }[] = [
-  { id: 'learn',    label: 'LEARN',    emoji: '📖' },
-  { id: 'quiz',     label: 'QUIZ',     emoji: '❓' },
-  { id: 'lab',      label: 'LAB',      emoji: '🧪' },
-  { id: 'scenario', label: 'SCENARIO', emoji: '🏢' },
-  { id: 'exam',     label: 'EXAM',     emoji: '📝' },
+  { id: 'learn',    label: 'LEARN',          emoji: '📖' },
+  { id: 'quiz',     label: 'INTERVIEW PREP', emoji: '🎯' },
+  { id: 'lab',      label: 'LAB',            emoji: '🧪' },
+  { id: 'scenario', label: 'SIMULATION',     emoji: '🎭' },
+  { id: 'exam',     label: 'MOCK INTERVIEW', emoji: '💼' },
 ];
 
 // ── Selective context extraction ──────────────────────────────────────────────
@@ -1117,7 +1117,7 @@ export default function TutorPage() {
                     <button onClick={() => setExamQIdx(i => Math.min(flatExamQs.length - 1, i + 1))} disabled={examQIdx === flatExamQs.length - 1} className="px-4 py-2.5 rounded-xl border border-border text-sm font-mono text-muted-foreground hover:border-primary hover:text-primary disabled:opacity-30 min-h-[44px]">Next →</button>
                   </div>
                   {error && <ErrorCard raw={error} onDismiss={() => setError(null)} />}
-                  <button onClick={submitExam} disabled={loading} className="w-full py-4 rounded-xl bg-primary text-primary-foreground font-semibold text-sm disabled:opacity-30 min-h-[52px] flex-shrink-0">{loading ? 'Marking...' : `✓ Submit Exam${examAnswered < flatExamQs.length ? ` (${examAnswered}/${flatExamQs.length})` : ''}`}</button>
+                  <button onClick={submitExam} disabled={loading} className="w-full py-4 rounded-xl bg-primary text-primary-foreground font-semibold text-sm disabled:opacity-30 min-h-[52px] flex-shrink-0">{loading ? 'Marking...' : `✓ Submit Interview${examAnswered < flatExamQs.length ? ` (${examAnswered}/${flatExamQs.length} answered)` : ''}`}</button>
                 </div>
               </div>
             )}
@@ -1128,7 +1128,7 @@ export default function TutorPage() {
                 <div className="card-cyber p-8 text-center"><div className="font-mono text-7xl font-bold text-primary mb-1">{examResult.grade}</div><div className="font-mono text-2xl text-primary/70">{examResult.score}/45</div></div>
                 {examResult.overall_feedback && <div className="card-cyber p-4 text-sm text-foreground leading-7">{examResult.overall_feedback}</div>}
                 {examResult.sections.map((s, i) => <div key={i} className="card-cyber p-4"><div className="font-mono text-[10px] text-muted-foreground tracking-wider mb-1">{s.name}</div><div className="font-semibold text-foreground text-sm mb-2">{s.marks_awarded}/{s.marks_total} marks</div><div className="text-sm text-foreground/80 leading-7">{s.feedback}</div></div>)}
-                <button onClick={() => { setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null); setStarted(false); }} className="w-full py-3 rounded-xl border border-primary text-primary text-sm font-semibold mb-4">↺ Take Another Exam</button>
+                <button onClick={() => { setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null); setStarted(false); }} className="w-full py-3 rounded-xl border border-primary text-primary text-sm font-semibold mb-4">↺ Take Another Mock Interview</button>
               </div>
             )}
 
@@ -1150,19 +1150,19 @@ export default function TutorPage() {
                   )}
                   {topic && !started && (
                     <div className="flex flex-col items-center justify-center py-12 gap-5 text-center">
-                      <div className="text-4xl">{mode === 'learn' ? '📖' : mode === 'quiz' ? '❓' : mode === 'lab' ? '🧪' : '🏢'}</div>
+                      <div className="text-4xl">{mode === 'learn' ? '📖' : mode === 'quiz' ? '🎯' : mode === 'lab' ? '🧪' : mode === 'exam' ? '💼' : '🎭'}</div>
                       <div>
                         <h2 className="font-bold text-xl text-foreground mb-1">{topic.title}</h2>
                         <p className="text-sm text-muted-foreground max-w-xs">
-                          {mode === 'learn' && 'Guided teaching with depth, analogies, and real-world examples.'}
-                          {mode === 'quiz' && '10 questions — answer all, then submit at once.'}
+                          {mode === 'learn' && 'Career skills in depth — mechanisms, real-world tools, and interview intel.'}
+                          {mode === 'quiz' && '10 real interview questions — technical, scenario, behavioral, and a trap question.'}
                           {mode === 'exam' && 'Mock Technical Interview — real interview questions for the role.'}
-                          {mode === 'lab' && 'Hands-on. Run real commands and paste output here.'}
-                          {mode === 'scenario' && 'Real client brief. Reason through architecture and security controls.'}
+                          {mode === 'lab' && 'Hands-on with real tools. Run commands, paste output, build your portfolio.'}
+                          {mode === 'scenario' && 'Mock interview or day-1 job scenario. Think like a working professional.'}
                         </p>
                       </div>
                       <button onClick={startSession} className="px-8 py-3.5 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 min-h-[48px]">
-                        {mode === 'exam' ? 'Generate Exam' : mode === 'quiz' ? 'Start Quiz' : 'Start →'}
+                        {mode === 'exam' ? 'Generate Interview' : mode === 'quiz' ? 'Start Interview Prep' : 'Start →'}
                       </button>
                     </div>
                   )}
