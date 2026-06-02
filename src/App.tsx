@@ -7,6 +7,7 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/lib/theme-context";
+import "@/lib/font-size"; // auto-applies saved font-size preference before first render
 import { AuthProvider } from "@/lib/auth-context";
 import { CoursesProvider } from "@/lib/courses-context";
 import { ContributionsProvider } from "@/lib/contributions-context";

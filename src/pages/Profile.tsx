@@ -1,4 +1,5 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
+import { FONT_SIZES, type FontSizeKey, getSavedFontSize, applyFontSize } from "@/lib/font-size";
 import AvatarCropModal from "@/components/AvatarCropModal";
 import Layout from "@/components/Layout";
 import { useAuth } from "@/lib/auth-context";
@@ -19,6 +20,13 @@ const Profile = () => {
   const [editingName, setEditingName] = useState(false);
   const [newName, setNewName] = useState("");
   const [nameLoading, setNameLoading] = useState(false);
+
+  // Font size state
+  const [fontSize, setFontSizeState] = useState<FontSizeKey>(getSavedFontSize);
+  const handleFontSize = (key: FontSizeKey) => {
+    applyFontSize(key);
+    setFontSizeState(key);
+  };
 
   // Avatar state
   const [avatarLoading, setAvatarLoading] = useState(false);
@@ -286,6 +294,36 @@ const Profile = () => {
               <p className="text-xs text-muted-foreground">Accuracy</p>
             </div>
           </div>
+        </div>
+
+        {/* ── Accessibility ── */}
+        <div className="card-cyber p-6 mb-6">
+          <h2 className="text-lg font-bold text-foreground mb-1">Accessibility</h2>
+          <p className="text-xs text-muted-foreground mb-4">
+            Adjust the text size across the entire website. Saved in your browser.
+          </p>
+          <div className="flex gap-2 flex-wrap">
+            {FONT_SIZES.map(({ key, label, px }) => (
+              <button
+                key={key}
+                onClick={() => handleFontSize(key)}
+                className={`flex flex-col items-center px-4 py-2.5 rounded-xl border text-sm font-medium transition-all min-w-[80px] ${
+                  fontSize === key
+                    ? 'bg-primary text-primary-foreground border-primary shadow-sm'
+                    : 'bg-background border-border text-muted-foreground hover:border-primary/40 hover:text-foreground'
+                }`}
+              >
+                <span style={{ fontSize: `${px}px`, lineHeight: 1 }} className="font-bold mb-0.5">A</span>
+                <span className="text-[10px] opacity-80">{label}</span>
+              </button>
+            ))}
+          </div>
+          {fontSize !== 'default' && (
+            <p className="text-xs text-muted-foreground mt-3 flex items-center gap-1.5">
+              <span className="text-primary">✓</span>
+              Larger text is active. Select Default to restore the original size.
+            </p>
+          )}
         </div>
 
         {/* ── Email & Security ── */}
