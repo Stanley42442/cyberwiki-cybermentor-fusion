@@ -492,22 +492,7 @@ export default function CourseTutorPage() {
   const msgsEnd = useRef<HTMLDivElement>(null);
   const taRef   = useRef<HTMLTextAreaElement>(null);
 
-  // ── Smooth typewriter streaming ────────────────────────────────────────────
-  // streamRecvRef  — full text received from API so far
-  // streamDispRef  — text currently rendered on screen (trails recv)
-  // streamTimerRef — setInterval handle for the drain loop
-  const streamRecvRef  = useRef<string>('');
-  const streamDispRef  = useRef<string>('');
-  const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  // 6 chars per 16ms tick ≈ 375 chars/sec — smooth but never visibly delayed
-  const STREAM_CPT = 6;
-
   // ── Auth guard ──────────────────────────────────────────────────────────────
-  // Cleanup streaming interval on unmount
-  useEffect(() => {
-    return () => { if (streamTimerRef.current) clearInterval(streamTimerRef.current); };
-  }, []);
-
   useEffect(() => { if (!authLoading && !user) navigate('/login'); }, [user, authLoading, navigate]);
   useEffect(() => { msgsEnd.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, loading]);
 
@@ -755,29 +740,10 @@ export default function CourseTutorPage() {
     try {
       const condensed = await condense(updated);
       if (condensed.length !== updated.length) { updated = condensed; setMessages(condensed); }
-      // ── Typewriter stream start ───────────────────────────────────────
-      streamRecvRef.current = '';
-      streamDispRef.current = '';
       setStreamingContent('');
-      if (streamTimerRef.current) clearInterval(streamTimerRef.current);
-      streamTimerRef.current = setInterval(() => {
-        const rcv = streamRecvRef.current;
-        const dis = streamDispRef.current;
-        if (dis.length < rcv.length) {
-          const next = rcv.slice(0, dis.length + STREAM_CPT);
-          streamDispRef.current = next;
-          setStreamingContent(next);
-        }
-      }, 16);
-
       const reply = await callAIStream(getPrompt(mode), condensed, (partial) => {
-        streamRecvRef.current = partial;   // just update the receive buffer
+        setStreamingContent(partial);
       }, setAiUsage);
-
-      // Stream ended — flush remaining chars and stop interval
-      clearInterval(streamTimerRef.current!);
-      streamTimerRef.current = null;
-      streamDispRef.current = reply;
       setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
       const final: Msg[] = [...condensed, { role: 'assistant', content: gate.reply }];
@@ -933,11 +899,11 @@ export default function CourseTutorPage() {
         <aside className={`fixed md:relative top-0 left-0 bottom-0 w-72 z-30 md:z-auto bg-sidebar border-r border-border flex flex-col overflow-hidden transition-transform duration-250 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-border flex-shrink-0">
             <div className="min-w-0 flex-1 pr-2">
-              <div className="font-mono text-[10px] text-primary tracking-widest uppercase">CyberWiki · UNIPORT</div>
+              <div className="font-mono text-[0.625rem] text-primary tracking-widest uppercase">CyberWiki · UNIPORT</div>
               {activeCourse ? (
                 <>
-                  <div className="font-mono text-[11px] text-gold font-semibold mt-0.5">{activeCourse.code}</div>
-                  <div className="text-[11px] text-muted-foreground truncate">{activeCourse.title}</div>
+                  <div className="font-mono text-[0.6875rem] text-gold font-semibold mt-0.5">{activeCourse.code}</div>
+                  <div className="text-[0.6875rem] text-muted-foreground truncate">{activeCourse.title}</div>
                 </>
               ) : (
                 <div className="text-xs text-muted-foreground mt-0.5">Select a course to begin</div>
@@ -954,7 +920,7 @@ export default function CourseTutorPage() {
               if (!yc.length) return null;
               return (
                 <div key={year}>
-                  <div className="px-4 py-1.5 text-[10px] font-mono tracking-widest text-muted-foreground/60 uppercase border-t border-border mt-1">Year {year}</div>
+                  <div className="px-4 py-1.5 text-[0.625rem] font-mono tracking-widest text-muted-foreground/60 uppercase border-t border-border mt-1">Year {year}</div>
                   {yc.map(course => {
                     const isExp   = expandedCourse === course.id;
                     const topics  = topicsByCourse[course.id] ?? [];
@@ -972,7 +938,7 @@ export default function CourseTutorPage() {
                         >
                           <BookOpen className="w-3.5 h-3.5 flex-shrink-0 text-muted-foreground" />
                           <div className="flex-1 min-w-0">
-                            <div className="font-mono text-[11px] text-gold font-semibold">{course.code}</div>
+                            <div className="font-mono text-[0.6875rem] text-gold font-semibold">{course.code}</div>
                             <div className="text-xs text-muted-foreground truncate">{course.title}</div>
                           </div>
                           <ChevronRight className={`w-3.5 h-3.5 text-muted-foreground transition-transform flex-shrink-0 ${isExp ? 'rotate-90' : ''}`} />
@@ -987,13 +953,13 @@ export default function CourseTutorPage() {
                             ) : topics.length === 0 ? (
                               <div className="px-6 py-3">
                                 <p className="text-xs text-muted-foreground">No topics yet.</p>
-                                <p className="text-[11px] text-muted-foreground/60 mt-0.5">Topics appear after contributions are approved.</p>
+                                <p className="text-[0.6875rem] text-muted-foreground/60 mt-0.5">Topics appear after contributions are approved.</p>
                               </div>
                             ) : (
                               <>
                                 <div className="flex items-center justify-between px-4 pt-2 pb-1">
-                                  <span className="text-[9px] font-mono tracking-widest text-muted-foreground/50 uppercase">Topics</span>
-                                  <span className="text-[9px] font-mono text-gold font-semibold">
+                                  <span className="text-[0.5625rem] font-mono tracking-widest text-muted-foreground/50 uppercase">Topics</span>
+                                  <span className="text-[0.5625rem] font-mono text-gold font-semibold">
                                     {(() => { const idx = topics.findIndex(t => t.slug === activeTopic?.slug && activeCourseId === course.id); return idx >= 0 ? `${idx + 1} / ${topics.length}` : `0 / ${topics.length}`; })()}
                                   </span>
                                 </div>
@@ -1028,7 +994,7 @@ export default function CourseTutorPage() {
             <Link to="/contribute" className="flex items-center gap-2 text-xs text-muted-foreground hover:text-primary transition-colors">
               <span>📝</span> Add course notes
             </Link>
-            <p className="text-[10px] text-muted-foreground/50 mt-1">Topics appear when contributions are approved</p>
+            <p className="text-[0.625rem] text-muted-foreground/50 mt-1">Topics appear when contributions are approved</p>
           </div>
         </aside>
 
@@ -1046,7 +1012,7 @@ export default function CourseTutorPage() {
             <div className="flex-1 min-w-0">
               {activeTopic ? (
                 <>
-                  <div className="font-mono text-[11px] text-gold font-semibold">{activeCourse?.code}</div>
+                  <div className="font-mono text-[0.6875rem] text-gold font-semibold">{activeCourse?.code}</div>
                   <div className="font-semibold text-sm text-foreground truncate">{activeTopic.name}</div>
                 </>
               ) : (
@@ -1056,7 +1022,7 @@ export default function CourseTutorPage() {
             <div className="flex items-center gap-2">
               {/* Today's usage counter — matches mockup "Today 3 / 20" */}
               {aiUsage && (
-                <span className="text-[11px] font-mono text-muted-foreground border border-border px-2.5 py-1 rounded-full">
+                <span className="text-[0.6875rem] font-mono text-muted-foreground border border-border px-2.5 py-1 rounded-full">
                   Today <span className="text-gold font-bold">{aiUsage.today}</span> / {aiUsage.limit}
                 </span>
               )}
@@ -1077,7 +1043,7 @@ export default function CourseTutorPage() {
                 <button
                   key={m.id}
                   onClick={() => switchMode(m.id)}
-                  className={`flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-mono font-semibold tracking-wider uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-gold text-black shadow-sm' : 'border border-border text-muted-foreground hover:border-gold/40 hover:text-foreground'}`}
+                  className={`flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[0.6875rem] font-mono font-semibold tracking-wider uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-gold text-black shadow-sm' : 'border border-border text-muted-foreground hover:border-gold/40 hover:text-foreground'}`}
                 >
                   <span className="text-[12px]">{m.emoji}</span> {m.label}
                 </button>
@@ -1186,7 +1152,7 @@ export default function CourseTutorPage() {
                 </div>
                 {quizQs.map((q, qi) => (
                   <div key={qi} className="card-cyber p-5">
-                    <div className="font-mono text-[10px] text-muted-foreground mb-3 tracking-wider">QUESTION {qi + 1} OF {quizQs.length}</div>
+                    <div className="font-mono text-[0.625rem] text-muted-foreground mb-3 tracking-wider">QUESTION {qi + 1} OF {quizQs.length}</div>
                     <p className="font-semibold text-foreground text-sm mb-4 leading-relaxed">{q.q}</p>
                     <div className="flex flex-col gap-2">
                       {q.opts.map((opt, oi) => (
@@ -1257,7 +1223,7 @@ export default function CourseTutorPage() {
                 </div>
                 <div className="flex-1 overflow-hidden flex flex-col p-4 gap-3 min-h-0">
                   <div className="card-cyber p-5 flex flex-col gap-3 flex-1 min-h-0">
-                    <div className="flex justify-between font-mono text-[10px] text-primary tracking-wider">
+                    <div className="flex justify-between font-mono text-[0.625rem] text-primary tracking-wider">
                       <span>{curExamQ.secName}</span>
                       <span>Q {examQIdx + 1} / {flatExamQs.length}</span>
                     </div>
@@ -1306,14 +1272,14 @@ export default function CourseTutorPage() {
                 )}
                 {examResult.sections.map((s, i) => (
                   <div key={i} className="card-cyber p-4">
-                    <div className="font-mono text-[10px] text-muted-foreground tracking-wider mb-1">{s.name}</div>
+                    <div className="font-mono text-[0.625rem] text-muted-foreground tracking-wider mb-1">{s.name}</div>
                     <div className="font-semibold text-foreground text-sm mb-2">{s.marks_awarded}/{s.marks_total} marks</div>
                     <div className="text-sm text-foreground/80 leading-7">{s.feedback}</div>
                   </div>
                 ))}
                 {examResult.improvement?.length > 0 && (
                   <div className="card-cyber p-4">
-                    <div className="font-mono text-[10px] text-muted-foreground tracking-wider mb-2">TO IMPROVE</div>
+                    <div className="font-mono text-[0.625rem] text-muted-foreground tracking-wider mb-2">TO IMPROVE</div>
                     {examResult.improvement.map((tip, i) => (
                       <div key={i} className="text-sm text-foreground/80 leading-relaxed mb-1">• {tip}</div>
                     ))}
@@ -1343,9 +1309,9 @@ export default function CourseTutorPage() {
                     <div key={i} className={`flex gap-3 min-w-0 ${m.role === 'user' ? 'flex-row-reverse' : 'flex-row'}`}>
                       {/* Avatar badge */}
                       {m.role === 'assistant' ? (
-                        <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
+                        <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[0.625rem] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
                       ) : (
-                        <div className="w-7 h-7 rounded-lg bg-secondary border border-border flex items-center justify-center text-[11px] font-mono font-semibold text-muted-foreground flex-shrink-0 mt-0.5">
+                        <div className="w-7 h-7 rounded-lg bg-secondary border border-border flex items-center justify-center text-[0.6875rem] font-mono font-semibold text-muted-foreground flex-shrink-0 mt-0.5">
                           {user?.display_name?.charAt(0).toUpperCase() ?? 'U'}
                         </div>
                       )}
@@ -1363,7 +1329,7 @@ export default function CourseTutorPage() {
                   ))}
                   {streamingContent !== null && (
                     <div className="flex gap-3 flex-row min-w-0">
-                      <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
+                      <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[0.625rem] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
                       <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
                         <SafeMarkdown content={stripAIThinking(streamingContent) + '\u258c'} />
                       </div>
@@ -1371,7 +1337,7 @@ export default function CourseTutorPage() {
                   )}
                   {streamingContent === null && (loading || summarising) && (
                     <div className="flex gap-3 flex-row min-w-0">
-                      <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
+                      <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[0.625rem] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
                       <div className="flex items-center gap-1 py-1">
                         <span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" />
                       </div>
