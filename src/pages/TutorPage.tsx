@@ -352,10 +352,9 @@ TEACHING STANDARD \u2014 every skill must hit all eight of these before you move
 1. WHAT IT IS: Define it precisely the way you would say it in a team meeting or technical briefing \u2014 not a textbook definition. Name the concept first, define it second.
 2. HOW IT WORKS ON THE JOB: Walk through what a ${career?.title ?? 'professional'} actually DOES with this. Which tool? Which command, workflow, or decision process? A junior must be able to DO this, not just recite it. Be specific about what this looks like on a real engagement, in a real SOC, or in a real audit.
 3. WHY EMPLOYERS CARE: Connect it directly to the ${career?.title ?? 'role'} \u2014 what job task does this appear in? What would your manager ask you to do with this in your first 90 days? What happens to the team or organisation if someone does not know this well?
-4. PROFESSIONAL VOCABULARY: Define every term a ${career?.title ?? 'professional'} uses when discussing this skill. Output this as a MARKDOWN BULLET LIST — one term per bullet point, NEVER run together in a paragraph. Each bullet MUST start with `- ` (hyphen + space). Example format:
-   - **Term one:** definition.
-   - **Term two:** definition.
-   - **Term three:** definition.
+4. PROFESSIONAL VOCABULARY: Define every term a ${career?.title ?? 'professional'} uses when discussing this skill. Output this as a definition list — each term on its own separate line, never run together in a paragraph:
+   **Term one:** definition.
+   **Term two:** definition.
    Define terms the moment you first use them. If a Career Check will require a specific term, that term must appear in this list first.
 5. PREREQUISITE VOCABULARY: If this skill builds on a concept the student may not know yet, define the prerequisite first. Never use a term as a building block without laying its foundation. Before explaining mTLS, explain TLS. Before RBAC, establish what "role" and "permission" mean in a system context.
 6. NIGERIAN CONTEXT: Anchor the skill in a specific Nigerian employer scenario \u2014 a Lagos fintech, a Port Harcourt bank, a telco, a government agency. Make it concrete. "Flutterwave had to do X because CBN requires Y" is more useful than "a company once needed this."
@@ -576,6 +575,16 @@ export default function TutorPage() {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const sidebarScrollRef = useRef<HTMLDivElement>(null);
   const topicBtnRefs     = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  // ── Smooth typewriter streaming ────────────────────────────────────────────
+  // streamRecvRef  — full text received from API (updated by onChunk, no re-render)
+  // streamDispRef  — text currently rendered on screen (trails recv by a few chars)
+  // streamTimerRef — setInterval handle for the drain loop
+  const streamRecvRef  = useRef<string>('');
+  const streamDispRef  = useRef<string>('');
+  const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // 6 chars per 16 ms tick ≈ 375 chars/sec — smooth character-by-character feel
+  const STREAM_CPT = 6;
   // ── In-memory conversation cache — keyed by "topicId:mode" ──
   // Survives topic switches within a session; cleared on page reload.
   const convCache = useRef<Map<string, Msg[]>>(new Map());
@@ -639,6 +648,11 @@ export default function TutorPage() {
     }, 1000);
     return () => clearInterval(t);
   }, [timerOn]);
+
+  // Cleanup streaming interval when the user navigates away mid-stream
+  useEffect(() => {
+    return () => { if (streamTimerRef.current) clearInterval(streamTimerRef.current); };
+  }, []);
 
   useEffect(() => { msgsEnd.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, loading]);
 
@@ -786,10 +800,29 @@ export default function TutorPage() {
         updated = condensed;
         setMessages(condensed);
       }
+      // ── Typewriter drain loop ───────────────────────────────────────────
+      streamRecvRef.current = '';
+      streamDispRef.current = '';
       setStreamingContent('');
+      if (streamTimerRef.current) clearInterval(streamTimerRef.current);
+      streamTimerRef.current = setInterval(() => {
+        const rcv = streamRecvRef.current;
+        const dis = streamDispRef.current;
+        if (dis.length < rcv.length) {
+          const next = rcv.slice(0, dis.length + STREAM_CPT);
+          streamDispRef.current = next;
+          setStreamingContent(next);
+        }
+      }, 16);
+
       const reply = await callAIStream(sys, condensed, (partial) => {
-        setStreamingContent(partial);
+        streamRecvRef.current = partial;   // update receive buffer, no re-render
       }, setAiUsage);
+
+      // API stream ended — flush any remaining buffered chars and stop interval
+      clearInterval(streamTimerRef.current!);
+      streamTimerRef.current = null;
+      streamDispRef.current = reply;
       setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
       const final: Msg[] = [...condensed, { role: 'assistant', content: gate.reply }];
@@ -980,7 +1013,7 @@ export default function TutorPage() {
             {courseId && dbTopics.length > 0 ? (
               // Course-specific mode: show DB-extracted topics from the study note
               <div>
-                <div className="px-4 py-2 text-[0.625rem] font-mono tracking-widest text-[hsl(var(--gold)/0.7)] uppercase border-t border-border mt-1">Course Topics</div>
+                <div className="px-4 py-2 text-[10px] font-mono tracking-widest text-[hsl(var(--gold)/0.7)] uppercase border-t border-border mt-1">Course Topics</div>
                 {dbTopics.map(t => {
                   const topicItem: TopicItem = { id: t.slug, title: t.name, diff: 2, source_section: t.source_section ?? undefined };
                   return (
@@ -988,7 +1021,7 @@ export default function TutorPage() {
                       className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors min-h-[40px] relative ${topic?.id === t.slug ? 'bg-[hsl(var(--gold)/0.08)] text-[hsl(var(--gold))]' : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'}`}>
                       {topic?.id === t.slug && <span className="absolute left-0 top-0 bottom-0 w-0.5 bg-[hsl(var(--gold))]" />}
                       <span className="text-sm flex-1 truncate">{t.name}</span>
-                      {t.description && <span className="text-[0.625rem] text-muted-foreground/50 hidden md:block max-w-[80px] truncate">{t.description}</span>}
+                      {t.description && <span className="text-[10px] text-muted-foreground/50 hidden md:block max-w-[80px] truncate">{t.description}</span>}
                     </button>
                   );
                 })}
@@ -1003,7 +1036,7 @@ export default function TutorPage() {
               // General mode: show static domain-based topics
               DOMAINS.map(domain => (
                 <div key={domain.name}>
-                  <div className="px-4 py-2 text-[0.625rem] font-mono tracking-widest text-[hsl(var(--gold)/0.7)] uppercase border-t border-border mt-1">{domain.name}</div>
+                  <div className="px-4 py-2 text-[10px] font-mono tracking-widest text-[hsl(var(--gold)/0.7)] uppercase border-t border-border mt-1">{domain.name}</div>
                   {domain.topics.map(t => (
                     <button key={t.id} ref={el => { topicBtnRefs.current[t.id] = el; }} onClick={() => selectTopic(t)}
                       className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors min-h-[40px] relative ${topic?.id === t.id ? 'bg-[hsl(var(--gold)/0.08)] text-[hsl(var(--gold))]' : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'}`}>
@@ -1032,7 +1065,7 @@ export default function TutorPage() {
           <div className="flex items-center gap-1.5 px-3 py-2 border-b border-border flex-shrink-0 overflow-x-auto">
             {MODES.map(m => (
               <button key={m.id} onClick={() => switchMode(m.id)}
-                className={`flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[0.6875rem] font-mono font-semibold tracking-wider uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-gold text-black shadow-sm' : 'border border-border text-muted-foreground hover:border-gold/40 hover:text-foreground'}`}>
+                className={`flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-mono font-semibold tracking-wider uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-gold text-black shadow-sm' : 'border border-border text-muted-foreground hover:border-gold/40 hover:text-foreground'}`}>
                 <span className="text-[12px]">{m.emoji}</span> {m.label}
               </button>
             ))}
@@ -1045,7 +1078,7 @@ export default function TutorPage() {
                 <div className="flex justify-between text-xs font-mono text-muted-foreground px-1"><span>{Object.keys(quizAns).length}/{quizQs.length} answered</span><span>{topic?.title}</span></div>
                 {quizQs.map((q, qi) => (
                   <div key={qi} className="card-cyber p-5">
-                    <div className="font-mono text-[0.625rem] text-muted-foreground mb-3 tracking-wider">QUESTION {qi + 1} OF {quizQs.length}</div>
+                    <div className="font-mono text-[10px] text-muted-foreground mb-3 tracking-wider">QUESTION {qi + 1} OF {quizQs.length}</div>
                     <p className="font-semibold text-foreground text-sm mb-4 leading-relaxed">{q.q}</p>
                     <div className="flex flex-col gap-2">
                       {q.opts.map((opt, oi) => (
@@ -1104,7 +1137,7 @@ export default function TutorPage() {
                 <div className="h-0.5 bg-border flex-shrink-0"><div className="h-full bg-primary transition-all" style={{ width: `${((examQIdx + 1) / flatExamQs.length) * 100}%` }} /></div>
                 <div className="flex-1 overflow-hidden flex flex-col p-4 gap-3 min-h-0">
                   <div className="card-cyber p-5 flex flex-col gap-3 flex-1 min-h-0">
-                    <div className="flex justify-between font-mono text-[0.625rem] text-primary tracking-wider"><span>{curExamQ.secName}</span><span>Q {examQIdx + 1} / {flatExamQs.length}</span></div>
+                    <div className="flex justify-between font-mono text-[10px] text-primary tracking-wider"><span>{curExamQ.secName}</span><span>Q {examQIdx + 1} / {flatExamQs.length}</span></div>
                     <p className="font-semibold text-foreground text-sm leading-relaxed">{curExamQ.q}</p>
                     <div className="font-mono text-xs text-primary/70">[{curExamQ.marks} mark{curExamQ.marks > 1 ? 's' : ''}]</div>
                     <textarea autoFocus className="flex-1 min-h-[120px] w-full bg-black/30 border border-border rounded-xl px-4 py-3 text-sm text-foreground resize-none outline-none focus:border-primary/50 transition-colors" placeholder="Your answer..."
@@ -1131,7 +1164,7 @@ export default function TutorPage() {
               <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
                 <div className="card-cyber p-8 text-center"><div className="font-mono text-7xl font-bold text-primary mb-1">{examResult.grade}</div><div className="font-mono text-2xl text-primary/70">{examResult.score}/45</div></div>
                 {examResult.overall_feedback && <div className="card-cyber p-4 text-sm text-foreground leading-7">{examResult.overall_feedback}</div>}
-                {examResult.sections.map((s, i) => <div key={i} className="card-cyber p-4"><div className="font-mono text-[0.625rem] text-muted-foreground tracking-wider mb-1">{s.name}</div><div className="font-semibold text-foreground text-sm mb-2">{s.marks_awarded}/{s.marks_total} marks</div><div className="text-sm text-foreground/80 leading-7">{s.feedback}</div></div>)}
+                {examResult.sections.map((s, i) => <div key={i} className="card-cyber p-4"><div className="font-mono text-[10px] text-muted-foreground tracking-wider mb-1">{s.name}</div><div className="font-semibold text-foreground text-sm mb-2">{s.marks_awarded}/{s.marks_total} marks</div><div className="text-sm text-foreground/80 leading-7">{s.feedback}</div></div>)}
                 <button onClick={() => { setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null); setStarted(false); }} className="w-full py-3 rounded-xl border border-primary text-primary text-sm font-semibold mb-4">↺ Take Another Assessment</button>
               </div>
             )}
@@ -1188,13 +1221,13 @@ export default function TutorPage() {
                   ))}
                   {streamingContent !== null && (
                     <div className="flex gap-3 flex-row min-w-0">
-                      <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[0.625rem] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
+                      <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
                       <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
                         <SafeMarkdown content={stripAIThinking(streamingContent) + '\u258c'} />
                       </div>
                     </div>
                   )}
-                  {streamingContent === null && (loading || summarising) && <div className="flex gap-3"><div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[0.625rem] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div><div className="text-sm leading-7 flex items-center gap-1.5 px-1"><span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" /></div></div>}
+                  {streamingContent === null && (loading || summarising) && <div className="flex gap-3"><div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div><div className="text-sm leading-7 flex items-center gap-1.5 px-1"><span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" /></div></div>}
                   {error && <ErrorCard raw={error} onRetry={() => setError(null)} onDismiss={() => setError(null)} />}
                   <div ref={msgsEnd} />
                 </div>
