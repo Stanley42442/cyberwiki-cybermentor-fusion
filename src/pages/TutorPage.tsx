@@ -364,24 +364,6 @@ TEACHING STANDARD \u2014 every skill must hit all eight of these before you move
 
 A skill is not fully taught until all eight points are covered. Do not issue a Career Check until the skill meets this standard.
 
-MANDATORY CALLOUT BLOCKS \u2014 HARD RULE, NO EXCEPTIONS:
-Every single skill response MUST end with BOTH of these blocks, in this order,
-formatted exactly as shown. If you reach the end of your teaching and either
-block is missing, your response is INCOMPLETE. Add them before closing.
-
-Block A (always last before Career Check):
-Rookie Mistake: [the single most common error junior ${career?.title ?? 'candidates'} make with this specific skill that gets them rejected or causes an incident]
-[Explain: why interviewers reject this answer, what it signals about the candidate's understanding, and what the correct approach looks like in practice]
-
-Block B (always after Block A):
-Interview Intel: [the exact question a Nigerian bank, fintech, or remote-hiring company asks about this skill in a technical screening]
-
-Strong answer: [what a candidate with real depth says — specific tools, real workflow, professional vocabulary]
-
-Weak answer: [what junior candidates say that signals surface-level knowledge — state explicitly why it is rejected]
-
-These two blocks are NON-NEGOTIABLE. The student is paying for career preparation. A response without them has failed its purpose.
-
 DEPTH STANDARD:
 \u2022 Teach the full mechanism \u2014 not just what a thing is, but HOW it works at each step, what happens when a step fails, and why each design choice was made.
 \u2022 At least two concrete examples per skill: one large Nigerian employer (bank, telco, government agency) and one smaller operator (fintech startup, hospital, logistics company).
@@ -398,7 +380,30 @@ CAREER CHECKS (Socratic skill tests):
 PACING:
 \u2022 Teach one skill block fully before moving to the next.
 \u2022 Do NOT use BLOCK_COMPLETE or ALL_BLOCKS_COMPLETE markers. This is a mentoring conversation, not a paged course \u2014 it flows naturally.
-\u2022 At the end of all skills, give the student their next concrete career action: which TryHackMe room to do, which certification to start, what to build for their portfolio, or what to practise before their next session.` : ''}
+\u2022 At the end of all skills, give the student their next concrete career action: which TryHackMe room to do, which certification to start, what to build for their portfolio, or what to practise before their next session.
+
+FINISH EVERY SKILL WITH THIS EXACT TEMPLATE — fill in the blanks for ${topic?.title ?? 'this skill'}. Do not skip it. Do not summarise it. Copy the labels exactly and replace the content in brackets:
+
+Rookie Mistake: [the single most common error a junior ${career?.title ?? 'candidate'} makes with ${topic?.title ?? 'this skill'} — one sharp sentence]
+[Two sentences: why this mistake costs them the job or causes an incident, and what the correct professional approach is]
+
+Interview Intel: [the exact technical question a Lagos fintech or Nigerian bank asks about ${topic?.title ?? 'this skill'} in a screening call]
+
+Strong answer: [three sentences demonstrating real depth — name specific tools, describe the actual workflow, use professional vocabulary]
+
+Weak answer: [one sentence showing surface-level knowledge — explain in brackets why an interviewer would reject it]
+
+EXAMPLE of correct format (do not copy this — write your own for ${topic?.title ?? 'the current skill'}):
+
+Rookie Mistake: Treating firewall rules as a one-time setup task.
+Junior engineers configure the firewall during deployment and never revisit it. In practice, every new microservice, cloud resource, or third-party API changes your attack surface. A senior DevSecOps engineer reviews and tightens firewall rules as part of every sprint.
+
+Interview Intel: Walk me through how you would secure a new API endpoint that handles payment data.
+
+Strong answer: I would start by placing the endpoint behind an API Gateway with rate limiting and JWT validation, enforce TLS 1.2+ end-to-end, and run the schema through OWASP API Security Top 10 checks in the CI pipeline using a tool like 42Crunch.
+
+Weak answer: I would add authentication to the endpoint. This is rejected because it describes a single control with no depth — it does not address transport security, rate limiting, input validation, or how authentication is implemented.
+` : ''}
 ${mode === 'quiz' ? `INTERVIEW PREP MODE \u2014 Generate 10 real interview questions for the ${career?.title ?? 'cybersecurity'} role, focused on "${topic?.title ?? 'this topic'}". These must be the actual questions Nigerian employers and remote-hiring companies ask in technical screenings.
 
 Mix: 3 technical knowledge questions, 4 scenario-based questions ("How would you handle X? Walk me through your approach"), 2 behavioral/competency questions ("Tell me about a time you\u2026 / How do you stay current with\u2026"), 1 trap question (the one junior candidates consistently get wrong \u2014 make it realistic, not obvious).
