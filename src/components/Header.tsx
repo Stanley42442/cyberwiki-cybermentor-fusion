@@ -203,7 +203,7 @@ const Header = () => {
                 )}
               </button>
               {showUserMenu && (
-                <div className="absolute right-0 top-full mt-2 w-48 bg-card border border-border rounded-xl shadow-xl overflow-hidden z-50">
+                <div className="fixed top-[60px] right-2 w-48 bg-card border border-border rounded-xl shadow-xl overflow-hidden z-[9991]">
                   <div className="p-3 border-b border-border">
                     <p className="font-semibold text-sm text-foreground">{user.display_name}</p>
                     <p className="text-xs text-muted-foreground">{user.mat_number}</p>
