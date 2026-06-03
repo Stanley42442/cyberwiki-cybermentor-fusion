@@ -348,13 +348,14 @@ ${mode === 'learn' ? `CAREER SKILLS MODE \u2014 Teaching "${topic?.title ?? 'thi
 
 DEPTH RULE \u2014 critical: Do NOT open with a bullet list of what you are about to cover. Begin teaching the first skill immediately. A list of sub-topics is not teaching.
 
-TEACHING STANDARD \u2014 every skill must hit all eight of these before you move on. None are optional:
+SECTION HEADING FORMAT \u2014 mandatory for every skill. Precede each of the 8 points with its exact ## heading on its own line:\n  ## What It Is\n  ## How It Works on the Job\n  ## Why Employers Care\n  ## Professional Vocabulary\n  ## Nigerian Context\nPoints 7 (Rookie Mistake) and 8 (Interview Intel) already use their callout block format \u2014 do NOT add ## headings to those.\nNever skip a heading. Never merge two sections into one paragraph. Never output content for a point without its heading.\n\nTEACHING STANDARD \u2014 every skill must hit all eight of these before you move on. None are optional:
 1. WHAT IT IS: Define it precisely the way you would say it in a team meeting or technical briefing \u2014 not a textbook definition. Name the concept first, define it second.
 2. HOW IT WORKS ON THE JOB: Walk through what a ${career?.title ?? 'professional'} actually DOES with this. Which tool? Which command, workflow, or decision process? A junior must be able to DO this, not just recite it. Be specific about what this looks like on a real engagement, in a real SOC, or in a real audit.
 3. WHY EMPLOYERS CARE: Connect it directly to the ${career?.title ?? 'role'} \u2014 what job task does this appear in? What would your manager ask you to do with this in your first 90 days? What happens to the team or organisation if someone does not know this well?
-4. PROFESSIONAL VOCABULARY: Define every term a ${career?.title ?? 'professional'} uses when discussing this skill. Output this as a definition list — each term on its own separate line, never run together in a paragraph:
-   **Term one:** definition.
-   **Term two:** definition.
+4. PROFESSIONAL VOCABULARY: Define every term a ${career?.title ?? 'professional'} uses when discussing this skill. Use a MARKDOWN BULLET LIST — one term per `- ` bullet, NEVER inline in a paragraph. Each entry MUST start with a hyphen:
+   - **Term one:** definition.
+   - **Term two:** definition.
+   - **Term three:** definition.
    Define terms the moment you first use them. If a Career Check will require a specific term, that term must appear in this list first.
 5. PREREQUISITE VOCABULARY: If this skill builds on a concept the student may not know yet, define the prerequisite first. Never use a term as a building block without laying its foundation. Before explaining mTLS, explain TLS. Before RBAC, establish what "role" and "permission" mean in a system context.
 6. NIGERIAN CONTEXT: Anchor the skill in a specific Nigerian employer scenario \u2014 a Lagos fintech, a Port Harcourt bank, a telco, a government agency. Make it concrete. "Flutterwave had to do X because CBN requires Y" is more useful than "a company once needed this."
@@ -575,15 +576,9 @@ export default function TutorPage() {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const sidebarScrollRef = useRef<HTMLDivElement>(null);
   const topicBtnRefs     = useRef<Record<string, HTMLButtonElement | null>>({});
-
-  // ── Smooth typewriter streaming ────────────────────────────────────────────
-  // streamRecvRef  — full text received from API (updated by onChunk, no re-render)
-  // streamDispRef  — text currently rendered on screen (trails recv by a few chars)
-  // streamTimerRef — setInterval handle for the drain loop
   const streamRecvRef  = useRef<string>('');
   const streamDispRef  = useRef<string>('');
   const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  // 6 chars per 16 ms tick ≈ 375 chars/sec — smooth character-by-character feel
   const STREAM_CPT = 6;
   // ── In-memory conversation cache — keyed by "topicId:mode" ──
   // Survives topic switches within a session; cleared on page reload.
@@ -649,11 +644,7 @@ export default function TutorPage() {
     return () => clearInterval(t);
   }, [timerOn]);
 
-  // Cleanup streaming interval when the user navigates away mid-stream
-  useEffect(() => {
-    return () => { if (streamTimerRef.current) clearInterval(streamTimerRef.current); };
-  }, []);
-
+  useEffect(() => { return () => { if (streamTimerRef.current) clearInterval(streamTimerRef.current); }; }, []);
   useEffect(() => { msgsEnd.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, loading]);
 
   // ── Scroll sidebar to active topic whenever it changes ───────────────────────
@@ -800,7 +791,6 @@ export default function TutorPage() {
         updated = condensed;
         setMessages(condensed);
       }
-      // ── Typewriter drain loop ───────────────────────────────────────────
       streamRecvRef.current = '';
       streamDispRef.current = '';
       setStreamingContent('');
@@ -814,12 +804,9 @@ export default function TutorPage() {
           setStreamingContent(next);
         }
       }, 16);
-
       const reply = await callAIStream(sys, condensed, (partial) => {
-        streamRecvRef.current = partial;   // update receive buffer, no re-render
+        streamRecvRef.current = partial;
       }, setAiUsage);
-
-      // API stream ended — flush any remaining buffered chars and stop interval
       clearInterval(streamTimerRef.current!);
       streamTimerRef.current = null;
       streamDispRef.current = reply;
