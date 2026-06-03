@@ -679,3 +679,13 @@ html.light .md-h-chapter {
     font-size: 0.875rem;
   }
 }
+
+/* ── Hide scrollbars globally while preserving scroll functionality ───── */
+* {
+  -ms-overflow-style: none;  /* IE / Edge */
+  scrollbar-width: none;     /* Firefox */
+}
+*::-webkit-scrollbar {
+  display: none;             /* Chrome / Safari / Opera */
+}
+
