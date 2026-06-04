@@ -357,8 +357,8 @@ DEPTH RULE \u2014 critical: Do NOT open with a bullet list of what you are about
 
 TEACHING STANDARD \u2014 every skill must hit all eight of these before you move on. None are optional:
 1. WHAT IT IS: Define it precisely the way you would say it in a team meeting or technical briefing \u2014 not a textbook definition. Name the concept first, define it second.
-2. HOW IT WORKS ON THE JOB: Walk through what a ${career?.title ?? 'professional'} actually DOES with this. Which tool? Which command, workflow, or decision process? A junior must be able to DO this, not just recite it. Be specific about what this looks like on a real engagement, in a real SOC, or in a real audit.
-3. WHY EMPLOYERS CARE: Connect it directly to the ${career?.title ?? 'role'} \u2014 what job task does this appear in? What would your manager ask you to do with this in your first 90 days? What happens to the team or organisation if someone does not know this well?
+2. HOW IT WORKS ON THE JOB: Walk through what a ${career?.title ?? 'professional'} actually DOES with this. Which tool? Which command, workflow, or decision process? A junior must be able to DO this, not just recite it. Be specific about what this looks like on a real engagement, in a real SOC, or in a real audit. MINIMUM for this point: (a) step-by-step description of what the professional does, (b) specific tool or command used, (c) concrete Nigerian professional context example. A single paragraph or bullet list is never sufficient for this point — explain the WHY behind each step.
+3. WHY EMPLOYERS CARE: Connect it directly to the ${career?.title ?? 'role'} \u2014 what job task does this appear in? What would your manager ask you to do with this in your first 90 days? What happens to the team or organisation if someone does not know this well? Name a specific Nigerian institution type (fintech startup, CBN-regulated bank, telecoms company, international remote role) and describe the precise consequence \u2014 audit finding, security incident, failed probation \u2014 of not knowing this.
 4. PROFESSIONAL VOCABULARY: Define every term a ${career?.title ?? 'professional'} uses when discussing this skill. Use a MARKDOWN BULLET LIST — one term per `- ` bullet, NEVER inline in a paragraph. Each entry MUST start with a hyphen:
    - **Term one:** definition.
    - **Term two:** definition.
@@ -770,7 +770,7 @@ export default function TutorPage() {
       );
       setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
-      const msgs: Msg[] = [{ role: 'assistant', content: gate.reply }];
+      const msgs: Msg[] = [{ role: 'assistant', content: stripAIThinking(gate.reply) }];
       setMessages(msgs);
       setAwaitingConfirmation(gate.awaitingConfirmation);
       setNextBlockName(gate.nextBlock);
@@ -807,7 +807,7 @@ export default function TutorPage() {
       }, setAiUsage);
       setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
-      const final: Msg[] = [...condensed, { role: 'assistant', content: gate.reply }];
+      const final: Msg[] = [...condensed, { role: 'assistant', content: stripAIThinking(gate.reply) }];
       setMessages(final);
       setAwaitingConfirmation(gate.awaitingConfirmation);
       setNextBlockName(gate.nextBlock);
@@ -1205,7 +1205,15 @@ export default function TutorPage() {
                     <div className="flex gap-3 flex-row min-w-0">
                       <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
                       <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
-                        <SafeMarkdown content={stripAIThinking(streamingContent) + '\u258c'} />
+                        {(() => {
+                          const MARKER = '[RESPONSE_START]';
+                          const midx = (streamingContent ?? '').indexOf(MARKER);
+                          if (midx === -1) {
+                            return <span className="text-muted-foreground text-xs italic animate-pulse">Preparing response\u2026</span>;
+                          }
+                          const visible = (streamingContent ?? '').slice(midx + MARKER.length).trimStart();
+                          return <SafeMarkdown content={visible + '\u258c'} />;
+                        })()}
                       </div>
                     </div>
                   )}

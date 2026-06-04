@@ -726,7 +726,7 @@ export default function CourseTutorPage() {
       );
       setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
-      const msgs: Msg[] = [{ role: 'assistant', content: gate.reply }];
+      const msgs: Msg[] = [{ role: 'assistant', content: stripAIThinking(gate.reply) }];
       setMessages(msgs);
       setAwaitingConfirmation(gate.awaitingConfirmation);
       setNextBlockName(gate.nextBlock);
@@ -757,7 +757,7 @@ export default function CourseTutorPage() {
       }, setAiUsage);
       setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
-      const final: Msg[] = [...condensed, { role: 'assistant', content: gate.reply }];
+      const final: Msg[] = [...condensed, { role: 'assistant', content: stripAIThinking(gate.reply) }];
       setMessages(final);
       setAwaitingConfirmation(gate.awaitingConfirmation);
       setNextBlockName(gate.nextBlock);
@@ -1342,7 +1342,15 @@ export default function CourseTutorPage() {
                     <div className="flex gap-3 flex-row min-w-0">
                       <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[0.625rem] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
                       <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
-                        <SafeMarkdown content={stripAIThinking(streamingContent) + '\u258c'} />
+                        {(() => {
+                          const MARKER = '[RESPONSE_START]';
+                          const midx = (streamingContent ?? '').indexOf(MARKER);
+                          if (midx === -1) {
+                            return <span className="text-muted-foreground text-xs italic animate-pulse">Preparing response\u2026</span>;
+                          }
+                          const visible = (streamingContent ?? '').slice(midx + MARKER.length).trimStart();
+                          return <SafeMarkdown content={visible + '\u258c'} />;
+                        })()}
                       </div>
                     </div>
                   )}
