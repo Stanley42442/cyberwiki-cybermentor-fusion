@@ -583,6 +583,10 @@ export default function TutorPage() {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const sidebarScrollRef = useRef<HTMLDivElement>(null);
   const topicBtnRefs     = useRef<Record<string, HTMLButtonElement | null>>({});
+  const streamRecvRef  = useRef<string>('');
+  const streamDispRef  = useRef<string>('');
+  const streamDoneRef  = useRef<boolean>(false);
+  const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // ── In-memory conversation cache — keyed by "topicId:mode" ──
   // Survives topic switches within a session; cleared on page reload.
   const convCache = useRef<Map<string, Msg[]>>(new Map());
@@ -647,6 +651,7 @@ export default function TutorPage() {
     return () => clearInterval(t);
   }, [timerOn]);
 
+  useEffect(() => { return () => { if (streamTimerRef.current) clearInterval(streamTimerRef.current); }; }, []);
   useEffect(() => { msgsEnd.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, loading]);
 
   // ── Scroll sidebar to active topic whenever it changes ───────────────────────
@@ -729,6 +734,25 @@ export default function TutorPage() {
     });
   };
 
+  // ── Smooth character-drain: displays received content at a controlled rate ──
+  const startDrain = (): Promise<void> => new Promise(resolve => {
+    if (streamTimerRef.current) clearInterval(streamTimerRef.current);
+    streamTimerRef.current = setInterval(() => {
+      const recv = streamRecvRef.current;
+      const disp = streamDispRef.current;
+      if (disp.length < recv.length) {
+        const lag  = recv.length - disp.length;
+        const step = lag > 600 ? 10 : lag > 200 ? 5 : 2;
+        streamDispRef.current = recv.slice(0, disp.length + step);
+        setStreamingContent(streamDispRef.current);
+      } else if (streamDoneRef.current) {
+        clearInterval(streamTimerRef.current!);
+        streamTimerRef.current = null;
+        resolve();
+      }
+    }, 16);
+  });
+
   const startSession = async () => {
     if (!topic) return;
     setError(null);
@@ -760,14 +784,22 @@ export default function TutorPage() {
         ? `Introduce "${topic.title}" to a ${['', 'beginner', 'intermediate', 'advanced', 'expert'][level]} ${career?.title ?? 'cybersecurity'} student. Start with the big picture then dive in.`
         : mode === 'lab' ? `Give me the first lab task for "${topic.title}". Tell me exactly what command to run and why.`
         : `Present a realistic client scenario for "${topic.title}" relevant to ${career?.title ?? 'a cybersecurity professional'}.`;
+      streamRecvRef.current = ''; streamDispRef.current = ''; streamDoneRef.current = false;
       setStreamingContent('');
+      const drainDone = startDrain();
       const reply = await callAIStream(
         sys,
         [{ role: 'user', content: intro }],
-        (partial) => { setStreamingContent(partial); },
+        (partial) => {
+          const midx = partial.indexOf('[RESPONSE_START]');
+          if (midx !== -1) streamRecvRef.current = partial.slice(midx + 17).trimStart();
+        },
         undefined,
         'system',
       );
+      streamRecvRef.current = stripAIThinking(reply);
+      streamDoneRef.current = true;
+      await drainDone;
       setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
       const msgs: Msg[] = [{ role: 'assistant', content: stripAIThinking(gate.reply) }];
@@ -801,10 +833,17 @@ export default function TutorPage() {
         updated = condensed;
         setMessages(condensed);
       }
+      streamRecvRef.current = ''; streamDispRef.current = ''; streamDoneRef.current = false;
       setStreamingContent('');
+      const drainDone = startDrain();
       const reply = await callAIStream(sys, condensed, (partial) => {
-        setStreamingContent(partial);
+        const midx = partial.indexOf('[RESPONSE_START]');
+        if (midx !== -1) streamRecvRef.current = partial.slice(midx + 17).trimStart();
+        else streamRecvRef.current = partial; // no marker — drain as-is (fallback)
       }, setAiUsage);
+      streamRecvRef.current = stripAIThinking(reply);
+      streamDoneRef.current = true;
+      await drainDone;
       setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
       const final: Msg[] = [...condensed, { role: 'assistant', content: stripAIThinking(gate.reply) }];
@@ -1205,15 +1244,10 @@ export default function TutorPage() {
                     <div className="flex gap-3 flex-row min-w-0">
                       <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
                       <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
-                        {(() => {
-                          const MARKER = '[RESPONSE_START]';
-                          const midx = (streamingContent ?? '').indexOf(MARKER);
-                          if (midx === -1) {
-                            return <span className="text-muted-foreground text-xs italic animate-pulse">Preparing response\u2026</span>;
-                          }
-                          const visible = (streamingContent ?? '').slice(midx + MARKER.length).trimStart();
-                          return <SafeMarkdown content={visible + '\u258c'} />;
-                        })()}
+                        {streamingContent === ''
+                          ? <span className="text-muted-foreground text-xs italic animate-pulse">Preparing response...</span>
+                          : <SafeMarkdown content={(streamingContent ?? '') + '\u258c'} />
+                        }
                       </div>
                     </div>
                   )}

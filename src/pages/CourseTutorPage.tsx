@@ -402,6 +402,9 @@ LOGIC CHECK INTEGRITY — non-negotiable:
 - Never penalise a student for not knowing a term you did not teach them.
 
 PACING RULES — non-negotiable:
+- When you list blocks in your opening overview, ALWAYS use a markdown bullet list (one block per line starting with -). Never list blocks inline in a sentence. Example:
+  - Fundamentals of Cryptography
+  - Symmetric vs. Asymmetric Systems
 - If you outline multiple blocks at the start, you MUST teach every block fully before the topic is done. Never skip a block.
 - The <!--BLOCK_COMPLETE:--> marker has one job: tell the frontend which block comes next so the student can confirm readiness. Follow these rules exactly:
   · The name inside the marker must ALWAYS be the name of the block that comes AFTER the one you just finished. If you just finished "Data Ingestion and Transit Security", write <!--BLOCK_COMPLETE:Distributed Storage Security-->. Never put the current block's name inside the marker.
@@ -493,9 +496,14 @@ export default function CourseTutorPage() {
 
   const msgsEnd = useRef<HTMLDivElement>(null);
   const taRef   = useRef<HTMLTextAreaElement>(null);
+  const streamRecvRef  = useRef<string>('');
+  const streamDispRef  = useRef<string>('');
+  const streamDoneRef  = useRef<boolean>(false);
+  const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // ── Auth guard ──────────────────────────────────────────────────────────────
   useEffect(() => { if (!authLoading && !user) navigate('/login'); }, [user, authLoading, navigate]);
+  useEffect(() => { return () => { if (streamTimerRef.current) clearInterval(streamTimerRef.current); }; }, []);
   useEffect(() => { msgsEnd.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, loading]);
 
   // ── Exam timer ──────────────────────────────────────────────────────────────
@@ -700,6 +708,25 @@ export default function CourseTutorPage() {
     if (saved.length) { setMessages(saved); setStarted(true); }
   }, [activeCourseId, activeTopic, loadConversation]);
 
+  // ── Smooth character-drain ───────────────────────────────────────────────────
+  const startDrain = (): Promise<void> => new Promise(resolve => {
+    if (streamTimerRef.current) clearInterval(streamTimerRef.current);
+    streamTimerRef.current = setInterval(() => {
+      const recv = streamRecvRef.current;
+      const disp = streamDispRef.current;
+      if (disp.length < recv.length) {
+        const lag  = recv.length - disp.length;
+        const step = lag > 600 ? 10 : lag > 200 ? 5 : 2;
+        streamDispRef.current = recv.slice(0, disp.length + step);
+        setStreamingContent(streamDispRef.current);
+      } else if (streamDoneRef.current) {
+        clearInterval(streamTimerRef.current!);
+        streamTimerRef.current = null;
+        resolve();
+      }
+    }, 16);
+  });
+
   // ── Start session ────────────────────────────────────────────────────────────
   const startSession = async () => {
     if (!activeTopic || !activeCourseId) return;
@@ -716,14 +743,22 @@ export default function CourseTutorPage() {
       : /* scenario */      `Present a realistic scenario that involves "${activeTopic.name}" in a Nigerian professional context. Start immediately.`;
     try {
       setStarted(true);
+      streamRecvRef.current = ''; streamDispRef.current = ''; streamDoneRef.current = false;
       setStreamingContent('');
+      const drainDone = startDrain();
       const reply = await callAIStream(
         getPrompt(mode),
         [{ role: 'user', content: intro }],
-        (partial) => { setStreamingContent(partial); },
+        (partial) => {
+          const midx = partial.indexOf('[RESPONSE_START]');
+          if (midx !== -1) streamRecvRef.current = partial.slice(midx + 17).trimStart();
+        },
         undefined,
         'system',
       );
+      streamRecvRef.current = stripAIThinking(reply);
+      streamDoneRef.current = true;
+      await drainDone;
       setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
       const msgs: Msg[] = [{ role: 'assistant', content: stripAIThinking(gate.reply) }];
@@ -751,10 +786,17 @@ export default function CourseTutorPage() {
     try {
       const condensed = await condense(updated);
       if (condensed.length !== updated.length) { updated = condensed; setMessages(condensed); }
+      streamRecvRef.current = ''; streamDispRef.current = ''; streamDoneRef.current = false;
       setStreamingContent('');
+      const drainDone = startDrain();
       const reply = await callAIStream(getPrompt(mode), condensed, (partial) => {
-        setStreamingContent(partial);
+        const midx = partial.indexOf('[RESPONSE_START]');
+        if (midx !== -1) streamRecvRef.current = partial.slice(midx + 17).trimStart();
+        else streamRecvRef.current = partial; // no marker — fallback
       }, setAiUsage);
+      streamRecvRef.current = stripAIThinking(reply);
+      streamDoneRef.current = true;
+      await drainDone;
       setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
       const final: Msg[] = [...condensed, { role: 'assistant', content: stripAIThinking(gate.reply) }];
@@ -1342,15 +1384,10 @@ export default function CourseTutorPage() {
                     <div className="flex gap-3 flex-row min-w-0">
                       <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[0.625rem] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
                       <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
-                        {(() => {
-                          const MARKER = '[RESPONSE_START]';
-                          const midx = (streamingContent ?? '').indexOf(MARKER);
-                          if (midx === -1) {
-                            return <span className="text-muted-foreground text-xs italic animate-pulse">Preparing response\u2026</span>;
-                          }
-                          const visible = (streamingContent ?? '').slice(midx + MARKER.length).trimStart();
-                          return <SafeMarkdown content={visible + '\u258c'} />;
-                        })()}
+                        {streamingContent === ''
+                          ? <span className="text-muted-foreground text-xs italic animate-pulse">Preparing response...</span>
+                          : <SafeMarkdown content={(streamingContent ?? '') + '\u258c'} />
+                        }
                       </div>
                     </div>
                   )}
