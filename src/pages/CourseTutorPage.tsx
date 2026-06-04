@@ -163,6 +163,7 @@ async function callAIStream(
   history: Msg[],
   onChunk: (partial: string) => void,
   onUsage?: (u: AIUsage) => void,
+  task: 'chat' | 'system' = 'chat',
 ): Promise<string> {
   const tok  = await getToken();
   const safe = history.length > HISTORY_LIMIT ? history.slice(-HISTORY_LIMIT) : history;
@@ -170,6 +171,7 @@ async function callAIStream(
     method : 'POST',
     headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${tok}` },
     body   : JSON.stringify({
+      ...(task === 'system' ? { task: 'system' } : {}),
       stream            : true,
       model             : 'gemma-4-31b-it',
       system_instruction: { parts: [{ text: sys }] },
@@ -713,14 +715,23 @@ export default function CourseTutorPage() {
       : mode === 'lab'    ? `Give me the first lab task for "${activeTopic.name}". Tell me exactly what to do and why.`
       : /* scenario */      `Present a realistic scenario that involves "${activeTopic.name}" in a Nigerian professional context. Start immediately.`;
     try {
-      const reply = await callAI(getPrompt(mode), [{ role: 'user', content: intro }], undefined, 'system');
+      setStarted(true);
+      setStreamingContent('');
+      const reply = await callAIStream(
+        getPrompt(mode),
+        [{ role: 'user', content: intro }],
+        (partial) => { setStreamingContent(partial); },
+        undefined,
+        'system',
+      );
+      setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
       const msgs: Msg[] = [{ role: 'assistant', content: gate.reply }];
-      setMessages(msgs); setStarted(true);
+      setMessages(msgs);
       setAwaitingConfirmation(gate.awaitingConfirmation);
       setNextBlockName(gate.nextBlock);
       await saveConv(activeCourseId, activeTopic, mode, msgs);
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) { setStreamingContent(null); setError((e as Error).message); }
     setLoading(false);
   };
 

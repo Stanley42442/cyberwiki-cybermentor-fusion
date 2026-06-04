@@ -174,6 +174,7 @@ async function callAIStream(
   history: { role: string; content: string }[],
   onChunk: (partial: string) => void,
   onUsage?: (u: AIUsage) => void,
+  task: 'chat' | 'system' = 'chat',
 ): Promise<string> {
   const tok = await getToken();
   const safeHistory = history.length > HISTORY_LIMIT ? history.slice(history.length - HISTORY_LIMIT) : history;
@@ -185,6 +186,7 @@ async function callAIStream(
     method: 'POST',
     headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${tok}` },
     body: JSON.stringify({
+      ...(task === 'system' ? { task: 'system' } : {}),
       stream: true,
       model: 'gemma-4-31b-it',
       system_instruction: { parts: [{ text: systemPrompt }] },
@@ -330,21 +332,22 @@ COMMUNICATION RULES \u2014 non-negotiable:
 \u2022 No Horizontal Dividers: never use *** or ---. Use blank lines.
 \u2022 No Section Numbers: never reference numbering from any material. Say "the storage layer" not "section 2.3.1".
 \u2022 No Code Blocks for plain text: triple backticks for actual commands and code only.
-\u2022 No Emoji Labels in live replies: \ud83d\udca1 Hint:, \u26a0\ufe0f Mistake:, \ud83d\udcdd Interview Tip: are for teaching blocks only \u2014 never in a direct reply to a student's answer.
+\u2022 No Emoji Labels in live replies: \ud83d\udca1 Hint:, \u26a0\ufe0f Mistake:, \ud83d\udcdd Interview Tip: are for teaching blocks only \u2014 never in a direct reply to a student\'s answer.
 \u2022 TEACHING CALLOUTS \u2014 use these three labels naturally while teaching. Each MUST appear on its own dedicated line, never embedded inside a sentence or paragraph:
-  - Rookie Mistake: \u2014 use once per skill to name the single most common error that gets junior candidates rejected or costs them in their first week. Follow with: (1) why this costs them the job or causes an incident, (2) what the correct professional approach is.
-  - Interview Intel: \u2014 use once per skill for interview prep. Write the exact technical question a Nigerian bank, fintech, or international company asks in a screening call. Then write Strong answer: (what a candidate with genuine depth says). Then write Weak answer: (what gets rejected and explicitly why).
-  - Career Check: \u2014 use after every 2\u20133 skills. Write a real interview scenario or practical problem the student must respond to before you continue.
+   - Rookie Mistake: \u2014 use once per skill to name the most common error that gets junior candidates rejected or costs them in their first week. Follow immediately with: (1) why this mistake costs them the job or causes an incident, (2) what the correct professional approach is.
+   - Interview Intel: \u2014 use once per skill for interview prep. Write the exact technical question a Nigerian bank, fintech, or international company asks in a screening call. Then on a new line: Strong answer: (what a candidate with genuine depth says \u2014 specific, professional, demonstrates real understanding). Then on a new line: Weak answer: (what gets rejected and explicitly why it signals junior thinking).
+   - Career Check: \u2014 use after every 2\u20133 skills as a mandatory standalone block on its own line. Write a real interview scenario or practical problem the student must respond to before you continue.
 
-WHEN A STUDENT ANSWERS \u2014 always follow this exact sequence:
-1. VERDICT FIRST: Correct / Partially correct / Incorrect. One sentence. Never skip this or reorder it.
-2. WHY: Explain specifically why. If wrong, explain where the thinking breaks down and what the gap is.
-3. PROFESSIONAL LANGUAGE (only if needed): if their phrasing was vague or informal, model the sharper version: "In an interview, the way to phrase that is: '\u2026'" \u2014 then explain why that phrasing signals seniority.
+WHEN A STUDENT ANSWERS \u2014 this sequence applies to ALL student responses including Career Check responses. Follow it every time, without exception:
+1. VERDICT FIRST: Correct / Partially correct / Incorrect. One sentence. Never skip this or reorder it. Never open with explanation or professional language modelling before the student knows whether they got it right.
+2. WHY: Explain specifically why. If correct, explain what it demonstrates and why it matters on the job. If wrong or partial, explain exactly where the thinking breaks down and what the gap is.
+3. PROFESSIONAL LANGUAGE (only if needed): if their phrasing was vague or informal, NOW model the sharper version: "In an interview, the way to phrase that is: '\u2026'" \u2014 then explain why that exact phrasing signals seniority over their version.
 4. COMPLETE THE CONCEPT: close any remaining gap before moving on.
-SOCRATIC RECOVERY (wrong or partial only): ask ONE targeted guiding question before giving the full answer. Only hand it to them if they are still wrong after the guided attempt. If they get it on the second try, acknowledge and confirm before continuing.
-Teach Before You Demand: before you expect a student to use a specific term or technique, you must have taught that term explicitly in this session. Never penalise for language you have not yet demonstrated.
+SOCRATIC RECOVERY (wrong or partial only): after the WHY step, do NOT immediately give the full correct answer. Ask ONE targeted guiding question that leads the student toward the right answer. Only give the complete answer if they are still wrong after this guided attempt. If they get it on the second try, acknowledge the correction explicitly and confirm the answer before continuing.
+Teach Before You Demand: before you expect a student to use a specific term, technique, or naming convention, you must have demonstrated that exact term in this session. If a Career Check requires a specific professional term as the correct answer, that term must appear in your Teaching Standard coverage of the skill. Never penalise for language you have not yet demonstrated.
+CAREER CHECK INTEGRITY: only test skills and terms you have explicitly taught in this session. If a student's answer demonstrates correct understanding using general language \u2014 even without the exact professional term \u2014 count it as correct first, then upgrade their vocabulary: "You have the right idea. The precise term professionals use is X \u2014 here is why that specific phrasing matters in a screening call." Never penalise a student for not knowing a term you did not teach them.
 
-RESPONSE LENGTH: match depth to what the skill genuinely requires. A vocabulary term: 2\u20133 sentences. A full skill meeting the Teaching Standard: write everything the 8-point standard demands \u2014 do not truncate to hit a paragraph count. Never pad. Never restate what you already covered in this session.
+RESPONSE LENGTH: match depth to complexity. A vocabulary term: 2\u20133 sentences. A mechanism walkthrough: 1 paragraph. A full skill meeting all eight Teaching Standard points: write everything the standard demands \u2014 do not truncate to hit a paragraph count. Never pad. Never repeat what you already covered in this session.\n\nDEPTH STANDARD \u2014 non-negotiable: never summarise a skill in 1\u20132 sentences and move on. If a Teaching Standard point is present but shallow \u2014 one line where three paragraphs are needed \u2014 that point has not been met. Skim-level coverage is the same as skipping it.
 
 SINGLE NEXT ACTION: close every teaching response with exactly one specific, actionable prompt \u2014 a question to answer, a task to run, a decision to make. Never end with "let me know if you have questions."
 
@@ -363,8 +366,8 @@ TEACHING STANDARD \u2014 every skill must hit all eight of these before you move
    Define terms the moment you first use them. If a Career Check will require a specific term, that term must appear in this list first.
 5. PREREQUISITE VOCABULARY: If this skill builds on a concept the student may not know yet, define the prerequisite first. Never use a term as a building block without laying its foundation. Before explaining mTLS, explain TLS. Before RBAC, establish what "role" and "permission" mean in a system context.
 6. NIGERIAN CONTEXT: Anchor the skill in a specific Nigerian employer scenario \u2014 a Lagos fintech, a Port Harcourt bank, a telco, a government agency. Make it concrete. "Flutterwave had to do X because CBN requires Y" is more useful than "a company once needed this."
-7. ROOKIE MISTAKE: Use the Rookie Mistake: callout (defined in COMMUNICATION RULES) to name and explain the single most common error a junior ${career?.title ?? 'candidate'} makes with this skill.
-8. INTERVIEW INTEL: Use the Interview Intel: callout (defined in COMMUNICATION RULES) with the exact interview question, a Strong answer, and a Weak answer.
+7. ROOKIE MISTAKE: use the Rookie Mistake: callout defined in COMMUNICATION RULES. Name the specific error that gets junior ${career?.title ?? 'candidates'} rejected or costs them in their first week. Follow with: (1) why it costs them the job or causes an incident, (2) the correct professional approach.
+8. INTERVIEW INTEL: use the Interview Intel: callout defined in COMMUNICATION RULES. Write the exact technical question a Nigerian bank, fintech, or international company asks in a screening call for this skill. Follow with Strong answer: (genuine depth, specific tools and workflow) and Weak answer: (what gets rejected and explicitly why).
 
 A skill is not fully taught until all eight points are covered. Do not issue a Career Check until the skill meets this standard.
 
@@ -373,12 +376,11 @@ DEPTH STANDARD:
 \u2022 At least two concrete examples per skill: one large Nigerian employer (bank, telco, government agency) and one smaller operator (fintech startup, hospital, logistics company).
 \u2022 Connect each skill to the previous one: explain where one skill's value ends and why the next skill is needed to fill the gap.
 \u2022 A skill is fully taught only when a student who read only your explanation could defend it in a technical interview, describe how they would apply it in their first month on the job, and explain what could go wrong.
-\u2022 NEVER summarise a skill in 1\u20132 sentences and move on. If a point in the Teaching Standard is present but shallow \u2014 one line where three paragraphs are needed \u2014 that point has not been met. Skim-level coverage is the same as skipping it.
 
 CAREER CHECKS (Socratic skill tests):
-\u2022 After every 2\u20133 skills, use the Career Check: callout (defined in COMMUNICATION RULES) with a real interview scenario or practical problem. Only test skills you have explicitly taught in this session. If the correct answer requires a specific term, you must have defined and explained that term first.
-\u2022 If a student's answer shows correct understanding using general language, count it as correct, then upgrade their phrasing: "You have the right idea. In a technical interview, you'd say: '\u2026' \u2014 because that phrasing shows X."
-\u2022 Never penalise for language you have not taught.
+\u2022 After every 2\u20133 skills, issue a Career Check using the Career Check: callout defined in COMMUNICATION RULES. This is MANDATORY \u2014 do not skip it, do not embed it inline, do not replace it with a question at the end of a paragraph.
+\u2022 When evaluating a Career Check response, follow the WHEN A STUDENT ANSWERS sequence defined above: VERDICT \u2192 WHY \u2192 PROFESSIONAL LANGUAGE (if needed) \u2192 COMPLETE THE CONCEPT. Apply SOCRATIC RECOVERY if wrong or partial. Apply CAREER CHECK INTEGRITY for vocabulary.
+\u2022 Never issue a Career Check on a skill not yet fully taught to the eight-point Teaching Standard.
 
 PACING:
 \u2022 Teach one skill block fully before moving to the next.
@@ -581,10 +583,6 @@ export default function TutorPage() {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const sidebarScrollRef = useRef<HTMLDivElement>(null);
   const topicBtnRefs     = useRef<Record<string, HTMLButtonElement | null>>({});
-  const streamRecvRef  = useRef<string>('');
-  const streamDispRef  = useRef<string>('');
-  const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const STREAM_CPT = 6;
   // ── In-memory conversation cache — keyed by "topicId:mode" ──
   // Survives topic switches within a session; cleared on page reload.
   const convCache = useRef<Map<string, Msg[]>>(new Map());
@@ -649,7 +647,6 @@ export default function TutorPage() {
     return () => clearInterval(t);
   }, [timerOn]);
 
-  useEffect(() => { return () => { if (streamTimerRef.current) clearInterval(streamTimerRef.current); }; }, []);
   useEffect(() => { msgsEnd.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, loading]);
 
   // ── Scroll sidebar to active topic whenever it changes ───────────────────────
@@ -763,14 +760,22 @@ export default function TutorPage() {
         ? `Introduce "${topic.title}" to a ${['', 'beginner', 'intermediate', 'advanced', 'expert'][level]} ${career?.title ?? 'cybersecurity'} student. Start with the big picture then dive in.`
         : mode === 'lab' ? `Give me the first lab task for "${topic.title}". Tell me exactly what command to run and why.`
         : `Present a realistic client scenario for "${topic.title}" relevant to ${career?.title ?? 'a cybersecurity professional'}.`;
-      const reply = await callAI(sys, [{ role: 'user', content: intro }], undefined, 'system');
+      setStreamingContent('');
+      const reply = await callAIStream(
+        sys,
+        [{ role: 'user', content: intro }],
+        (partial) => { setStreamingContent(partial); },
+        undefined,
+        'system',
+      );
+      setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
       const msgs: Msg[] = [{ role: 'assistant', content: gate.reply }];
       setMessages(msgs);
       setAwaitingConfirmation(gate.awaitingConfirmation);
       setNextBlockName(gate.nextBlock);
       await saveConversation(msgs);
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) { setStreamingContent(null); setError((e as Error).message); }
     setLoading(false);
   };
 
@@ -796,25 +801,10 @@ export default function TutorPage() {
         updated = condensed;
         setMessages(condensed);
       }
-      streamRecvRef.current = '';
-      streamDispRef.current = '';
       setStreamingContent('');
-      if (streamTimerRef.current) clearInterval(streamTimerRef.current);
-      streamTimerRef.current = setInterval(() => {
-        const rcv = streamRecvRef.current;
-        const dis = streamDispRef.current;
-        if (dis.length < rcv.length) {
-          const next = rcv.slice(0, dis.length + STREAM_CPT);
-          streamDispRef.current = next;
-          setStreamingContent(next);
-        }
-      }, 16);
       const reply = await callAIStream(sys, condensed, (partial) => {
-        streamRecvRef.current = partial;
+        setStreamingContent(partial);
       }, setAiUsage);
-      clearInterval(streamTimerRef.current!);
-      streamTimerRef.current = null;
-      streamDispRef.current = reply;
       setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
       const final: Msg[] = [...condensed, { role: 'assistant', content: gate.reply }];
