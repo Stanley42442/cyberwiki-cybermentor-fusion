@@ -16,6 +16,9 @@ const Header = () => {
   const [navHidden, setNavHidden] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
+  // Ref for the avatar button so we can read its position
+  const avatarBtnRef = useRef<HTMLButtonElement>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; right: number }>({ top: 57, right: 16 });
   const lastScrollY = useRef(0);
   const ticking = useRef(false);
 
@@ -23,6 +26,17 @@ const Header = () => {
     path === '/tutor'
       ? location.pathname.startsWith('/tutor')
       : location.pathname === path;
+
+  // Recalculate dropdown position whenever it opens
+  useEffect(() => {
+    if (showUserMenu && avatarBtnRef.current) {
+      const rect = avatarBtnRef.current.getBoundingClientRect();
+      setMenuPos({
+        top: rect.bottom + 4,
+        right: window.innerWidth - rect.right,
+      });
+    }
+  }, [showUserMenu]);
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -86,170 +100,177 @@ const Header = () => {
 
   return (
     <>
-    <motion.nav
-      animate={{ y: navHidden ? '-100%' : '0%' }}
-      transition={{ duration: 0.28, ease: [0.4, 0, 0.2, 1] }}
-      className="fixed top-0 left-0 right-0 z-50 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
-    >
-      <div className="container mx-auto flex h-14 items-center justify-between px-4">
-        {/* Logo */}
-        <Link to="/" className="flex items-center gap-2 flex-shrink-0">
-          <img src="/favicon.png" alt="CyberWiki" className="h-7 w-7 rounded-md" />
-          <span className="font-semibold text-foreground">
-            Cyber<span className="text-primary font-bold">Wiki</span>
-          </span>
-        </Link>
+      <motion.nav
+        animate={{ y: navHidden ? '-100%' : '0%' }}
+        transition={{ duration: 0.28, ease: [0.4, 0, 0.2, 1] }}
+        className="fixed top-0 left-0 right-0 z-50 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
+      >
+        <div className="container mx-auto flex h-14 items-center justify-between px-4">
+          {/* Logo */}
+          <Link to="/" className="flex items-center gap-2 flex-shrink-0">
+            <img src="/favicon.png" alt="CyberWiki" className="h-7 w-7 rounded-md" />
+            <span className="font-semibold text-foreground">
+              Cyber<span className="text-primary font-bold">Wiki</span>
+            </span>
+          </Link>
 
-        {/* Desktop nav */}
-        <div className="hidden md:flex items-center gap-5">
-          {navLinks.map(link => (
-            <Link
-              key={link.to}
-              to={link.to}
-              className={`text-sm flex items-center gap-1.5 transition-colors font-medium ${
-                isActive(link.to)
-                  ? "text-primary"
-                  : link.highlight
-                  ? "text-primary/70 hover:text-primary"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {link.icon}{link.label}
-              {link.highlight && (
-                <span className="ml-0.5 px-1.5 py-0.5 text-[10px] font-mono rounded bg-primary/15 text-primary border border-primary/25">
-                  AI
-                </span>
-              )}
-            </Link>
-          ))}
-          {user && (
-            <Link
-              to="/subscribe"
-              className={`text-sm flex items-center gap-1.5 transition-colors font-medium ${
-                isActive('/subscribe')
-                  ? 'text-amber-400'
-                  : 'text-amber-400/70 hover:text-amber-400'
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              Subscribe
-              {user.tier === 'subscriber' && new Date((user as Record<string, unknown>).subscription_expires_at as string) > new Date() && (
-                <span className="ml-0.5 px-1.5 py-0.5 text-[10px] font-mono rounded bg-amber-400/15 text-amber-400 border border-amber-400/25">
-                  PRO
-                </span>
-              )}
-            </Link>
-          )}
-        </div>
-
-        <div className="flex items-center gap-3">
-          {/* Theme toggle */}
-          <button
-            onClick={toggleTheme}
-            className="p-2 text-muted-foreground hover:text-foreground transition-colors rounded-lg hover:bg-secondary/60"
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
-          >
-            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
-
-          {user && (
-            <div className="relative" ref={notifRef}>
-              <button
-                onClick={() => setShowNotifications(!showNotifications)}
-                className="p-2 text-muted-foreground hover:text-foreground transition-colors relative"
+          {/* Desktop nav */}
+          <div className="hidden md:flex items-center gap-5">
+            {navLinks.map(link => (
+              <Link
+                key={link.to}
+                to={link.to}
+                className={`text-sm flex items-center gap-1.5 transition-colors font-medium ${
+                  isActive(link.to)
+                    ? "text-primary"
+                    : link.highlight
+                    ? "text-primary/70 hover:text-primary"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
               >
-                <Bell className="h-4 w-4" />
-                {unreadCount > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 h-4 w-4 rounded-full bg-primary text-primary-foreground text-[10px] flex items-center justify-center font-bold">
-                    {unreadCount}
+                {link.icon}{link.label}
+                {link.highlight && (
+                  <span className="ml-0.5 px-1.5 py-0.5 text-[10px] font-mono rounded bg-primary/15 text-primary border border-primary/25">
+                    AI
                   </span>
                 )}
-              </button>
-              {showNotifications && (
-                <div className="fixed top-[56px] right-3 w-80 max-w-[calc(100vw-0.75rem)] bg-card border border-border rounded-xl shadow-xl overflow-hidden z-[9990]">
-                  <div className="p-3 border-b border-border font-semibold text-sm">Notifications</div>
-                  <div className="max-h-64 overflow-y-auto">
-                    {userNotifications.length === 0 ? (
-                      <div className="p-4 text-sm text-muted-foreground text-center">No notifications</div>
-                    ) : (
-                      userNotifications.slice(0, 10).map(n => (
-                        <button
-                          key={n.id}
-                          onClick={() => markNotificationRead(n.id)}
-                          className={`w-full text-left p-3 border-b border-border text-sm hover:bg-secondary/50 transition-colors ${!n.read ? 'bg-primary/5' : ''}`}
-                        >
-                          <p className={`${!n.read ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>{n.message}</p>
-                          <p className="text-xs text-muted-foreground mt-1">{new Date(n.createdAt).toLocaleDateString()}</p>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {user ? (
-            <div className="relative hidden md:block" ref={userMenuRef}>
-              <button
-                onClick={() => setShowUserMenu(!showUserMenu)}
-                className="h-8 w-8 rounded-full bg-primary/20 border border-primary/30 overflow-hidden flex items-center justify-center text-primary text-xs font-bold hover:bg-primary/30 transition-colors"
+              </Link>
+            ))}
+            {user && (
+              <Link
+                to="/subscribe"
+                className={`text-sm flex items-center gap-1.5 transition-colors font-medium ${
+                  isActive('/subscribe')
+                    ? 'text-amber-400'
+                    : 'text-amber-400/70 hover:text-amber-400'
+                }`}
               >
-                {user.avatar_url ? (
-                  <img src={user.avatar_url} alt={user.display_name} className="h-full w-full object-cover" />
-                ) : (
-                  user.display_name.charAt(0).toUpperCase()
+                <Sparkles className="h-3.5 w-3.5" />
+                Subscribe
+                {user.tier === 'subscriber' && new Date((user as Record<string, unknown>).subscription_expires_at as string) > new Date() && (
+                  <span className="ml-0.5 px-1.5 py-0.5 text-[10px] font-mono rounded bg-amber-400/15 text-amber-400 border border-amber-400/25">
+                    PRO
+                  </span>
                 )}
-              </button>
-              {showUserMenu && (
-                <div className="fixed top-[57px] right-4 w-48 bg-card border border-border rounded-b-xl rounded-t-none shadow-xl overflow-hidden z-[9991]">
-                  <div className="p-3 border-b border-border">
-                    <p className="font-semibold text-sm text-foreground">{user.display_name}</p>
-                    <p className="text-xs text-muted-foreground">{user.mat_number}</p>
-                  </div>
-                  <Link to="/profile" className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-secondary/50 transition-colors" onClick={() => setShowUserMenu(false)}>
-                    <User className="h-4 w-4" /> Profile
-                  </Link>
-                  <Link to="/subscribe" className="flex items-center gap-2 px-3 py-2 text-sm text-amber-400 hover:bg-secondary/50 transition-colors" onClick={() => setShowUserMenu(false)}>
-                    <Sparkles className="h-4 w-4" /> Subscribe
-                  </Link>
-                  <Link to="/tutor" className="flex items-center gap-2 px-3 py-2 text-sm text-primary hover:bg-secondary/50 transition-colors" onClick={() => setShowUserMenu(false)}>
-                    <Brain className="h-4 w-4" /> AI Tutor
-                  </Link>
-                  {user.tier === 'admin' && (
-                    <Link to="/admin" className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-secondary/50 transition-colors" onClick={() => setShowUserMenu(false)}>
-                      ⚙️ Admin Panel
-                    </Link>
-                  )}
-                  <button
-                    onClick={() => { logout(); setShowUserMenu(false); navigate('/'); }}
-                    className="w-full flex items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-secondary/50 transition-colors"
-                  >
-                    <LogOut className="h-4 w-4" /> Logout
-                  </button>
-                </div>
-              )}
-            </div>
-          ) : (
-            <Link
-              to="/login"
-              className="hidden md:inline-flex px-4 py-1.5 text-sm font-medium rounded-full bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+              </Link>
+            )}
+          </div>
+
+          <div className="flex items-center gap-3">
+            {/* Theme toggle */}
+            <button
+              onClick={toggleTheme}
+              className="p-2 text-muted-foreground hover:text-foreground transition-colors rounded-lg hover:bg-secondary/60"
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
             >
-              Login
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+
+            {user && (
+              <div className="relative" ref={notifRef}>
+                <button
+                  onClick={() => setShowNotifications(!showNotifications)}
+                  className="p-2 text-muted-foreground hover:text-foreground transition-colors relative"
+                >
+                  <Bell className="h-4 w-4" />
+                  {unreadCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 h-4 w-4 rounded-full bg-primary text-primary-foreground text-[10px] flex items-center justify-center font-bold">
+                      {unreadCount}
+                    </span>
+                  )}
+                </button>
+                {showNotifications && (
+                  <div className="fixed top-[56px] right-3 w-80 max-w-[calc(100vw-0.75rem)] bg-card border border-border rounded-xl shadow-xl overflow-hidden z-[9990]">
+                    <div className="p-3 border-b border-border font-semibold text-sm">Notifications</div>
+                    <div className="max-h-64 overflow-y-auto">
+                      {userNotifications.length === 0 ? (
+                        <div className="p-4 text-sm text-muted-foreground text-center">No notifications</div>
+                      ) : (
+                        userNotifications.slice(0, 10).map(n => (
+                          <button
+                            key={n.id}
+                            onClick={() => markNotificationRead(n.id)}
+                            className={`w-full text-left p-3 border-b border-border text-sm hover:bg-secondary/50 transition-colors ${!n.read ? 'bg-primary/5' : ''}`}
+                          >
+                            <p className={`${!n.read ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>{n.message}</p>
+                            <p className="text-xs text-muted-foreground mt-1">{new Date(n.createdAt).toLocaleDateString()}</p>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {user ? (
+              // Avatar button — kept inside nav for layout, but the dropdown is rendered OUTSIDE
+              <div className="hidden md:block" ref={userMenuRef}>
+                <button
+                  ref={avatarBtnRef}
+                  onClick={() => setShowUserMenu(v => !v)}
+                  className="h-8 w-8 rounded-full bg-primary/20 border border-primary/30 overflow-hidden flex items-center justify-center text-primary text-xs font-bold hover:bg-primary/30 transition-colors"
+                >
+                  {user.avatar_url ? (
+                    <img src={user.avatar_url} alt={user.display_name} className="h-full w-full object-cover" />
+                  ) : (
+                    user.display_name.charAt(0).toUpperCase()
+                  )}
+                </button>
+              </div>
+            ) : (
+              <Link
+                to="/login"
+                className="hidden md:inline-flex px-4 py-1.5 text-sm font-medium rounded-full bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+              >
+                Login
+              </Link>
+            )}
+
+            {/* Mobile hamburger */}
+            <button onClick={() => setMobileOpen(!mobileOpen)} className="md:hidden p-2 text-muted-foreground hover:text-foreground transition-colors">
+              {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+          </div>
+        </div>
+      </motion.nav>
+
+      {/* Spacer so fixed nav doesn't overlap page content */}
+      <div className="h-14 flex-shrink-0" />
+
+      {/* ─── User menu dropdown — rendered OUTSIDE motion.nav to escape its stacking context ─── */}
+      {user && showUserMenu && (
+        <div
+          style={{ top: menuPos.top, right: menuPos.right }}
+          className="fixed w-48 bg-card border border-border rounded-xl shadow-xl overflow-hidden z-[9991]"
+        >
+          <div className="p-3 border-b border-border">
+            <p className="font-semibold text-sm text-foreground">{user.display_name}</p>
+            <p className="text-xs text-muted-foreground">{user.mat_number}</p>
+          </div>
+          <Link to="/profile" className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-secondary/50 transition-colors" onClick={() => setShowUserMenu(false)}>
+            <User className="h-4 w-4" /> Profile
+          </Link>
+          <Link to="/subscribe" className="flex items-center gap-2 px-3 py-2 text-sm text-amber-400 hover:bg-secondary/50 transition-colors" onClick={() => setShowUserMenu(false)}>
+            <Sparkles className="h-4 w-4" /> Subscribe
+          </Link>
+          <Link to="/tutor" className="flex items-center gap-2 px-3 py-2 text-sm text-primary hover:bg-secondary/50 transition-colors" onClick={() => setShowUserMenu(false)}>
+            <Brain className="h-4 w-4" /> AI Tutor
+          </Link>
+          {user.tier === 'admin' && (
+            <Link to="/admin" className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-secondary/50 transition-colors" onClick={() => setShowUserMenu(false)}>
+              ⚙️ Admin Panel
             </Link>
           )}
-
-          {/* Mobile hamburger */}
-          <button onClick={() => setMobileOpen(!mobileOpen)} className="md:hidden p-2 text-muted-foreground hover:text-foreground transition-colors">
-            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          <button
+            onClick={() => { logout(); setShowUserMenu(false); navigate('/'); }}
+            className="w-full flex items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-secondary/50 transition-colors"
+          >
+            <LogOut className="h-4 w-4" /> Logout
           </button>
         </div>
-      </div>
-
-    </motion.nav>
-    {/* Spacer so fixed nav doesn't overlap page content */}
-    <div className="h-14 flex-shrink-0" />
+      )}
 
       {/* Mobile drawer — rendered outside the nav so it overlays the full page */}
       <AnimatePresence>
