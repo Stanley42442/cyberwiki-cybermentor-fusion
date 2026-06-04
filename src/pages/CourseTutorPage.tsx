@@ -252,44 +252,51 @@ async function summarise(msgs: Msg[], tok: string): Promise<Msg[]> {
 //   search as a last resort.
 //
 // Finally: strip trailing self-check checklists the model sometimes appends.
-function stripAIThinking(text: string): string {
-  // ── Layer 1: explicit delimiter ──────────────────────────────────────────
+function stripAIThinking(raw: string): string {
   const MARKER = '[RESPONSE_START]';
+  let text = raw;
+  let usedMarker = false;
+
+  // ── Layer 1: explicit delimiter ──────────────────────────────────────────
   const markerIdx = text.indexOf(MARKER);
   if (markerIdx !== -1) {
-    text = text.slice(markerIdx + MARKER.length).trim();
-    // Layers 2 & 3 are only needed when the marker is absent
-    // (fall through to trailing-checklist strip below)
-  } else {
+    const afterMarker = text.slice(markerIdx + MARKER.length).trim();
+    if (afterMarker.length >= 30) {
+      // Good content after marker — use it, skip layers 2 & 3
+      text = afterMarker;
+      usedMarker = true;
+    } else {
+      // Marker placed at end (model error) — treat pre-marker section as thinking
+      // and fall through to layers 2 & 3 to try to recover clean content
+      text = text.slice(0, markerIdx).trim() || raw;
+    }
+  }
+
+  if (!usedMarker) {
     // ── Layer 2: indentation ratio ─────────────────────────────────────────
     const sample = text.slice(0, 1200);
     const sampleLines = sample.split('\n');
     const nonEmpty = sampleLines.filter(l => l.trim().length > 0);
     const indented  = nonEmpty.filter(l => /^[ \t]{4}/.test(l));
-    const isIndentedThinking = nonEmpty.length > 2 && indented.length / nonEmpty.length > 0.6;
+    const isThinking2 = nonEmpty.length > 2 && indented.length / nonEmpty.length > 0.6;
 
-    if (isIndentedThinking) {
+    if (isThinking2) {
       const allLines = text.split('\n');
-      // Skip the first line (it's definitely thinking), find first unindented content
       const firstContent = allLines.findIndex(
         (l, i) => i > 0 && l.trim().length > 0 && !/^[ \t]{4}/.test(l)
       );
       if (firstContent !== -1) text = allLines.slice(firstContent).join('\n').trim();
-    }
-
-    // ── Layer 3: broad keyword detection ──────────────────────────────────
-    if (!isIndentedThinking) {
+    } else {
+      // ── Layer 3: broad keyword detection ──────────────────────────────────
       const hasThinkingPrefix =
         /^[ \t]*-?\s*(Topic:|Student Profile:|Constraints:|Course Material:|Concept \d|Student answer:|Verdict:|Scenario provided:|Need to |Check for |Correct Action:|Revised approach:|Professional language:|The current topic)/m
           .test(text.slice(0, 800));
 
       if (hasThinkingPrefix) {
-        // Try to jump to the first ## heading (most reliable landing point)
         const headingMatch = text.match(/##?\s+[A-Z\w]/);
         if (headingMatch?.index !== undefined) {
           text = text.slice(headingMatch.index).trim();
         } else {
-          // No heading — find the first completely unindented paragraph
           const allLines = text.split('\n');
           const firstContent = allLines.findIndex(
             (l, i) => i > 0 && l.trim().length > 0 && !/^[ \t]/.test(l)
@@ -306,7 +313,8 @@ function stripAIThinking(text: string): string {
     ''
   ).trim();
 
-  return text;
+  // ── Safety net: never return empty if original had content ────────────────
+  return text || raw.trim();
 }
 
 function buildPrompt(
@@ -355,6 +363,7 @@ COMMUNICATION RULES — follow all of these without exception:
 - Teach Before You Demand: when introducing any concept, give the student the exact sentence a professional would use to describe it in a real working context — before expecting them to use that language. Never demand professional terminology you have not yet demonstrated.
 - No Emoji Labels in Replies: 💡 Hint:, 📝 Exam Tip:, and ⚠️ Common Mistake: are for teaching blocks only. Never use them in a live response to a student's answer.
 - Markdown Formatting — required: use markdown to give responses visual structure. Specifically:
+- List Formatting — mandatory: when expanding an acronym (e.g. STRIDE, CIA, OSI, OWASP), listing framework components, threat types, protocol layers, or any enumerated set — ALWAYS format each item as a separate markdown bullet on its own line. Never run them together in a single sentence or paragraph. Wrong: "Spoofing (...) Tampering (...)" on one line. Right: each item on its own "- **Spoofing** — ..." line.
   · Wrap every professional term, concept name, acronym, and key vocabulary item in **bold** the moment you introduce it. Example: "This is called **Transparent Data Encryption (TDE)**." If it is an important term, it gets bold — no exceptions.
   · Use ## for block/section titles (e.g. ## Data Ingestion and Transit Security) and ### for concept sub-headings within a block.
   · Put Logic Check, Common Mistake, Exam Tip, and Hint labels on their own dedicated line, exactly as written: "Logic Check:", "⚠️ Common Mistake:", "📝 Exam Tip:", "💡 Hint:" — never buried inline within a paragraph sentence.
@@ -792,7 +801,7 @@ export default function CourseTutorPage() {
       const reply = await callAIStream(getPrompt(mode), condensed, (partial) => {
         const midx = partial.indexOf('[RESPONSE_START]');
         if (midx !== -1) streamRecvRef.current = partial.slice(midx + 17).trimStart();
-        else streamRecvRef.current = partial; // no marker — fallback
+        // No else — thinking stays hidden. stripAIThinking handles final reply if marker absent.
       }, setAiUsage);
       streamRecvRef.current = stripAIThinking(reply);
       streamDoneRef.current = true;

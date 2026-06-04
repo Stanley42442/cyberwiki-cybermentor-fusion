@@ -223,30 +223,42 @@ async function callAIStream(
 // ── Strip AI thinking/planning preamble — PERMANENT THREE-LAYER FIX ──────────
 // See CourseTutorPage.tsx for full commentary. Same logic, applied here for
 // the Career Path Tutor so both tutors share an identical, permanent solution.
-function stripAIThinking(text: string): string {
-  // ── Layer 1: explicit delimiter ──────────────────────────────────────────
+function stripAIThinking(raw: string): string {
   const MARKER = '[RESPONSE_START]';
+  let text = raw;
+  let usedMarker = false;
+
+  // ── Layer 1: explicit delimiter ──────────────────────────────────────────
   const markerIdx = text.indexOf(MARKER);
   if (markerIdx !== -1) {
-    text = text.slice(markerIdx + MARKER.length).trim();
-  } else {
+    const afterMarker = text.slice(markerIdx + MARKER.length).trim();
+    if (afterMarker.length >= 30) {
+      // Good content after marker — use it, skip layers 2 & 3
+      text = afterMarker;
+      usedMarker = true;
+    } else {
+      // Marker placed at end (model error) — treat pre-marker section as thinking
+      // and fall through to layers 2 & 3 to try to recover clean content
+      text = text.slice(0, markerIdx).trim() || raw;
+    }
+  }
+
+  if (!usedMarker) {
     // ── Layer 2: indentation ratio ─────────────────────────────────────────
     const sample = text.slice(0, 1200);
     const sampleLines = sample.split('\n');
     const nonEmpty = sampleLines.filter(l => l.trim().length > 0);
     const indented  = nonEmpty.filter(l => /^[ \t]{4}/.test(l));
-    const isIndentedThinking = nonEmpty.length > 2 && indented.length / nonEmpty.length > 0.6;
+    const isThinking2 = nonEmpty.length > 2 && indented.length / nonEmpty.length > 0.6;
 
-    if (isIndentedThinking) {
+    if (isThinking2) {
       const allLines = text.split('\n');
       const firstContent = allLines.findIndex(
         (l, i) => i > 0 && l.trim().length > 0 && !/^[ \t]{4}/.test(l)
       );
       if (firstContent !== -1) text = allLines.slice(firstContent).join('\n').trim();
-    }
-
-    // ── Layer 3: broad keyword detection ──────────────────────────────────
-    if (!isIndentedThinking) {
+    } else {
+      // ── Layer 3: broad keyword detection ──────────────────────────────────
       const hasThinkingPrefix =
         /^[ \t]*-?\s*(Topic:|Student Profile:|Constraints:|Course Material:|Concept \d|Student answer:|Verdict:|Scenario provided:|Need to |Check for |Correct Action:|Revised approach:|Professional language:|The current topic)/m
           .test(text.slice(0, 800));
@@ -272,7 +284,8 @@ function stripAIThinking(text: string): string {
     ''
   ).trim();
 
-  return text;
+  // ── Safety net: never return empty if original had content ────────────────
+  return text || raw.trim();
 }
 
 function buildPrompt(
@@ -328,15 +341,16 @@ COMMUNICATION RULES \u2014 non-negotiable:
 \u2022 ALWAYS use vivid real-world analogies and Nigerian/African examples. A GTBank fraud case, a Paystack incident, a CBN compliance deadline \u2014 these are more memorable than generic examples.
 \u2022 ALWAYS connect every concept to the ${career?.title ?? 'career path'}: what on-the-job task does it map to? What interview question does it appear in? What does it look like in the first 90 days?
 \u2022 Markdown Formatting: wrap every professional term, acronym, and key vocabulary item in **bold** the first time it appears. Use ## for major sections and ### for sub-headings.
+\u2022 List Formatting \u2014 mandatory: when expanding an acronym (e.g. STRIDE, OWASP, CIA, OSI), listing framework components, threat categories, attack types, or any enumerated set of items \u2014 ALWAYS format each item as a separate markdown bullet on its own line. Never run them together in a single sentence or paragraph. Wrong: "Spoofing (...) Tampering (...)" on one line. Right: each threat on its own "- **Spoofing** \u2014 ..." line.
 \u2022 No Asterisk Actions: never use *(does something)* or *(leans forward)*. Speak in words only.
 \u2022 No Horizontal Dividers: never use *** or ---. Use blank lines.
 \u2022 No Section Numbers: never reference numbering from any material. Say "the storage layer" not "section 2.3.1".
 \u2022 No Code Blocks for plain text: triple backticks for actual commands and code only.
 \u2022 No Emoji Labels in live replies: \ud83d\udca1 Hint:, \u26a0\ufe0f Mistake:, \ud83d\udcdd Interview Tip: are for teaching blocks only \u2014 never in a direct reply to a student\'s answer.
-\u2022 TEACHING CALLOUTS \u2014 use these three labels naturally while teaching. Each MUST appear on its own dedicated line, never embedded inside a sentence or paragraph:
-   - Rookie Mistake: \u2014 use once per skill to name the most common error that gets junior candidates rejected or costs them in their first week. Follow immediately with: (1) why this mistake costs them the job or causes an incident, (2) what the correct professional approach is.
-   - Interview Intel: \u2014 use once per skill for interview prep. Write the exact technical question a Nigerian bank, fintech, or international company asks in a screening call. Then on a new line: Strong answer: (what a candidate with genuine depth says \u2014 specific, professional, demonstrates real understanding). Then on a new line: Weak answer: (what gets rejected and explicitly why it signals junior thinking).
-   - Career Check: \u2014 use after every 2\u20133 skills as a mandatory standalone block on its own line. Write a real interview scenario or practical problem the student must respond to before you continue.
+\u2022 TEACHING CALLOUTS \u2014 three compact, standalone blocks. Each MUST appear on its own dedicated line, never embedded in a paragraph. STRICT SCOPE \u2014 each callout contains ONLY its designated content and nothing else:
+   - Rookie Mistake: \u2014 SCOPE: (1) name the one specific mistake in one sentence, (2) exactly why it costs them the job or causes an incident (1\u20132 sentences), (3) the correct professional approach (1\u20132 sentences). MAX 5 sentences total. Do NOT put main concept teaching or explanations inside this block. Main teaching goes BEFORE the callout, not inside it.
+   - Interview Intel: \u2014 SCOPE: the exact technical question a Nigerian bank, fintech, or international company asks in a screening call. Then on a new line: Strong answer: (what a candidate with genuine depth says). Then on a new line: Weak answer: (what gets rejected and why it signals junior thinking). Do NOT add supplementary teaching or examples inside this block. Three lines maximum: question, Strong answer, Weak answer.
+   - Career Check: \u2014 SCOPE: one scenario or practical problem the student must respond to (2\u20134 sentences max). Do NOT begin answering the Career Check yourself. Do NOT put teaching content inside the Career Check block. Stop after posing the scenario \u2014 wait for the student to respond.
 
 WHEN A STUDENT ANSWERS \u2014 this sequence applies to ALL student responses including Career Check responses. Follow it every time, without exception:
 1. VERDICT FIRST: Correct / Partially correct / Incorrect. One sentence. Never skip this or reorder it. Never open with explanation or professional language modelling before the student knows whether they got it right.
@@ -839,7 +853,7 @@ export default function TutorPage() {
       const reply = await callAIStream(sys, condensed, (partial) => {
         const midx = partial.indexOf('[RESPONSE_START]');
         if (midx !== -1) streamRecvRef.current = partial.slice(midx + 17).trimStart();
-        else streamRecvRef.current = partial; // no marker — drain as-is (fallback)
+        // No else — thinking stays hidden. stripAIThinking handles final reply if marker absent.
       }, setAiUsage);
       streamRecvRef.current = stripAIThinking(reply);
       streamDoneRef.current = true;
