@@ -218,7 +218,7 @@ Deno.serve(async (req) => {
 
     const SYSTEM = 'Return only a valid JSON array. No markdown, no fences, no explanation.';
     const PROMPT = `Extract the main study topics from this course outline/structure. Return ONLY a raw JSON array:
-[{"name":"Topic Name","slug":"topic-name","description":"One sentence.","order":1,"source_section":"Exact heading from outline"}]
+[{"name":"<Real Topic Title>","slug":"<real-topic-slug>","description":"<One exam-focused sentence.>","order":1,"source_section":"<Exact heading from outline>"}]
 
 Rules:
 - 5-20 topics covering ALL chapters, not just the first one
@@ -270,22 +270,37 @@ ${context}`;
     // Replace stale topics atomically
     await sb.from('course_topics').delete().eq('course_id', courseId);
 
+    // Strip any rows where the AI echoed the example template instead of real data
+    const PLACEHOLDER_NAMES = new Set(['topic name', 'topic', 'untitled', '<real topic title>']);
+    const PLACEHOLDER_SLUGS = new Set(['topic-name', 'topic', 'untitled', 'real-topic-slug']);
+    const validTopics = topics.filter(t => {
+      const n = (t.name ?? '').trim().toLowerCase();
+      const s = (t.slug ?? '').trim().toLowerCase();
+      return n.length > 2 && !PLACEHOLDER_NAMES.has(n) && !PLACEHOLDER_SLUGS.has(s);
+    });
+
+    if (!validTopics.length)
+      return new Response(
+        JSON.stringify({ error: 'All parsed topics were placeholder values — model returned the example instead of real data', raw: raw.slice(0, 400), provider }),
+        { status: 500, headers: cors }
+      );
+
     const { error: insertErr } = await sb.from('course_topics').insert(
-      topics.map(t => ({
-        course_id:    courseId,
-        name:         t.name?.trim()                  || 'Topic',
-        slug:         t.slug?.trim()                  || slugify(t.name || 'topic'),
-        description:  t.description?.trim()           || null,
-        topic_order:  t.order                         || 0,
-        source_section: t.source_section?.trim()     || null,
-        extracted_at: new Date().toISOString(),
+      validTopics.map(t => ({
+        course_id:      courseId,
+        name:           t.name?.trim(),
+        slug:           t.slug?.trim()         || slugify(t.name || 'topic'),
+        description:    t.description?.trim()  || null,
+        topic_order:    t.order                || 0,
+        source_section: t.source_section?.trim() || null,
+        extracted_at:   new Date().toISOString(),
       }))
     );
 
     if (insertErr) throw new Error(`DB insert failed: ${insertErr.message}`);
 
     return new Response(
-      JSON.stringify({ success: true, count: topics.length, provider, topics }),
+      JSON.stringify({ success: true, count: validTopics.length, provider, topics }),
       { headers: { ...cors, 'Content-Type': 'application/json' } }
     );
 
