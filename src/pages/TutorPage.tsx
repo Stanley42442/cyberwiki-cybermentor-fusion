@@ -798,30 +798,15 @@ export default function TutorPage() {
         ? `Introduce "${topic.title}" to a ${['', 'beginner', 'intermediate', 'advanced', 'expert'][level]} ${career?.title ?? 'cybersecurity'} student. Start with the big picture then dive in.`
         : mode === 'lab' ? `Give me the first lab task for "${topic.title}". Tell me exactly what command to run and why.`
         : `Present a realistic client scenario for "${topic.title}" relevant to ${career?.title ?? 'a cybersecurity professional'}.`;
-      streamRecvRef.current = ''; streamDispRef.current = ''; streamDoneRef.current = false;
-      setStreamingContent('');
-      const drainDone = startDrain();
-      const reply = await callAIStream(
-        sys,
-        [{ role: 'user', content: intro }],
-        (partial) => {
-          const midx = partial.indexOf('[RESPONSE_START]');
-          if (midx !== -1) streamRecvRef.current = partial.slice(midx + 17).trimStart();
-        },
-        undefined,
-        'system',
-      );
-      streamRecvRef.current = stripAIThinking(reply);
-      streamDoneRef.current = true;
-      await drainDone;
-      setStreamingContent(null);
+      // callAI (non-streaming) — proxy does not support stream:true with task:'system'
+      const reply = await callAI(sys, [{ role: 'user', content: intro }], setAiUsage, 'system');
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
-      const msgs: Msg[] = [{ role: 'assistant', content: stripAIThinking(gate.reply) }];
+      const msgs: Msg[] = [{ role: 'assistant', content: stripAIThinking(gate.reply) || gate.reply.trim() }];
       setMessages(msgs);
       setAwaitingConfirmation(gate.awaitingConfirmation);
       setNextBlockName(gate.nextBlock);
       await saveConversation(msgs);
-    } catch (e) { setStreamingContent(null); setError((e as Error).message); }
+    } catch (e) { setError((e as Error).message); }
     setLoading(false);
   };
 
