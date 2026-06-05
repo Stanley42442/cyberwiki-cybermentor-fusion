@@ -79,7 +79,8 @@ function ErrorCard({ raw, onRetry, onDismiss }: { raw: string; onRetry?: () => v
 }
 
 // ─── AI config ────────────────────────────────────────────────────────────────
-const PROXY   = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/gemini-proxy`;
+const PROXY          = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/gemini-proxy`;
+const RAG_SEARCH_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/rag-search`;
 const ANON_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string;
 const HISTORY_LIMIT   = 24;
 const SUMMARY_TRIGGER = 20;
@@ -323,7 +324,8 @@ function buildPrompt(
   studyNote: string, profileCtx: string,
   mode: Mode,
 ): string {
-  const noteSection = studyNote ? `\n\nCOURSE STUDY MATERIAL:\n${studyNote.slice(0, 6000)}` : '';
+  // noteSection already sized by RAG (≈2000 tokens) or fallback slice — no further truncation needed
+  const noteSection = studyNote ? `\n\nCOURSE MATERIAL (retrieved for this topic):\n${studyNote}` : '';
   const base = `⚠ HARD STOP — READ THIS BEFORE ANYTHING ELSE:
 Your output is displayed DIRECTLY to a student. There is NO scratchpad. There is NO thinking step. There is NO buffer.
 The moment you write a word, the student sees it.
@@ -466,6 +468,7 @@ export default function CourseTutorPage() {
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
   const [activeTopic,    setActiveTopic]    = useState<CourseTopic | null>(null);
   const [studyNote,      setStudyNote]      = useState('');
+  const [ragContext,     setRagContext]     = useState<string>(''); // RAG-retrieved note chunks
 
   // Mode
   const [mode, setMode] = useState<Mode>('learn');
@@ -671,14 +674,64 @@ export default function CourseTutorPage() {
     return c;
   }, []);
 
+  // ── RAG context fetcher ──────────────────────────────────────────────────────
+  // Embeds the topic+mode query, retrieves the top-5 most relevant study note
+  // chunks from pgvector, and returns them formatted for prompt injection.
+  // Falls back to the first 4000 chars of the raw note if RAG isn't available.
+  const fetchRagContext = useCallback(async (
+    courseId: string,
+    topicName: string,
+    m: Mode,
+  ): Promise<string> => {
+    try {
+      const tok = await getToken();
+      const res = await fetch(RAG_SEARCH_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'apikey': ANON_KEY,
+          'Authorization': `Bearer ${tok}`,
+        },
+        body: JSON.stringify({
+          courseId,
+          query: `${topicName} ${m}`,
+          topK: 5,
+        }),
+      });
+      if (!res.ok) throw new Error(`rag-search ${res.status}`);
+      const { chunks, fallback } = await res.json() as {
+        chunks: Array<{ heading: string; content: string; similarity: number }>;
+        fallback: boolean;
+      };
+      if (fallback || !chunks?.length) {
+        // No embeddings yet — use truncated raw note as fallback
+        return studyNote.slice(0, 4000);
+      }
+      // Format top chunks for prompt injection (~2000 tokens total)
+      return chunks
+        .map(c => `[${c.heading || 'General'}]
+${c.content}`)
+        .join('
+
+---
+
+');
+    } catch (e) {
+      console.warn('[rag] fetchRagContext failed, using fallback:', (e as Error).message);
+      return studyNote.slice(0, 4000);
+    }
+  }, [studyNote]);
+
   const getPrompt = useCallback((m: Mode = mode) => {
     const course = courses.find(c => c.id === activeCourseId);
+    // Use RAG-retrieved chunks if available, else fall back to truncated raw note
+    const noteCtx = ragContext || studyNote.slice(0, 4000);
     return buildPrompt(
       course?.code ?? '', course?.title ?? '',
       activeTopic?.name ?? '', activeTopic?.description ?? '',
-      studyNote, profileContext, m,
+      noteCtx, profileContext, m,
     );
-  }, [courses, activeCourseId, activeTopic, studyNote, profileContext, mode]);
+  }, [courses, activeCourseId, activeTopic, ragContext, studyNote, profileContext, mode]);
 
   // ── Select topic ─────────────────────────────────────────────────────────────
   const selectTopic = useCallback(async (cid: string, topic: CourseTopic) => {
@@ -693,6 +746,7 @@ export default function CourseTutorPage() {
     // Reset all mode UIs
     setMode('learn');
     setMessages([]);
+    setRagContext(''); // clear cached RAG so next session fetches fresh
     setAwaitingConfirmation(false); setNextBlockName(null);
     setQuizPhase('idle'); setQuizQs([]); setQuizAns({}); setQuizResult(null);
     setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null);
@@ -752,8 +806,17 @@ export default function CourseTutorPage() {
       : /* scenario */      `Present a realistic scenario that involves "${activeTopic.name}" in a Nigerian professional context. Start immediately.`;
     try {
       setStarted(true);
+      // Fetch RAG context for this topic+mode — replaces raw note injection
+      const ctx = await fetchRagContext(activeCourseId, activeTopic.name, mode);
+      setRagContext(ctx); // cache for subsequent send() calls
+      const course = courses.find(c => c.id === activeCourseId);
+      const sessionPrompt = buildPrompt(
+        course?.code ?? '', course?.title ?? '',
+        activeTopic.name, activeTopic.description ?? '',
+        ctx, profileContext, mode,
+      );
       // callAI (non-streaming) — proxy does not support stream:true with task:'system'
-      const reply = await callAI(getPrompt(mode), [{ role: 'user', content: intro }], setAiUsage, 'system');
+      const reply = await callAI(sessionPrompt, [{ role: 'user', content: intro }], setAiUsage, 'system');
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
       const msgs: Msg[] = [{ role: 'assistant', content: stripAIThinking(gate.reply) || gate.reply.trim() }];
       setMessages(msgs);
