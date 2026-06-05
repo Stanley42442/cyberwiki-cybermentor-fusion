@@ -104,11 +104,30 @@ Deno.serve(async (req) => {
 
     // ── Auth: accept service-role key (internal) OR admin JWT ─────────────────
     const authHeader = req.headers.get('Authorization') ?? '';
-    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+    const token = authHeader.replace(/^Bearer\s+/i, '').trim();
 
-    if (authHeader !== `Bearer ${serviceKey}`) {
+    if (!token) {
+      return new Response(JSON.stringify({ error: 'Missing Authorization header' }), { status: 401, headers: cors });
+    }
+
+    let isServiceRole = false;
+    try {
+      // Decode the JWT payload (the segment between the two dots)
+      const payloadBase64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      const payloadJson = atob(payloadBase64);
+      const payload = JSON.parse(payloadJson);
+      
+      // Supabase service role JWTs strictly contain "role": "service_role"
+      if (payload.role === 'service_role') {
+        isServiceRole = true;
+      }
+    } catch (e) {
+      // If parsing fails (e.g., malformed token), gracefully fall through to standard user auth
+    }
+
+    if (!isServiceRole) {
       // Not a service-to-service call — verify it's an admin user
-      const { data: { user }, error } = await sb.auth.getUser(authHeader.replace('Bearer ', ''));
+      const { data: { user }, error } = await sb.auth.getUser(token);
       if (error || !user) {
         return new Response(JSON.stringify({ error: 'Unauthorised' }), { status: 401, headers: cors });
       }
