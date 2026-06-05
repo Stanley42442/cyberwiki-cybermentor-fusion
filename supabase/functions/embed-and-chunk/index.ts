@@ -1,7 +1,7 @@
 // supabase/functions/embed-and-chunk/index.ts
 //
 // Chunks a course's study note at ALL-CAPS heading boundaries (~1800 chars/chunk),
-// embeds each chunk with Google text-embedding-004 (768 dims), and stores the
+// embeds each chunk with Google gemini-embedding-001 (scaled to 768 dims), and stores the
 // results in study_note_chunks for cosine similarity retrieval.
 //
 // Called:
@@ -72,13 +72,14 @@ function chunkNote(content: string, maxChars = 1800): Array<{ heading: string; c
 // ── Embedding ─────────────────────────────────────────────────────────────────
 async function embedText(text: string, apiKey: string): Promise<number[]> {
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent?key=${apiKey}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key=${apiKey}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'models/text-embedding-004',
+        model: 'models/gemini-embedding-001',
         content: { parts: [{ text: text.slice(0, 8000) }] },
+        outputDimensionality: 768, // Forces the new model to match our vector(768) database column
       }),
     }
   );
