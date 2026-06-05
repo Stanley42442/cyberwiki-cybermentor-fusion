@@ -709,13 +709,8 @@ export default function CourseTutorPage() {
       }
       // Format top chunks for prompt injection (~2000 tokens total)
       return chunks
-        .map(c => `[${c.heading || 'General'}]
-${c.content}`)
-        .join('
-
----
-
-');
+        .map(c => `[${c.heading || 'General'}]\n${c.content}`)
+        .join('\n\n---\n\n');
     } catch (e) {
       console.warn('[rag] fetchRagContext failed, using fallback:', (e as Error).message);
       return studyNote.slice(0, 4000);
