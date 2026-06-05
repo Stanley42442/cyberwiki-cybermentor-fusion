@@ -752,30 +752,15 @@ export default function CourseTutorPage() {
       : /* scenario */      `Present a realistic scenario that involves "${activeTopic.name}" in a Nigerian professional context. Start immediately.`;
     try {
       setStarted(true);
-      streamRecvRef.current = ''; streamDispRef.current = ''; streamDoneRef.current = false;
-      setStreamingContent('');
-      const drainDone = startDrain();
-      const reply = await callAIStream(
-        getPrompt(mode),
-        [{ role: 'user', content: intro }],
-        (partial) => {
-          const midx = partial.indexOf('[RESPONSE_START]');
-          if (midx !== -1) streamRecvRef.current = partial.slice(midx + 17).trimStart();
-        },
-        undefined,
-        'system',
-      );
-      streamRecvRef.current = stripAIThinking(reply);
-      streamDoneRef.current = true;
-      await drainDone;
-      setStreamingContent(null);
+      // callAI (non-streaming) — proxy does not support stream:true with task:'system'
+      const reply = await callAI(getPrompt(mode), [{ role: 'user', content: intro }], setAiUsage, 'system');
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
-      const msgs: Msg[] = [{ role: 'assistant', content: stripAIThinking(gate.reply) }];
+      const msgs: Msg[] = [{ role: 'assistant', content: stripAIThinking(gate.reply) || gate.reply.trim() }];
       setMessages(msgs);
       setAwaitingConfirmation(gate.awaitingConfirmation);
       setNextBlockName(gate.nextBlock);
       await saveConv(activeCourseId, activeTopic, mode, msgs);
-    } catch (e) { setStreamingContent(null); setError((e as Error).message); }
+    } catch (e) { setError((e as Error).message); }
     setLoading(false);
   };
 
