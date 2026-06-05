@@ -436,6 +436,23 @@ Deno.serve(async (req) => {
           .catch(e => console.error('[gen-note] background extractTopics failed:', (e as Error).message));
         try { (EdgeRuntime as unknown as { waitUntil: (p: Promise<unknown>) => void }).waitUntil(extractPromise); } catch { /* not available in all runtimes */ }
 
+        // ── Trigger embed-and-chunk in background after every note save ────────
+        const embedPromise = fetch(
+          `${Deno.env.get('SUPABASE_URL')}/functions/v1/embed-and-chunk`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
+            },
+            body: JSON.stringify({ courseId }),
+          }
+        ).then(r => r.ok
+          ? console.log('[gen-note] embed-and-chunk triggered for', courseId)
+          : r.text().then(t => console.warn('[gen-note] embed-and-chunk error:', t))
+        ).catch(e => console.error('[gen-note] embed-and-chunk fetch failed:', (e as Error).message));
+        try { (EdgeRuntime as unknown as { waitUntil: (p: Promise<unknown>) => void }).waitUntil(embedPromise); } catch { /* not all runtimes support waitUntil */ }
+
         const stream = new ReadableStream({
           start(controller) {
             controller.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'token', text: finalContent })}\n\n`));
@@ -517,6 +534,23 @@ Deno.serve(async (req) => {
           const topicsExtracted = finalNote.length > 100
             ? await extractTopics(ALL_KEYS, courseId, finalNote, generatedAt, sb)
             : false;
+
+          // Trigger chunk embedding in background (non-blocking)
+          const embedP = fetch(
+            `${Deno.env.get('SUPABASE_URL')}/functions/v1/embed-and-chunk`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
+              },
+              body: JSON.stringify({ courseId }),
+            }
+          ).then(r => r.ok
+            ? console.log('[gen-note] embed-and-chunk triggered for', courseId)
+            : r.text().then(t => console.warn('[gen-note] embed-and-chunk error:', t))
+          ).catch(e => console.error('[gen-note] embed-and-chunk failed:', (e as Error).message));
+          try { (EdgeRuntime as unknown as { waitUntil: (p: Promise<unknown>) => void }).waitUntil(embedP); } catch { /* ok */ }
 
           controller.enqueue(sse({
             type: 'done',
