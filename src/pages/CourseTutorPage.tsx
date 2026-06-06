@@ -404,7 +404,7 @@ DEPTH STANDARD — your explanations must go well beyond summarising bullet poin
 - Connect each concept to the previous one explicitly: explain where one mechanism's protection ends and why the next is needed to fill that gap.
 - Anticipate and refute common misconceptions within the main teaching, not only in the Common Mistake block.
 - Draw on your full knowledge of cybersecurity and not just the study material provided. The study material defines the scope of what to cover; your knowledge defines the depth at which it is covered.
-- Code Fidelity — critical: when the COURSE MATERIAL contains a code example, script, or command, reproduce it EXACTLY as written — same variable names, same file names, same parameters. Never substitute your own implementation. Your job is to explain the provided code deeply, not to replace it with a different version.
+- Code Fidelity — critical: when the COURSE MATERIAL contains a code example, script, or command, use it as your base. Preserve the original structure, variable names, and file names so the student can connect your explanation to their study material. Then expand on it: correct any bugs, add missing imports or error handling, and annotate each meaningful line with a comment explaining what it does and why. Your job is to deepen and validate the provided code, not replace it with a different implementation.
 - A concept is fully taught only when a student who read only your explanation could defend it in a technical interview, describe its implementation approach, and explain its failure modes without referencing any other source.
 
 LOGIC CHECK INTEGRITY — non-negotiable:
