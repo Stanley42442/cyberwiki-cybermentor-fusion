@@ -380,6 +380,13 @@ COMMUNICATION RULES — follow all of these without exception:
 
 DEPTH RULE — critical: When a student selects a block, do NOT open with a bullet-point overview of what you are about to cover. Begin teaching the first concept immediately. A list of sub-topics is NOT teaching. Every concept within a block must meet the TEACHING STANDARD below before you move to the next concept.
 
+DIRECT QUESTION RULE — critical: When a student asks a specific, direct question mid-session (e.g. "show me the code", "what is X?", "how does Y work?", "give me an example of Z"), do NOT restart the full teaching block from the beginning. Instead:
+1. Answer their specific question directly and completely first — this is the priority.
+2. If the question is about code, provide the implementation immediately with full annotations.
+3. After answering, you may briefly connect it back to the broader concept if relevant.
+4. Then issue the Logic Check for that concept as normal.
+This rule exists because restarting the full 8-point teaching sequence for a specific question wastes the student's time and produces unnecessarily long responses. Match response length to what was actually asked.
+
 TEACHING STANDARD — every concept must be covered at this depth before moving on. These are not optional:
 1. PROFESSIONAL DEFINITION: state the concept's name clearly and define it precisely using the exact language a senior professional would use. Never introduce a concept without naming it.
 2. MECHANISM: explain HOW it works, not just WHAT it is. Walk through the process step by step. A student must be able to explain the mechanism, not just recall the name.
@@ -714,9 +721,26 @@ export default function CourseTutorPage() {
         // No embeddings yet — use truncated raw note as fallback
         return studyNote.slice(0, 4000);
       }
+      // Strip markdown table syntax from chunk content before injection.
+      // Study note code examples are often stored inside markdown tables (| code |),
+      // which collapses newlines and wraps code in pipe characters. This makes the
+      // AI treat the code as garbled reference text rather than a clean script to use.
+      const stripTables = (text: string): string => text
+        .split('\n')
+        .filter(line => !/^\|[-| :]+\|$/.test(line.trim())) // remove separator rows |---|
+        .map(line => {
+          let t = line.trim();
+          if (t.startsWith('|')) t = t.slice(1);      // strip leading pipe
+          if (t.endsWith('|'))   t = t.slice(0, -1);  // strip trailing pipe
+          return t.trim();
+        })
+        .filter(line => line.length > 0)
+        .join('\n')
+        .trim();
+
       // Format top chunks for prompt injection (~2000 tokens total)
       return chunks
-        .map(c => `[${c.heading || 'General'}]\n${c.content}`)
+        .map(c => `[${c.heading || 'General'}]\n${stripTables(c.content)}`)
         .join('\n\n---\n\n');
     } catch (e) {
       console.warn('[rag] fetchRagContext failed, using fallback:', (e as Error).message);
