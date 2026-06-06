@@ -16,6 +16,7 @@ const Header = () => {
   const [navHidden, setNavHidden] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
   // Ref for the avatar button so we can read its position
   const avatarBtnRef = useRef<HTMLButtonElement>(null);
   const [menuPos, setMenuPos] = useState<{ top: number; right: number }>({ top: 57, right: 16 });
@@ -42,7 +43,14 @@ const Header = () => {
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) setShowNotifications(false);
-      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) setShowUserMenu(false);
+      // Check both the avatar button wrapper AND the dropdown div itself —
+      // the dropdown is rendered outside userMenuRef to escape the nav stacking
+      // context, so without dropdownRef the handler closes the menu before
+      // any Link/button click inside it can fire.
+      const insideMenu =
+        (userMenuRef.current?.contains(e.target as Node)) ||
+        (dropdownRef.current?.contains(e.target as Node));
+      if (!insideMenu) setShowUserMenu(false);
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
@@ -242,6 +250,7 @@ const Header = () => {
       {/* ─── User menu dropdown — rendered OUTSIDE motion.nav to escape its stacking context ─── */}
       {user && showUserMenu && (
         <div
+          ref={dropdownRef}
           style={{ top: menuPos.top, right: menuPos.right }}
           className="fixed w-48 bg-card border border-border rounded-xl shadow-xl overflow-hidden z-[9991]"
         >
