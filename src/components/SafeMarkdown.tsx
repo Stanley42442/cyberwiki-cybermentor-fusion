@@ -452,14 +452,23 @@ const mdComponents: Components = {
   ol:     ({ children }) => <ol className="my-2 space-y-1 list-decimal pl-5">{children}</ol>,
   li:     ({ children }) => <li className="text-foreground/85 text-sm leading-relaxed">{children}</li>,
   code: ({ children, className }) => {
-    const isBlock = className?.startsWith('language-');
+    const raw = String(children ?? '');
+    const hasLang   = className?.startsWith('language-');
+    // Treat as a display block if it has a language tag OR if the content
+    // spans multiple lines (i.e. the AI used ``` without a language specifier).
+    // This prevents unlanguaged fenced blocks from hitting the inline renderer
+    // and rendering as a blue-tinted wall of monospace prose.
+    const isBlock   = hasLang || raw.includes('\n');
     if (isBlock) {
-      const lang = (className ?? '').replace('language-', '').toLowerCase();
-      const raw  = String(children ?? '');
+      const lang = hasLang
+        ? (className ?? '').replace('language-', '').toLowerCase()
+        : '';
       return (
         <pre className="bg-black/40 border border-border rounded-lg p-4 my-3 overflow-x-auto">
           <code className="font-mono text-sm leading-relaxed">
-            <HighlightedCode code={raw} lang={lang} />
+            {lang
+              ? <HighlightedCode code={raw} lang={lang} />
+              : <span style={{ color: TOK_STYLE.plain }}>{raw}</span>}
           </code>
         </pre>
       );
