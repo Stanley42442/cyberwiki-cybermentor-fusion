@@ -45,11 +45,26 @@ Deno.serve(async (req) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
     );
 
-    // ── Auth: any authenticated user may search ────────────────────────────────
+    // ── Auth: accept service-role JWT (internal/curl) OR regular user JWT ─────
     const authHeader = req.headers.get('Authorization') ?? '';
-    const { data: { user }, error: authErr } = await sb.auth.getUser(authHeader.replace('Bearer ', ''));
-    if (authErr || !user) {
+    const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+
+    if (!token) {
       return new Response(JSON.stringify({ error: 'Unauthorised' }), { status: 401, headers: cors });
+    }
+
+    // Decode JWT payload to check role — avoids a network call for service role
+    let isServiceRole = false;
+    try {
+      const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+      if (payload.role === 'service_role') isServiceRole = true;
+    } catch { /* malformed token — fall through to user check */ }
+
+    if (!isServiceRole) {
+      const { data: { user }, error: authErr } = await sb.auth.getUser(token);
+      if (authErr || !user) {
+        return new Response(JSON.stringify({ error: 'Unauthorised' }), { status: 401, headers: cors });
+      }
     }
 
     const { courseId, query, topK = 5 } = await req.json() as {
