@@ -299,7 +299,148 @@ function segmentContent(text: string): Segment[] {
   return result;
 }
 
-// ── ReactMarkdown component styles ────────────────────────────────────────────
+// ── Syntax highlighter ───────────────────────────────────────────────────────
+// Lightweight token-based highlighter. No external dependency.
+// Handles Python, JS/TS, SQL, Bash, and falls back gracefully for anything else.
+
+const KEYWORDS: Record<string, Set<string>> = {
+  python: new Set([
+    'def','class','import','from','return','if','elif','else','for','while',
+    'in','not','and','or','True','False','None','try','except','finally',
+    'with','as','yield','lambda','pass','break','continue','raise','del',
+    'global','nonlocal','assert','is','print',
+  ]),
+  javascript: new Set([
+    'const','let','var','function','return','if','else','for','while','do',
+    'class','import','export','default','new','this','typeof','instanceof',
+    'async','await','try','catch','finally','throw','null','undefined',
+    'true','false','switch','case','break','continue','of','in',
+  ]),
+  typescript: new Set([
+    'const','let','var','function','return','if','else','for','while','do',
+    'class','import','export','default','new','this','typeof','instanceof',
+    'async','await','try','catch','finally','throw','null','undefined',
+    'true','false','switch','case','break','continue','of','in',
+    'interface','type','enum','extends','implements','abstract',
+    'readonly','public','private','protected','declare','namespace',
+  ]),
+  sql: new Set([
+    'SELECT','FROM','WHERE','JOIN','LEFT','RIGHT','INNER','OUTER','CROSS',
+    'ON','GROUP','ORDER','BY','HAVING','INSERT','INTO','UPDATE','DELETE',
+    'CREATE','TABLE','INDEX','DROP','ALTER','ADD','COLUMN','AS','AND',
+    'OR','NOT','IN','IS','NULL','LIKE','LIMIT','OFFSET','DISTINCT',
+    'COUNT','SUM','AVG','MAX','MIN','SET','VALUES','PRIMARY','KEY',
+    'FOREIGN','REFERENCES','UNIQUE','DEFAULT',
+  ]),
+  bash: new Set([
+    'if','then','else','elif','fi','for','while','do','done','case','esac',
+    'function','return','exit','echo','export','source','cd','ls','mkdir',
+    'rm','cp','mv','cat','grep','sed','awk','chmod','sudo','curl','git',
+  ]),
+};
+KEYWORDS['jsx']  = KEYWORDS['javascript'];
+KEYWORDS['tsx']  = KEYWORDS['typescript'];
+KEYWORDS['sh']   = KEYWORDS['bash'];
+KEYWORDS['shell']= KEYWORDS['bash'];
+
+// Token types and their colours (dark-theme optimised)
+type TokType = 'comment'|'string'|'keyword'|'number'|'function'|'plain';
+const TOK_STYLE: Record<TokType, string> = {
+  comment:  '#6db36d',   // muted green  — clearly secondary, easy to read
+  string:   '#d4a96a',   // warm amber   — warm contrast against navy
+  keyword:  '#5cc8e0',   // soft cyan    — near primary, distinctive
+  number:   '#e07070',   // soft red     — stands out without screaming
+  function: '#c792ea',   // soft purple  — decorative, not overused
+  plain:    '#b8c8d8',   // light slate  — readable default
+};
+
+// Tokenise a single line into [tokenType, text] pairs
+function tokeniseLine(line: string, lang: string): Array<[TokType, string]> {
+  const kws = KEYWORDS[lang] ?? new Set<string>();
+  const tokens: Array<[TokType, string]> = [];
+
+  // Detect full-line or end-of-line comment prefixes per language
+  const commentStart =
+    (lang === 'python' || lang === 'bash' || lang === 'sh' || lang === 'shell') ? '#'
+    : (lang === 'sql')                                                            ? '--'
+    : (lang === 'javascript' || lang === 'typescript' || lang === 'jsx' || lang === 'tsx') ? '//'
+    : null;
+
+  let i = 0;
+  while (i < line.length) {
+    // 1. Comment: rest of line
+    if (commentStart && line.startsWith(commentStart, i)) {
+      tokens.push(['comment', line.slice(i)]);
+      break;
+    }
+
+    // 2. String literal: single or double quoted (no multiline)
+    if (line[i] === '"' || line[i] === "'") {
+      const q = line[i];
+      let j = i + 1;
+      while (j < line.length) {
+        if (line[j] === '\\') { j += 2; continue; }
+        if (line[j] === q)    { j++;    break;     }
+        j++;
+      }
+      tokens.push(['string', line.slice(i, j)]);
+      i = j;
+      continue;
+    }
+
+    // 3. Number
+    if (/[0-9]/.test(line[i]) && (i === 0 || /\W/.test(line[i - 1]))) {
+      let j = i;
+      while (j < line.length && /[0-9._xXa-fA-F]/.test(line[j])) j++;
+      tokens.push(['number', line.slice(i, j)]);
+      i = j;
+      continue;
+    }
+
+    // 4. Word — check if keyword or function call
+    if (/[a-zA-Z_$]/.test(line[i])) {
+      let j = i;
+      while (j < line.length && /[\w$]/.test(line[j])) j++;
+      const word = line.slice(i, j);
+      // Keyword match (SQL: case-insensitive)
+      const isKw = kws.has(word) || (lang === 'sql' && kws.has(word.toUpperCase()));
+      // Function call: word immediately followed by (
+      const isFn = !isKw && line[j] === '(';
+      tokens.push([isKw ? 'keyword' : isFn ? 'function' : 'plain', word]);
+      i = j;
+      continue;
+    }
+
+    // 5. Plain character
+    const last = tokens[tokens.length - 1];
+    if (last && last[0] === 'plain') {
+      last[1] += line[i];
+    } else {
+      tokens.push(['plain', line[i]]);
+    }
+    i++;
+  }
+
+  return tokens;
+}
+
+function HighlightedCode({ code, lang }: { code: string; lang: string }) {
+  const lines = code.replace(/\n$/, '').split('\n');
+  return (
+    <>
+      {lines.map((line, li) => (
+        <span key={li} style={{ display: 'block' }}>
+          {tokeniseLine(line, lang).map(([type, text], ti) => (
+            <span key={ti} style={{ color: TOK_STYLE[type] }}>{text}</span>
+          ))}
+          {li < lines.length - 1 ? '\n' : null}
+        </span>
+      ))}
+    </>
+  );
+}
+
+// ── ReactMarkdown component styles ───────────────────────────────────────────
 const mdComponents: Components = {
   h1:     ({ children }) => <h1 className="text-xl font-bold text-foreground mt-5 mb-3">{children}</h1>,
   h2:     ({ children }) => <h2 className="text-lg font-bold text-primary mt-5 mb-2">{children}</h2>,
@@ -312,11 +453,17 @@ const mdComponents: Components = {
   li:     ({ children }) => <li className="text-foreground/85 text-sm leading-relaxed">{children}</li>,
   code: ({ children, className }) => {
     const isBlock = className?.startsWith('language-');
-    if (isBlock) return (
-      <pre className="bg-black/40 border border-border rounded-lg p-4 my-3 overflow-x-auto">
-        <code className="font-mono text-sm text-primary/90 leading-relaxed">{children}</code>
-      </pre>
-    );
+    if (isBlock) {
+      const lang = (className ?? '').replace('language-', '').toLowerCase();
+      const raw  = String(children ?? '');
+      return (
+        <pre className="bg-black/40 border border-border rounded-lg p-4 my-3 overflow-x-auto">
+          <code className="font-mono text-sm leading-relaxed">
+            <HighlightedCode code={raw} lang={lang} />
+          </code>
+        </pre>
+      );
+    }
     return (
       <code className="bg-primary/10 border border-primary/20 rounded px-1.5 py-0.5 font-mono text-xs text-primary/90">
         {children}
