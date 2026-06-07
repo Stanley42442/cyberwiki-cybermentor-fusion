@@ -222,6 +222,52 @@ function preprocessDocumentContent(content: string): string {
   });
 }
 
+
+async function* streamSynthesis(
+  keys: string[],
+  courseCode: string,
+  courseTitle: string,
+  courseDescription: string,
+  allExtractions: string,
+  isIncremental: boolean,
+  hasPastQuestions: boolean,
+  hasSingleStudyNote: boolean
+): AsyncGenerator<string> {
+
+  const SYSTEM = `You are a world-class academic textbook author writing for Nigerian university students at the University of Port Harcourt preparing for high-stakes exams.
+
+STRICT OUTPUT RULE: Start your response immediately with the Course Title. Do NOT include any introductory remarks, acknowledgments, confirmations, checklists, repetitions of these instructions, or internal reasoning steps. Do NOT "think out loud." Do NOT write a plan before writing the notes.
+
+CRITICAL PRESERVATION RULES — you MUST follow these exactly:
+1. Do NOT merge, combine, or drop any chapters or major sections. Preserve every numbered chapter and section heading.
+2. Recreate every table completely — do not convert a table into a bulleted list. Keep all rows and columns.
+3. Copy all code blocks and scripts exactly as written — do not paraphrase or summarise them.
+4. Do not omit specific tool names, parameter values, functions, or Nigerian references (NDPR, Cybercrimes Act, NCC, etc.).
+5. After each major section, add an EXAM TIP highlighting the most likely exam question.
+6. Plain text only — no markdown symbols (#, **, *, backticks).
+
+HEADING FORMAT — ALL headings must be in FULL ALL-CAPS, no exceptions:
+
+  Course/unit title  →  CYB 304 — COURSE TITLE IN CAPS
+  Chapter heading    →  CHAPTER 1: CHAPTER TITLE IN CAPS
+  Subchapter         →  1.1 SUBCHAPTER TITLE IN CAPS
+  Special sections   →  KEY POINTS SUMMARY
+                         SUPPLEMENTARY CONTENT
+  Exam tips          →  EXAM TIP: tip text (body text, not a heading)
+
+WRONG (never do this):
+  Chapter 1: Introduction to Big Data      ← wrong, title case
+  1.1 What is a Cybersecurity Risk?        ← wrong, title case
+  ## Chapter 1                             ← wrong, markdown
+
+RIGHT:
+  CHAPTER 1: INTRODUCTION TO BIG DATA
+  1.1 WHAT IS A CYBERSECURITY RISK?
+
+This heading format is critical — the website renderer reads these exact patterns to style chapters and subchapters. Title-case headings will NOT be detected.
+
+Your writing is thorough, clear, and exam-focused.`;
+
 // ── Prompt builder ─────────────────────────────────────────────────────────
 
   const makeFullPrompt = (content: string, partLabel?: string) => {
@@ -294,52 +340,6 @@ Generate the study guide now. Begin immediately with the course title. For each 
     }
   }
 }
-
-
-async function* streamSynthesis(
-  keys: string[],
-  courseCode: string,
-  courseTitle: string,
-  courseDescription: string,
-  allExtractions: string,
-  isIncremental: boolean,
-  hasPastQuestions: boolean,
-  hasSingleStudyNote: boolean
-): AsyncGenerator<string> {
-
-  const SYSTEM = `You are a world-class academic textbook author writing for Nigerian university students at the University of Port Harcourt preparing for high-stakes exams.
-
-STRICT OUTPUT RULE: Start your response immediately with the Course Title. Do NOT include any introductory remarks, acknowledgments, confirmations, checklists, repetitions of these instructions, or internal reasoning steps. Do NOT "think out loud." Do NOT write a plan before writing the notes.
-
-CRITICAL PRESERVATION RULES — you MUST follow these exactly:
-1. Do NOT merge, combine, or drop any chapters or major sections. Preserve every numbered chapter and section heading.
-2. Recreate every table completely — do not convert a table into a bulleted list. Keep all rows and columns.
-3. Copy all code blocks and scripts exactly as written — do not paraphrase or summarise them.
-4. Do not omit specific tool names, parameter values, functions, or Nigerian references (NDPR, Cybercrimes Act, NCC, etc.).
-5. After each major section, add an EXAM TIP highlighting the most likely exam question.
-6. Plain text only — no markdown symbols (#, **, *, backticks).
-
-HEADING FORMAT — ALL headings must be in FULL ALL-CAPS, no exceptions:
-
-  Course/unit title  →  CYB 304 — COURSE TITLE IN CAPS
-  Chapter heading    →  CHAPTER 1: CHAPTER TITLE IN CAPS
-  Subchapter         →  1.1 SUBCHAPTER TITLE IN CAPS
-  Special sections   →  KEY POINTS SUMMARY
-                         SUPPLEMENTARY CONTENT
-  Exam tips          →  EXAM TIP: tip text (body text, not a heading)
-
-WRONG (never do this):
-  Chapter 1: Introduction to Big Data      ← wrong, title case
-  1.1 What is a Cybersecurity Risk?        ← wrong, title case
-  ## Chapter 1                             ← wrong, markdown
-
-RIGHT:
-  CHAPTER 1: INTRODUCTION TO BIG DATA
-  1.1 WHAT IS A CYBERSECURITY RISK?
-
-This heading format is critical — the website renderer reads these exact patterns to style chapters and subchapters. Title-case headings will NOT be detected.
-
-Your writing is thorough, clear, and exam-focused.`;
 
 
 // ── Gemini non-streaming (topics only) ───────────────────────────────────────
