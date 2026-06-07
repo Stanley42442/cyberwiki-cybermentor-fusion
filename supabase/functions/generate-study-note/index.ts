@@ -175,6 +175,100 @@ This heading format is critical — the website renderer reads these exact patte
 
 Your writing is thorough, clear, and exam-focused.`;
 
+// ── Document content pre-processor ───────────────────────────────────────────
+// Word documents store code inside single-column tables. When extracted to
+// markdown, table cells lose all internal newlines — the entire code block
+// becomes one flat line: | import pandas as pd df = ... |
+// This function detects those cells, identifies them as code, and reconstructs
+// properly fenced blocks with line breaks restored.
+
+function splitPythonStatements(flat: string): string {
+  const statementStarters = [
+    /^import\s/,
+    /^from\s/,
+    /^#/,
+    /^(?:if\s|elif\s|else:|for\s|while\s|try:|except[\s:]|finally:|with\s|def\s|class\s|return\s|raise\s|yield\s|pass\b|break\b|continue\b)/,
+    /^(?:print|plt|display)\s*[\.(]/,
+    /^[a-zA-Z_]\w*(?:\[[^\]]*\])?\s*=(?![=>])/,
+  ];
+
+  const roughLines = flat.split(/\s{2,}/);
+  const result: string[] = [];
+
+  for (const rough of roughLines) {
+    const trimmed = rough.trim();
+    if (!trimmed) continue;
+
+    const subLines: string[] = [];
+    let current = '';
+    const tokens = trimmed.split(' ');
+
+    for (let ti = 0; ti < tokens.length; ti++) {
+      const tok = tokens[ti];
+      const remaining = tokens.slice(ti).join(' ');
+      let isStarter = statementStarters.some(re => re.test(remaining));
+
+      if (isStarter) {
+        if (tok === 'import') {
+          const cur = current.split(/\s+/);
+          const hasFrom = cur.includes('from');
+          const alreadyImported = cur.includes('import');
+          if (hasFrom && !alreadyImported) isStarter = false;
+        }
+        if (isStarter && /^[a-zA-Z_]\w*(?:\[[^\]]*\])?\s*=/.test(remaining)) {
+          const parenDepth = (current.match(/\(/g) ?? []).length - (current.match(/\)/g) ?? []).length;
+          if (parenDepth > 0) isStarter = false;
+        }
+      }
+
+      if (isStarter && current.trim()) {
+        subLines.push(current.trim());
+        current = tok;
+      } else {
+        current += (current ? ' ' : '') + tok;
+      }
+    }
+    if (current.trim()) subLines.push(current.trim());
+    result.push(...subLines);
+  }
+
+  return result.join('\n').trim();
+}
+
+function preprocessDocumentContent(content: string): string {
+  // Match single-column Word table rows: | cell content |
+  // followed immediately by the separator row:  | --- |
+  const tableCodePattern = /^\|[ \t]*(.+?)[ \t]*\|[ \t]*\n\|[ \t]*[-: ]+[ \t]*\|/gm;
+
+  return content.replace(tableCodePattern, (match, cellContent) => {
+    const text = cellContent.trim();
+
+    // Decide if this cell is code rather than a plain text callout.
+    // Heuristic: contains Python import/assignment/call patterns.
+    const isCode =
+      /\b(?:import|from\s+\w+\s+import|def\s+\w|class\s+\w)\b/.test(text) ||
+      /\b(?:pd\.|np\.|plt\.|df\b|sklearn|IsolationForest|MongoClient|shinyApp)/.test(text) ||
+      /[a-zA-Z_]\w*\s*=\s*[a-zA-Z_\[\({'"]/.test(text);
+
+    if (!isCode) return match;
+
+    // Separate an optional bold title from the code body.
+    let title = '';
+    let code = text;
+    const titleMatch = text.match(/^\*\*([^*]+)\*\*\s*/);
+    if (titleMatch) {
+      title = titleMatch[1].trim();
+      code = text.slice(titleMatch[0].length).trim();
+    }
+
+    const reconstructed = splitPythonStatements(code);
+    const titleLine = title ? `\n**${title}**\n` : '';
+    return `${titleLine}\`\`\`python\n${reconstructed}\n\`\`\``;
+  });
+}
+
+// ── Prompt builder ─────────────────────────────────────────────────────────
+
   const makeFullPrompt = (content: string, partLabel?: string) => {
     const isContinuation = partLabel && !partLabel.includes('part 1 of');
     const partNote = partLabel
@@ -403,7 +497,7 @@ Deno.serve(async (req) => {
         const generatedAt = new Date().toISOString();
         const studyGuideIds = studyGuides.map(c => c.id as string);
 
-        let finalContent = directContent;
+        let finalContent = preprocessDocumentContent(directContent);
         const nonGuideUsable = nonStudyGuideContribs.filter(c =>
           (c.extraction_status === 'complete' && c.raw_extractions) ||
           (!c.extraction_status && c.content)
