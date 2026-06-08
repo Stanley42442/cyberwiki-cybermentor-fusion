@@ -137,6 +137,101 @@ async function* streamOneCall(
 // This function detects those cells, identifies them as code, and reconstructs
 // properly fenced blocks with line breaks restored.
 
+// ── Language detection + statement splitters ─────────────────────────────────
+// Detects which language a flat code line is written in, then splits it into
+// proper newline-separated statements. Covers the languages most common in
+// UNIPORT cybersecurity courses: Python, Bash, SQL, JavaScript/TypeScript, C.
+
+type CodeLang = 'python' | 'bash' | 'sql' | 'javascript' | 'c';
+
+interface LangProfile {
+  lang: CodeLang;
+  markers: RegExp[];     // patterns that, if matched, score for this language
+  threshold: number;     // minimum marker hits required
+}
+
+const LANG_PROFILES: LangProfile[] = [
+  {
+    lang: 'python',
+    markers: [
+      /\bimport\s/,
+      /\bfrom\s+\w+\s+import\b/,
+      /\bpd\.|\bnp\.|\bplt\./,
+      /\b(?:sklearn|IsolationForest|MongoClient|shinyApp|DataFrame|Series|torch|tensorflow|keras|requests|flask|django)\b/,
+      /\bdef\s+\w+\s*\(/,
+      /\bprint\s*\(/,
+      /\bwith\s+open\s*\(/,
+      /\b(?:True|False|None)\b/,
+      /:\s*$|:\s+#/,                              // Python block endings
+    ],
+    threshold: 2,
+  },
+  {
+    lang: 'bash',
+    markers: [
+      /^#!\/(?:bin|usr)\/(?:bash|sh|env)\b/,
+      /\b(?:echo|sudo|chmod|chown|grep|awk|sed|curl|wget|ssh|nmap|netcat|nc|iptables|ufw|apt-get|apt|yum|dnf|systemctl|service)\b/,
+      /\$\{?[A-Z_][A-Z0-9_]*\}?/,              // $VAR or ${VAR}
+      /\|\s*(?:grep|awk|sed|sort|uniq|xargs|tee)/,
+      /&&|\|\||>>|2>&1|2>\/dev\/null/,
+      /\.\//,                                     // ./script.sh
+      /\b(?:chmod|chown)\s+[0-7]{3,4}/,
+    ],
+    threshold: 2,
+  },
+  {
+    lang: 'sql',
+    markers: [
+      /\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|TRUNCATE)\b/i,
+      /\b(?:FROM|WHERE|JOIN|LEFT JOIN|INNER JOIN|GROUP BY|ORDER BY|HAVING|LIMIT)\b/i,
+      /\b(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER|PROCEDURE|FUNCTION)\b/i,
+      /\b(?:PRIMARY KEY|FOREIGN KEY|NOT NULL|UNIQUE|DEFAULT|AUTO_INCREMENT)\b/i,
+      /;\s*(?:[A-Z]|$)/,                          // semicolon-terminated statements
+    ],
+    threshold: 2,
+  },
+  {
+    lang: 'javascript',
+    markers: [
+      /\b(?:const|let|var)\s+\w+\s*=/,
+      /\b(?:function|async function|=>)\b/,
+      /\brequire\s*\(|\bimport\s+.*\bfrom\b/,
+      /\b(?:console\.log|document\.getElementById|addEventListener|fetch\s*\()\b/,
+      /\b(?:module\.exports|export default|export const)\b/,
+      /\.then\s*\(|\.catch\s*\(|await\s/,
+      /===|!==|\?\?|\?\./, // JS-specific operators
+    ],
+    threshold: 2,
+  },
+  {
+    lang: 'c',
+    markers: [
+      /#include\s*<[a-z_]+\.h>/,
+      /\bint\s+main\s*\(/,
+      /\b(?:printf|scanf|malloc|free|strcpy|strcat|memset|memcpy)\s*\(/,
+      /\b(?:char\s*\*|int\s*\*|void\s*\*)/,
+      /->|\*\w+\s*=|&\w+/,                    // pointer ops
+      /\bstruct\s+\w+/,
+    ],
+    threshold: 2,
+  },
+];
+
+/** Detect the most likely programming language of a flat code line. */
+function detectLanguage(line: string): CodeLang | null {
+  let best: CodeLang | null = null;
+  let bestScore = 0;
+  for (const profile of LANG_PROFILES) {
+    const score = profile.markers.filter(re => re.test(line)).length;
+    if (score >= profile.threshold && score > bestScore) {
+      best = profile.lang;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/** Split a flat Python code string into newline-separated statements. */
 function splitPythonStatements(flat: string): string {
   const statementStarters = [
     /^import\s/,
@@ -190,40 +285,94 @@ function splitPythonStatements(flat: string): string {
   return result.join('\n').trim();
 }
 
+/** Split a flat Bash script into newline-separated commands. */
+function splitBashStatements(flat: string): string {
+  // Bash statements end at: ; && || | (pipe to next command) newline
+  // Split on semicolons and logical operators that aren't inside quotes
+  return flat
+    .split(/(?<=\S)\s*(?:;|&&|\|\|)\s*(?=\S)/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** Split flat SQL into individual statements (semicolon-terminated). */
+function splitSqlStatements(flat: string): string {
+  return flat
+    .split(/;\s*/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .map(s => s + ';')
+    .join('\n');
+}
+
+/** Split flat JS/TS into statements. Uses semicolons and brace boundaries. */
+function splitJsStatements(flat: string): string {
+  // Split on ; that are not inside strings (rough heuristic)
+  const starters = /(?:^|(?<=[;{}]))\s*(?:const|let|var|function|async|if|for|while|return|class|import|export|console|\/\/)/g;
+  // Simpler: split on semicolons then rejoin multi-line constructs
+  return flat
+    .split(/;(?=\s*(?:const|let|var|function|async|if|for|while|return|class|import|export|console|\w))/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .map((s, i, arr) => (i < arr.length - 1 ? s + ';' : s))
+    .join('\n');
+}
+
+/** Split flat C code on semicolons and brace blocks. */
+function splitCStatements(flat: string): string {
+  return flat
+    .split(/;\s*/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .map(s => s + ';')
+    .join('\n');
+}
+
+/** Dispatch to the correct splitter based on detected language. */
+function splitStatements(flat: string, lang: CodeLang): string {
+  switch (lang) {
+    case 'python':     return splitPythonStatements(flat);
+    case 'bash':       return splitBashStatements(flat);
+    case 'sql':        return splitSqlStatements(flat);
+    case 'javascript': return splitJsStatements(flat);
+    case 'c':          return splitCStatements(flat);
+  }
+}
+
 // ── Flat-code pass ────────────────────────────────────────────────────────────
 // Handles contributions typed/pasted as plain text where the docx extractor
 // never ran. Code appears as very long lines with the title concatenated
 // directly onto the first statement (e.g. "Exercise 2: ...Trafficfrom sklearn…").
 function preprocessFlatCodeLines(text: string): string {
-  const isCodeLine = (line: string): boolean => {
-    if (line.length < 80) return false;               // short lines are prose
-    const pyMarkers = [
-      /\bimport\s/,
-      /\bfrom\s+\w+\s+import\b/,
-      /\bpd\.|\bnp\.|\bplt\./,
-      /\b(?:sklearn|IsolationForest|MongoClient|shinyApp|DataFrame|Series)\b/,
-    ];
-    const matches = pyMarkers.filter(re => re.test(line)).length;
-    return matches >= 2;                               // at least two distinct markers
-  };
-
   return text
     .split('\n')
     .map(line => {
       const trimmed = line.trim();
-      if (!isCodeLine(trimmed)) return line;
+      if (trimmed.length < 80) return line;          // short lines are prose
 
-      // Split prose title from code body at first Python keyword boundary
+      const lang = detectLanguage(trimmed);
+      if (!lang) return line;                        // no language detected — leave as-is
+
+      // Split prose title from code body at first code keyword boundary
       let title = '', code = trimmed;
-      const codeStart = trimmed.search(/(?:import\s|from\s+\w|def\s+\w|class\s+\w)/);
+      const TITLE_SPLIT: Record<CodeLang, RegExp> = {
+        python:     /(?:import\s|from\s+\w|def\s+\w|class\s+\w)/,
+        bash:       /(?:#!\/|\bsudo\b|\becho\b|\bnmap\b|\bchmod\b|\bcurl\b|\bwget\b)/,
+        sql:        /\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER)\b/i,
+        javascript: /\b(?:const|let|var|function|import|require)\b/,
+        c:          /(?:#include|\bint\s+main|\bvoid\b)/,
+      };
+      const splitRe = TITLE_SPLIT[lang];
+      const codeStart = trimmed.search(splitRe);
       if (codeStart > 0) {
         title = trimmed.slice(0, codeStart).trim();
         code  = trimmed.slice(codeStart);
       }
 
-      const reconstructed = splitPythonStatements(code);
+      const reconstructed = splitStatements(code, lang);
       const titleLine = title ? `**${title}**\n` : '';
-      return `${titleLine}\`\`\`python\n${reconstructed}\n\`\`\``;
+      return `${titleLine}\`\`\`${lang}\n${reconstructed}\n\`\`\``;
     })
     .join('\n');
 }
@@ -233,27 +382,33 @@ function preprocessDocumentContent(content: string): string {
   const normalised = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 
   // Pass 1 — pipe-table code blocks (mammoth docx extraction of Word tables)
+  // Uses the shared language detection + dispatch system — not Python-only.
   const tableCodePattern = /^\|[ \t]*(.+?)[ \t]*\|[ \t]*\n\|[ \t]*[-: ]+[ \t]*\|/gm;
   const pass1 = normalised.replace(tableCodePattern, (match, cellContent) => {
     const text = cellContent.trim();
+    if (text.length < 20) return match;              // too short to be code
 
-    const isCode =
-      /\b(?:import|from\s+\w+\s+import|def\s+\w|class\s+\w)\b/.test(text) ||
-      /\b(?:pd\.|np\.|plt\.|df\b|sklearn|IsolationForest|MongoClient|shinyApp)\b/.test(text) ||
-      /[a-zA-Z_]\w*\s*=\s*[a-zA-Z_\[\({'"]/.test(text);
+    const lang = detectLanguage(text);
+    if (!lang) return match;                          // not recognised as code
 
-    if (!isCode) return match;
-
+    const TITLE_SPLIT: Record<CodeLang, RegExp> = {
+      python:     /(?:import\s|from\s+\w|def\s+\w|class\s+\w)/,
+      bash:       /(?:#!\/|\bsudo\b|\becho\b|\bnmap\b|\bchmod\b|\bcurl\b|\bwget\b)/,
+      sql:        /\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER)\b/i,
+      javascript: /\b(?:const|let|var|function|import|require)\b/,
+      c:          /(?:#include|\bint\s+main|\bvoid\b)/,
+    };
     let title = '', code = text;
-    const codeStart = text.search(/(?:import\s|from\s+\w|def\s+\w|class\s+\w)/);
+    const splitRe = TITLE_SPLIT[lang];
+    const codeStart = text.search(splitRe);
     if (codeStart > 0) {
       title = text.slice(0, codeStart).trim();
       code  = text.slice(codeStart);
     }
 
-    const reconstructed = splitPythonStatements(code);
+    const reconstructed = splitStatements(code, lang);
     const titleLine = title ? `\n**${title}**\n` : '';
-    return `${titleLine}\`\`\`python\n${reconstructed}\n\`\`\``;
+    return `${titleLine}\`\`\`${lang}\n${reconstructed}\n\`\`\``;
   });
 
   // Pass 2 — flat inline code blocks (plain-text / manual contributions)
