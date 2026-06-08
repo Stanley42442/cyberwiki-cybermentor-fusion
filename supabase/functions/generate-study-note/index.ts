@@ -190,29 +190,61 @@ function splitPythonStatements(flat: string): string {
   return result.join('\n').trim();
 }
 
-function preprocessDocumentContent(content: string): string {
-  // Match single-column Word table rows: | cell content |
-  // followed immediately by the separator row:  | --- |
-  const tableCodePattern = /^\|[ \t]*(.+?)[ \t]*\|[ \t]*\r?\n\|[ \t]*[-: ]+[ \t]*\|/gm;
+// ── Flat-code pass ────────────────────────────────────────────────────────────
+// Handles contributions typed/pasted as plain text where the docx extractor
+// never ran. Code appears as very long lines with the title concatenated
+// directly onto the first statement (e.g. "Exercise 2: ...Trafficfrom sklearn…").
+function preprocessFlatCodeLines(text: string): string {
+  const isCodeLine = (line: string): boolean => {
+    if (line.length < 80) return false;               // short lines are prose
+    const pyMarkers = [
+      /\bimport\s/,
+      /\bfrom\s+\w+\s+import\b/,
+      /\bpd\.|\bnp\.|\bplt\./,
+      /\b(?:sklearn|IsolationForest|MongoClient|shinyApp|DataFrame|Series)\b/,
+    ];
+    const matches = pyMarkers.filter(re => re.test(line)).length;
+    return matches >= 2;                               // at least two distinct markers
+  };
 
-  return content.replace(tableCodePattern, (match, cellContent) => {
+  return text
+    .split('\n')
+    .map(line => {
+      const trimmed = line.trim();
+      if (!isCodeLine(trimmed)) return line;
+
+      // Split prose title from code body at first Python keyword boundary
+      let title = '', code = trimmed;
+      const codeStart = trimmed.search(/(?:import\s|from\s+\w|def\s+\w|class\s+\w)/);
+      if (codeStart > 0) {
+        title = trimmed.slice(0, codeStart).trim();
+        code  = trimmed.slice(codeStart);
+      }
+
+      const reconstructed = splitPythonStatements(code);
+      const titleLine = title ? `**${title}**\n` : '';
+      return `${titleLine}\`\`\`python\n${reconstructed}\n\`\`\``;
+    })
+    .join('\n');
+}
+
+function preprocessDocumentContent(content: string): string {
+  // Normalise Windows line endings from Word documents
+  const normalised = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+
+  // Pass 1 — pipe-table code blocks (mammoth docx extraction of Word tables)
+  const tableCodePattern = /^\|[ \t]*(.+?)[ \t]*\|[ \t]*\n\|[ \t]*[-: ]+[ \t]*\|/gm;
+  const pass1 = normalised.replace(tableCodePattern, (match, cellContent) => {
     const text = cellContent.trim();
 
-    // Decide if this cell is code rather than a plain text callout.
-    // Heuristic: contains Python import/assignment/call patterns.
     const isCode =
       /\b(?:import|from\s+\w+\s+import|def\s+\w|class\s+\w)\b/.test(text) ||
-      /\b(?:pd\.|np\.|plt\.|df\b|sklearn|IsolationForest|MongoClient|shinyApp)/.test(text) ||
+      /\b(?:pd\.|np\.|plt\.|df\b|sklearn|IsolationForest|MongoClient|shinyApp)\b/.test(text) ||
       /[a-zA-Z_]\w*\s*=\s*[a-zA-Z_\[\({'"]/.test(text);
 
     if (!isCode) return match;
 
-    // Separate an optional prose title from the code body.
-    // Word docx extraction concatenates the bold title directly onto the first
-    // code token (e.g. "Practical Exercise 2: ...Trafficfrom sklearn...").
-    // Find the first Python keyword to locate where code starts.
-    let title = '';
-    let code = text;
+    let title = '', code = text;
     const codeStart = text.search(/(?:import\s|from\s+\w|def\s+\w|class\s+\w)/);
     if (codeStart > 0) {
       title = text.slice(0, codeStart).trim();
@@ -223,6 +255,9 @@ function preprocessDocumentContent(content: string): string {
     const titleLine = title ? `\n**${title}**\n` : '';
     return `${titleLine}\`\`\`python\n${reconstructed}\n\`\`\``;
   });
+
+  // Pass 2 — flat inline code blocks (plain-text / manual contributions)
+  return preprocessFlatCodeLines(pass1);
 }
 
 
@@ -494,7 +529,13 @@ Deno.serve(async (req) => {
 
     if (studyGuides.length > 0) {
       const directContent = studyGuides
-        .map(c => ((c.content as string)?.trim() || (c.raw_extractions as string) || '').trim())
+        .map(c => {
+          const rawExt = (c.raw_extractions as string)?.trim();
+          const cont   = (c.content as string)?.trim();
+          // Only trust raw_extractions when the extraction pipeline completed
+          const useRaw = rawExt && (c.extraction_status as string) === 'complete';
+          return (useRaw ? rawExt : cont) || cont || rawExt || '';
+        })
         .filter(Boolean)
         .join('\n\n' + '═'.repeat(72) + '\n\n');
 
@@ -520,7 +561,7 @@ Deno.serve(async (req) => {
           }
           if (supplement.trim()) {
             const displayDate = new Date(generatedAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'long', year: 'numeric' });
-            finalContent = directContent + '\n\n' + '═'.repeat(72) + `\nSUPPLEMENTARY CONTENT — ${displayDate}\n` + '═'.repeat(72) + '\n\n' + supplement.trim();
+            finalContent = finalContent + '\n\n' + '═'.repeat(72) + `\nSUPPLEMENTARY CONTENT — ${displayDate}\n` + '═'.repeat(72) + '\n\n' + supplement.trim();
           }
         }
 
