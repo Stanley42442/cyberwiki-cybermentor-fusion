@@ -567,7 +567,7 @@ Deno.serve(async (req) => {
 
         const allIds = [...studyGuideIds, ...nonGuideUsable.map(c => c.id as string)];
         const { error: saveErr } = await sb.from('study_notes').upsert(
-          { course_id: courseId, content: finalContent, generated_at: generatedAt, updated_at: generatedAt, included_contribution_ids: allIds },
+          { course_id: courseId, content: finalContent, generated_at: generatedAt, included_contribution_ids: allIds },
           { onConflict: 'course_id' }
         );
         if (saveErr) console.error('[gen-note] save error:', saveErr.message);
@@ -664,7 +664,6 @@ Deno.serve(async (req) => {
               course_id: courseId,
               content: finalNote,
               generated_at: generatedAt,
-              updated_at: generatedAt,
               included_contribution_ids: allIncludedIds,
             },
             { onConflict: 'course_id' }
