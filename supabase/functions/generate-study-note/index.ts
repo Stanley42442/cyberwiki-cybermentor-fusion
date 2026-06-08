@@ -193,7 +193,7 @@ function splitPythonStatements(flat: string): string {
 function preprocessDocumentContent(content: string): string {
   // Match single-column Word table rows: | cell content |
   // followed immediately by the separator row:  | --- |
-  const tableCodePattern = /^\|[ \t]*(.+?)[ \t]*\|[ \t]*\n\|[ \t]*[-: ]+[ \t]*\|/gm;
+  const tableCodePattern = /^\|[ \t]*(.+?)[ \t]*\|[ \t]*\r?\n\|[ \t]*[-: ]+[ \t]*\|/gm;
 
   return content.replace(tableCodePattern, (match, cellContent) => {
     const text = cellContent.trim();
@@ -207,13 +207,16 @@ function preprocessDocumentContent(content: string): string {
 
     if (!isCode) return match;
 
-    // Separate an optional bold title from the code body.
+    // Separate an optional prose title from the code body.
+    // Word docx extraction concatenates the bold title directly onto the first
+    // code token (e.g. "Practical Exercise 2: ...Trafficfrom sklearn...").
+    // Find the first Python keyword to locate where code starts.
     let title = '';
     let code = text;
-    const titleMatch = text.match(/^\*\*([^*]+)\*\*\s*/);
-    if (titleMatch) {
-      title = titleMatch[1].trim();
-      code = text.slice(titleMatch[0].length).trim();
+    const codeStart = text.search(/(?:import\s|from\s+\w|def\s+\w|class\s+\w)/);
+    if (codeStart > 0) {
+      title = text.slice(0, codeStart).trim();
+      code  = text.slice(codeStart);
     }
 
     const reconstructed = splitPythonStatements(code);
