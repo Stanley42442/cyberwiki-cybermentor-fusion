@@ -146,7 +146,8 @@ async function callGoogle(modelId: string, req: GeminiRequest): Promise<string> 
   if (!keys.length) throw new Error('GEMINI_API_KEYS not set');
   const body: Record<string, unknown> = { contents: req.contents };
   if (req.system_instruction) body.system_instruction = req.system_instruction;
-  if (req.generationConfig)   body.generationConfig   = req.generationConfig;
+  // Disable thinking budget — prevents planning text leaking into streaming output
+  body.generationConfig = { ...(req.generationConfig ?? {}), thinkingConfig: { thinkingBudget: 0 } };
   for (const key of keys) {
     try {
       const r = await fetch(
@@ -218,7 +219,8 @@ async function callGeminiStream(
   if (!keys.length) throw new Error('GEMINI_API_KEYS not set');
   const body: Record<string, unknown> = { contents: req.contents };
   if (req.system_instruction) body.system_instruction = req.system_instruction;
-  if (req.generationConfig) body.generationConfig = req.generationConfig;
+  // Disable thinking budget — prevents planning text leaking into streaming output
+  body.generationConfig = { ...(req.generationConfig ?? {}), thinkingConfig: { thinkingBudget: 0 } };
   
   for (const key of keys) {
     try {

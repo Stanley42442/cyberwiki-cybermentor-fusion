@@ -253,6 +253,27 @@ async function summarise(msgs: Msg[], tok: string): Promise<Msg[]> {
 //   search as a last resort.
 //
 // Finally: strip trailing self-check checklists the model sometimes appends.
+// Matches a single planning/checklist bullet line the model emits before or after [RESPONSE_START].
+// Covers patterns like:  *   Professional Definition: ...
+//                        *   No meta-commentary.
+//                        -   The student asked for "X"...
+//                        *   No section numbers.
+const PLANNING_BULLET_RE =
+  /^[\*\-]\s{2,}(?:Professional Definition|Mechanism|Why It Exists|Professional Vocab|Prerequisite|Real.World|Common Mistake|Teaching Standard|Direct [Oo]utput|No meta|No section|No code|No asterisk|No horizontal|Logic Check at|Next action|Marker included|Headers used|Professional terms|Professional expression|The student ask|The current topic|Constraints:|Student Profile:|Topic:|Course Material:)/i;
+
+/** Strip a contiguous block of planning bullets from the start of `lines`. Returns the index of
+ *  the first non-planning line (or 0 if nothing looked like a planning block). */
+function findPlanningEnd(lines: string[]): number {
+  let lastPlanLine = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (!t) continue; // blank lines don't break the block
+    if (PLANNING_BULLET_RE.test(t)) { lastPlanLine = i; }
+    else break; // first non-plan, non-blank line ends the scan
+  }
+  return lastPlanLine >= 2 ? lastPlanLine + 1 : 0; // only strip if ≥3 planning lines found
+}
+
 function stripAIThinking(raw: string): string {
   const MARKER = '[RESPONSE_START]';
   let text = raw;
@@ -263,13 +284,23 @@ function stripAIThinking(raw: string): string {
   if (markerIdx !== -1) {
     const afterMarker = text.slice(markerIdx + MARKER.length).trim();
     if (afterMarker.length >= 30) {
-      // Good content after marker — use it, skip layers 2 & 3
       text = afterMarker;
       usedMarker = true;
     } else {
-      // Marker placed at end (model error) — treat pre-marker section as thinking
-      // and fall through to layers 2 & 3 to try to recover clean content
+      // Marker at end (model error) — fall through to layers 2 & 3
       text = text.slice(0, markerIdx).trim() || raw;
+    }
+  }
+
+  // ── Layer 1.5: strip post-marker planning block ──────────────────────────
+  // Model sometimes emits its planning bullets AFTER [RESPONSE_START].
+  // If the first ≥3 non-blank lines are all planning bullets, skip them.
+  if (usedMarker) {
+    const lines = text.split('\n');
+    const planEnd = findPlanningEnd(lines);
+    if (planEnd > 0) {
+      const candidate = lines.slice(planEnd).join('\n').trim();
+      if (candidate.length >= 30) text = candidate;
     }
   }
 
@@ -290,7 +321,7 @@ function stripAIThinking(raw: string): string {
     } else {
       // ── Layer 3: broad keyword detection ──────────────────────────────────
       const hasThinkingPrefix =
-        /^[ \t]*-?\s*(Topic:|Student Profile:|Constraints:|Course Material:|Concept \d|Student answer:|Verdict:|Scenario provided:|Need to |Check for |Correct Action:|Revised approach:|Professional language:|The current topic)/m
+        /^[ \t]*[\*\-]?\s*(Topic:|Student Profile:|Constraints:|Course Material:|Concept \d|Student answer:|Verdict:|Scenario provided:|Need to |Check for |Correct Action:|Revised approach:|Professional language:|The current topic|Professional Definition:|Mechanism:|Why It Exists:)/m
           .test(text.slice(0, 800));
 
       if (hasThinkingPrefix) {
@@ -300,7 +331,7 @@ function stripAIThinking(raw: string): string {
         } else {
           const allLines = text.split('\n');
           const firstContent = allLines.findIndex(
-            (l, i) => i > 0 && l.trim().length > 0 && !/^[ \t]/.test(l)
+            (l, i) => i > 0 && l.trim().length > 0 && !/^[ \t\*\-]/.test(l)
           );
           if (firstContent !== -1) text = allLines.slice(firstContent).join('\n').trim();
         }
@@ -308,9 +339,10 @@ function stripAIThinking(raw: string): string {
     }
   }
 
-  // ── Trailing self-check checklists ────────────────────────────────────────
+  // ── Trailing planning / self-check checklists ─────────────────────────────
+  // Matches bullet lines ending in either . or ? (model varies which it uses).
   text = text.replace(
-    /\n+[ \t]*(Direct output|No meta.commentary|No section numbers|No code blocks|No asterisk actions|No horizontal dividers|Professional terms bolded|Headers used|Professional expression format correct|Logic Check at the end|Next action prompt|Marker included)\?[^\n]*/gi,
+    /(\n+[ \t]*[\*\-]?\s*(Direct output|No meta.commentary|No section numbers|No code blocks for prose|No code blocks|No asterisk actions|No horizontal dividers|Professional terms bolded|Headers used|Professional expression format correct|Logic Check at the end|Next action prompt|Marker included|The student ask)[\.?][^\n]*)+$/gi,
     ''
   ).trim();
 
