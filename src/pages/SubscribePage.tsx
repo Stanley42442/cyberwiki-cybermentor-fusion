@@ -90,6 +90,7 @@ export default function SubscribePage() {
   const [activePlan,  setActivePlan]  = useState<PlanId | null>(null);
   const [success,     setSuccess]     = useState(false);
   const [successPlan, setSuccessPlan] = useState<Plan | null>(null);
+  const [emailGate,   setEmailGate]   = useState(false);
 
   const isSubscriber = user?.tier === 'subscriber';
   const expiresAt    = user?.subscription_expires_at ?? null;
@@ -103,8 +104,7 @@ export default function SubscribePage() {
 
     const email = user.email && !user.email.endsWith('@student.uniport.edu.ng') ? user.email : null;
     if (!email) {
-      toast.error('Add your personal email on your profile page before subscribing.');
-      navigate('/profile');
+      setEmailGate(true);
       return;
     }
 
@@ -146,6 +146,47 @@ export default function SubscribePage() {
               The change will reflect within a minute.
             </p>
             <Link to="/tutor" className="btn-cyber block text-center">Start Learning →</Link>
+          </div>
+        </div>
+      </Layout>
+    );
+  }
+
+  if (emailGate) {
+    return (
+      <Layout>
+        <div className="min-h-[70vh] flex items-center justify-center px-4">
+          <div className="max-w-md w-full text-center space-y-6">
+            <div className="w-16 h-16 rounded-full bg-amber-500/10 border border-amber-500/30 flex items-center justify-center mx-auto">
+              <span className="text-3xl">✉️</span>
+            </div>
+            <div>
+              <h2 className="text-xl font-semibold text-foreground mb-2">Personal email required</h2>
+              <p className="text-muted-foreground text-sm leading-relaxed">
+                Paystack sends your payment receipt and subscription confirmation to your personal email — not your UNIPORT address.
+                You need to add one before you can subscribe.
+              </p>
+            </div>
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-400 text-left space-y-1">
+              <p className="font-medium">Why can’t I use my UNIPORT email?</p>
+              <p className="text-amber-400/80">
+                Student addresses are university-controlled and may be revoked after graduation. Your subscription needs to survive beyond your time at UNIPORT.
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-3 justify-center">
+              <button
+                onClick={() => navigate('/profile', { state: { focusPersonalEmail: true } })}
+                className="px-5 py-2.5 rounded-lg bg-[hsl(var(--gold))] text-black font-medium text-sm hover:opacity-90 transition-opacity"
+              >
+                Add personal email → Profile
+              </button>
+              <button
+                onClick={() => setEmailGate(false)}
+                className="px-5 py-2.5 rounded-lg border border-border text-muted-foreground text-sm hover:text-foreground transition-colors"
+              >
+                Go back
+              </button>
+            </div>
           </div>
         </div>
       </Layout>
