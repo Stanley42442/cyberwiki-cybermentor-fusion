@@ -11,7 +11,7 @@ interface AuthContextType {
   unreadCount: number;
   loading: boolean;
   login: (matNumber: string, password: string) => Promise<void>;
-  signup: (matNumber: string, displayName: string, yearLevel: number, password: string, realEmail: string) => Promise<{ needsVerification: boolean }>;
+  signup: (matNumber: string, displayName: string, yearLevel: number, password: string, realEmail: string, termsAcceptedAt: string) => Promise<{ needsVerification: boolean }>;
   logout: () => Promise<void>;
   verifyUser: (userId: string) => void;
   rejectUser: (userId: string, note: string) => void;
@@ -57,6 +57,7 @@ function rowToUser(row: Record<string, unknown>): UserProfile {
     tutor_level: (row.tutor_level as number) ?? 1,
     weak_areas: (row.weak_areas as string[]) ?? [],
     avatar_url: (row.avatar_url as string | null) ?? null,
+    terms_accepted_at: (row.terms_accepted_at as string | null) ?? null,
   };
 }
 
@@ -298,7 +299,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const signup = async (
-    matNumber: string, displayName: string, yearLevel: number, password: string, realEmail: string
+    matNumber: string, displayName: string, yearLevel: number, password: string, realEmail: string, termsAcceptedAt: string
   ): Promise<{ needsVerification: boolean }> => {
     // Pre-flight duplicate checks — must run BEFORE auth.signUp.
     // Supabase silently "succeeds" on duplicate emails when confirmation is ON,
@@ -334,6 +335,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           accuracy_score: 0,
           reviewed_contributions: 0,
           total_contributions: 0,
+          terms_accepted_at: termsAcceptedAt,
         }, { onConflict: 'id' }));
       } catch (e) { log.error('auth', 'Signup upsert failed', { error: String(e) }); }
     }

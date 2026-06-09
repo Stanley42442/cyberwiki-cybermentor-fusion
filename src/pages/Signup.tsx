@@ -41,7 +41,7 @@ const Signup = () => {
     }
     setLoading(true);
     try {
-      const result = await signup(matric, name, Number(year), password, email.toLowerCase().trim());
+      const result = await signup(matric, name, Number(year), password, email.toLowerCase().trim(), new Date().toISOString());
       if (result.needsVerification) {
         // Email confirmation is ON — show the "check your inbox" screen
         setPendingEmail(email.toLowerCase().trim());
