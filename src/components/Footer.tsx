@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+
 const Footer = () => {
   return (
     <footer className="border-t border-border mt-auto py-8">
@@ -12,6 +14,15 @@ const Footer = () => {
         <p className="text-xs text-muted-foreground">
           © 2026 CyberWiki • Department of Cybersecurity, Uniport
         </p>
+        <div className="flex items-center justify-center gap-4 mt-3">
+          <Link to="/terms" className="text-xs text-muted-foreground hover:text-foreground transition-colors">
+            Terms of Service
+          </Link>
+          <span className="text-muted-foreground/40 text-xs">•</span>
+          <Link to="/privacy" className="text-xs text-muted-foreground hover:text-foreground transition-colors">
+            Privacy Policy
+          </Link>
+        </div>
       </div>
     </footer>
   );

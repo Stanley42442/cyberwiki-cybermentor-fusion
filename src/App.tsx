@@ -35,6 +35,8 @@ import NotFound from "./pages/NotFound";
 import SubscribePage from "./pages/SubscribePage";
 import SessionPage from "./pages/SessionPage";
 import ResetPassword from "./pages/ResetPassword";
+import TermsOfService from "./pages/TermsOfService";
+import PrivacyPolicy from "./pages/PrivacyPolicy";
 
 function PostHogPageTracker() {
   const location = useLocation();
@@ -88,6 +90,8 @@ function AnimatedRoutes() {
           <Route path="/dept/:deptId"              element={<DeptLandingPage />} />
           <Route path="/subscribe"                 element={<SubscribePage />} />
           <Route path="/session"                   element={<SessionPage />} />
+          <Route path="/terms"                       element={<TermsOfService />} />
+          <Route path="/privacy"                     element={<PrivacyPolicy />} />
           <Route path="*"                          element={<NotFound />} />
         </Routes>
       </motion.div>
