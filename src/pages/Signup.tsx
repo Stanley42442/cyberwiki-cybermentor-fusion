@@ -11,6 +11,7 @@ const Signup = () => {
   const [password, setPassword] = useState("");
   const [year,     setYear]     = useState("");
   const [loading,  setLoading]  = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
 
   // After successful signup, if email verification is required we show
   // a confirmation screen instead of navigating away.
@@ -23,6 +24,9 @@ const Signup = () => {
     e.preventDefault();
     if (!name || !matric || !email || !password || !year) {
       toast.error("Please fill in all fields"); return;
+    }
+    if (!termsAccepted) {
+      toast.error("You must accept the Terms of Service and Privacy Policy to continue"); return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       toast.error("Enter a valid email address"); return;
@@ -176,10 +180,54 @@ const Signup = () => {
               />
             </div>
 
+            {/* Terms acceptance */}
+            <label className="flex items-start gap-3 cursor-pointer group">
+              <div className="relative flex-shrink-0 mt-0.5">
+                <input
+                  type="checkbox"
+                  checked={termsAccepted}
+                  onChange={e => setTermsAccepted(e.target.checked)}
+                  className="sr-only"
+                />
+                <div className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-colors ${
+                  termsAccepted
+                    ? 'bg-primary border-primary'
+                    : 'bg-transparent border-border group-hover:border-primary/60'
+                }`}>
+                  {termsAccepted && (
+                    <svg className="w-3 h-3 text-primary-foreground" viewBox="0 0 12 12" fill="none">
+                      <path d="M2 6l3 3 5-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+                    </svg>
+                  )}
+                </div>
+              </div>
+              <span className="text-xs text-muted-foreground leading-relaxed">
+                I have read and agree to CyberWiki’s{" "}
+                <Link
+                  to="/terms"
+                  target="_blank"
+                  className="text-primary hover:underline font-medium"
+                  onClick={e => e.stopPropagation()}
+                >
+                  Terms of Service
+                </Link>{" "}
+                and{" "}
+                <Link
+                  to="/privacy"
+                  target="_blank"
+                  className="text-primary hover:underline font-medium"
+                  onClick={e => e.stopPropagation()}
+                >
+                  Privacy Policy
+                </Link>
+                . I confirm this matric number is mine.
+              </span>
+            </label>
+
             <button
               type="submit"
-              disabled={loading}
-              className="w-full py-3 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 min-h-[48px] border-glow"
+              disabled={loading || !termsAccepted}
+              className="w-full py-3 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed min-h-[48px] border-glow"
             >
               {loading ? "Creating account…" : "Create Account"}
             </button>
