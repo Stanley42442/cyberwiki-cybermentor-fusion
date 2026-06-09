@@ -220,31 +220,54 @@ async function callAIStream(
 
 // ─── Prompt builder ───────────────────────────────────────────
 // profileContext is injected here so BOTH tutors automatically personalise
-// ── Strip AI thinking/planning preamble — PERMANENT THREE-LAYER FIX ──────────
-// See CourseTutorPage.tsx for full commentary. Same logic, applied here for
-// the Career Path Tutor so both tutors share an identical, permanent solution.
+// ─── Strip AI thinking/planning preamble ─────────────────────────────────────
+// Mirror of CourseTutorPage.tsx — kept in sync. Three layers + unconditional
+// Layer 1.5 planning-bullet scan (Gemma 4 emits planning as plain text).
+
+const PLANNING_BULLET_RE_TUTOR =
+  /^[\*\-]\s{2,}(?:Professional Definition|Mechanism|Why It Exists|Professional Vocab|Prerequisite|Real.World|Common Mistake|Teaching Standard|Direct [Oo]utput|No meta|No section|No code|No asterisk|No horizontal|Logic Check at|Next action|Marker included|Headers used|Professional terms|Professional expression|The student ask|The current topic|Constraints:|Student Profile:|Topic:|Course Material:)/i;
+
+function findPlanningEndTutor(lines: string[]): number {
+  let lastPlanLine = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (!t) continue;
+    if (PLANNING_BULLET_RE_TUTOR.test(t)) { lastPlanLine = i; }
+    else break;
+  }
+  return lastPlanLine >= 2 ? lastPlanLine + 1 : 0;
+}
+
 function stripAIThinking(raw: string): string {
   const MARKER = '[RESPONSE_START]';
   let text = raw;
   let usedMarker = false;
 
-  // ── Layer 1: explicit delimiter ──────────────────────────────────────────
+  // Layer 1: explicit delimiter
   const markerIdx = text.indexOf(MARKER);
   if (markerIdx !== -1) {
     const afterMarker = text.slice(markerIdx + MARKER.length).trim();
     if (afterMarker.length >= 30) {
-      // Good content after marker — use it, skip layers 2 & 3
       text = afterMarker;
       usedMarker = true;
     } else {
-      // Marker placed at end (model error) — treat pre-marker section as thinking
-      // and fall through to layers 2 & 3 to try to recover clean content
       text = text.slice(0, markerIdx).trim() || raw;
     }
   }
 
+  // Layer 1.5: planning bullet scan — UNCONDITIONAL
+  // Gemma 4 emits planning bullets as plain text with or without the marker.
+  {
+    const lines = text.split('\n');
+    const planEnd = findPlanningEndTutor(lines);
+    if (planEnd > 0) {
+      const candidate = lines.slice(planEnd).join('\n').trim();
+      if (candidate.length >= 30) text = candidate;
+    }
+  }
+
   if (!usedMarker) {
-    // ── Layer 2: indentation ratio ─────────────────────────────────────────
+    // Layer 2: indentation ratio
     const sample = text.slice(0, 1200);
     const sampleLines = sample.split('\n');
     const nonEmpty = sampleLines.filter(l => l.trim().length > 0);
@@ -258,9 +281,9 @@ function stripAIThinking(raw: string): string {
       );
       if (firstContent !== -1) text = allLines.slice(firstContent).join('\n').trim();
     } else {
-      // ── Layer 3: broad keyword detection ──────────────────────────────────
+      // Layer 3: broad keyword detection (expanded to include Gemma 4 planning keywords)
       const hasThinkingPrefix =
-        /^[ \t]*-?\s*(Topic:|Student Profile:|Constraints:|Course Material:|Concept \d|Student answer:|Verdict:|Scenario provided:|Need to |Check for |Correct Action:|Revised approach:|Professional language:|The current topic)/m
+        /^[ \t]*[\*\-]?\s*(Topic:|Student Profile:|Constraints:|Course Material:|Concept \d|Student answer:|Verdict:|Scenario provided:|Need to |Check for |Correct Action:|Revised approach:|Professional language:|The current topic|Professional Definition:|Mechanism:|Why It Exists:)/m
           .test(text.slice(0, 800));
 
       if (hasThinkingPrefix) {
@@ -270,7 +293,7 @@ function stripAIThinking(raw: string): string {
         } else {
           const allLines = text.split('\n');
           const firstContent = allLines.findIndex(
-            (l, i) => i > 0 && l.trim().length > 0 && !/^[ \t]/.test(l)
+            (l, i) => i > 0 && l.trim().length > 0 && !/^[ \t\*\-]/.test(l)
           );
           if (firstContent !== -1) text = allLines.slice(firstContent).join('\n').trim();
         }
@@ -278,13 +301,12 @@ function stripAIThinking(raw: string): string {
     }
   }
 
-  // ── Trailing self-check checklists ────────────────────────────────────────
+  // Trailing planning / self-check checklists — matches both . and ? endings
   text = text.replace(
-    /\n+[ \t]*(Direct output|No meta.commentary|No section numbers|No code blocks|No asterisk actions|No horizontal dividers|Professional terms bolded|Headers used|Professional expression format correct|Logic Check at the end|Next action prompt|Marker included)\?[^\n]*/gi,
+    /(\n+[ \t]*[\*\-]?\s*(Direct output|No meta.commentary|No section numbers|No code blocks for prose|No code blocks|No asterisk actions|No horizontal dividers|Professional terms bolded|Headers used|Professional expression format correct|Logic Check at the end|Next action prompt|Marker included|The student ask)[\.?][^\n]*)+$/gi,
     ''
   ).trim();
 
-  // ── Safety net: never return empty if original had content ────────────────
   return text || raw.trim();
 }
 

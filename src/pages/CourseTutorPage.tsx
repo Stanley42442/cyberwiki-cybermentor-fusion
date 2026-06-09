@@ -126,6 +126,9 @@ const MODES: { id: Mode; label: string; emoji: string }[] = [
   { id: 'exam',     label: 'EXAM',     emoji: '📝' },
 ];
 
+// Modes that require an active subscription
+const GATED_MODES = new Set<Mode>(['quiz', 'lab', 'scenario', 'exam']);
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 async function getToken() {
   const { data } = await supabase.auth.getSession();
@@ -503,6 +506,15 @@ End every response with a single specific instruction — the exact next action 
 export default function CourseTutorPage() {
   const { id: urlCourseId } = useParams<{ id: string }>();
   const { user, loading: authLoading } = useAuth();
+  // True when the user has an active paid subscription
+  const isActiveSubscriber = (() => {
+    if (!user) return false;
+    if (user.tier === 'admin' || user.tier === 'trusted_contributor') return true;
+    if (user.tier !== 'subscriber') return false;
+    const exp = (user as Record<string, unknown>).subscription_expires_at as string | null;
+    if (!exp) return false;
+    return new Date(exp) > new Date();
+  })();
   const navigate = useNavigate();
   const { courses } = useCourses();
   const { profileContext, maybeUpdateProfile } = useLearnerProfile(user?.id);
@@ -822,6 +834,11 @@ export default function CourseTutorPage() {
   // ── Switch mode ──────────────────────────────────────────────────────────────
   const switchMode = useCallback(async (m: Mode) => {
     if (!activeCourseId || !activeTopic) return;
+    // Gate paid modes — redirect to subscribe page for free users
+    if (GATED_MODES.has(m) && !isActiveSubscriber) {
+      window.location.href = '/subscribe?from=mode_gate';
+      return;
+    }
     setMode(m);
     setStarted(false);
     setMessages([]);
@@ -1212,15 +1229,20 @@ export default function CourseTutorPage() {
 
           {activeTopic && (
             <div className="flex items-center gap-1.5 px-3 py-2 border-b border-border flex-shrink-0 overflow-x-auto">
-              {MODES.map(m => (
-                <button
-                  key={m.id}
-                  onClick={() => switchMode(m.id)}
-                  className={`flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[0.6875rem] font-mono font-semibold tracking-wider uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-gold text-black shadow-sm' : 'border border-border text-muted-foreground hover:border-gold/40 hover:text-foreground'}`}
-                >
-                  <span className="text-[12px]">{m.emoji}</span> {m.label}
-                </button>
-              ))}
+              {MODES.map(m => {
+                const isLocked = GATED_MODES.has(m.id) && !isActiveSubscriber;
+                return (
+                  <button
+                    key={m.id}
+                    onClick={() => switchMode(m.id)}
+                    title={isLocked ? 'Upgrade to Pro to unlock this mode' : undefined}
+                    className={`relative flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[0.6875rem] font-mono font-semibold tracking-wider uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-gold text-black shadow-sm' : isLocked ? 'border border-border text-muted-foreground/50 opacity-60 cursor-not-allowed' : 'border border-border text-muted-foreground hover:border-gold/40 hover:text-foreground'}`}
+                  >
+                    <span className="text-[12px]">{m.emoji}</span> {m.label}
+                    {isLocked && <span className="ml-0.5 text-[10px] opacity-70">🔒</span>}
+                  </button>
+                );
+              })}
             </div>
           )}
 
