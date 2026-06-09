@@ -72,6 +72,7 @@ export interface UserProfile {
   avatar_url?: string | null;
   subscription_expires_at?: string | null;
   plan_type?: 'monthly' | 'semester' | 'annual' | null;
+  terms_accepted_at?: string | null;
 }
 
 export interface Notification {

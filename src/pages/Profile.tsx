@@ -360,6 +360,11 @@ const Profile = () => {
           <h2 className="text-lg font-bold text-foreground mb-1">Legal</h2>
           <p className="text-xs text-muted-foreground mb-4">
             Review the policies that govern your use of CyberWiki.
+            {user?.terms_accepted_at && (
+              <span className="block mt-1">
+                Accepted on {new Date(user.terms_accepted_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.
+              </span>
+            )}
           </p>
           <div className="flex flex-col sm:flex-row gap-3">
             <Link
