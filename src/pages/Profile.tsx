@@ -389,7 +389,7 @@ const Profile = () => {
         </div>
 
         {/* ── Contributions ── */}
-        <h2 className="text-lg font-bold text-foreground mb-3">Your Contributions</h2>
+        <h2 className="text-lg font-bold text-foreground mb-3 mt-12">Your Contributions</h2>
         {userContribs.length === 0 ? (
           <div className="card-cyber p-8 text-center text-muted-foreground text-sm">
             No contributions yet.{' '}
