@@ -237,6 +237,14 @@ async function callGeminiStream(
       const reader = r.body!.getReader();
       const dec    = new TextDecoder();
       let buf = '';
+      // ── Backend hard-drop ──────────────────────────────────────────────────
+      // Gemma 4 streams thinking as plain text before [RESPONSE_START].
+      // We drop every token until the marker appears, then strip the marker
+      // itself and forward only what comes after. This is the primary wall;
+      // the frontend stripAIThinking is the safety net for the rare case where
+      // the model forgets the marker entirely.
+      const STREAM_MARKER = '[RESPONSE_START]';
+      let markerFound = false;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -248,14 +256,27 @@ async function callGeminiStream(
           try {
             const j = JSON.parse(line.slice(6));
             const parts = j.candidates?.[0]?.content?.parts;
-            if (parts?.length) {
-              const target = parts.find((p: Record<string, unknown>) => p.text && !p.thought) ?? parts[parts.length - 1];
-              const t = target?.text as string | undefined;
-              if (t) ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: t })}\n\n`));
+            if (!parts?.length) continue;
+            // Filter out explicit thought parts (Gemini 2.x thinking models)
+            const target = parts.find((p: Record<string, unknown>) => p.text && !p.thought) ?? parts[parts.length - 1];
+            const t = target?.text as string | undefined;
+            if (!t) continue;
+
+            if (markerFound) {
+              // Marker already seen — forward everything normally
+              ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: t })}\n\n`));
+            } else if (t.includes(STREAM_MARKER)) {
+              // Marker found in this chunk — forward only the part after it
+              markerFound = true;
+              const afterMarker = t.split(STREAM_MARKER).slice(1).join(STREAM_MARKER).trimStart();
+              if (afterMarker) ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: afterMarker })}\n\n`));
             }
-          } catch { /* skip malformed */ }
+            // else: marker not yet found — drop this chunk (it's pre-marker thinking)
+          } catch { /* skip malformed SSE lines */ }
         }
       }
+      // If the model never emitted the marker at all, fall through to the
+      // frontend safety net (stripAIThinking unconditional Layer 1.5).
       return;
     } catch (e) {
       if (isRateLimit((e as { status?: number })?.status ?? 0)) {

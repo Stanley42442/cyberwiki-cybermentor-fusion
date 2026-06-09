@@ -292,10 +292,11 @@ function stripAIThinking(raw: string): string {
     }
   }
 
-  // ── Layer 1.5: strip post-marker planning block ──────────────────────────
-  // Model sometimes emits its planning bullets AFTER [RESPONSE_START].
-  // If the first ≥3 non-blank lines are all planning bullets, skip them.
-  if (usedMarker) {
+  // ── Layer 1.5: planning bullet scan — runs UNCONDITIONALLY ────────────────
+  // Gemma 4 emits planning bullets as plain text with or without [RESPONSE_START].
+  // Running unconditionally catches the planning fingerprint even when the marker
+  // is absent entirely — which the AI Studio test confirmed Gemma 4 does regularly.
+  {
     const lines = text.split('\n');
     const planEnd = findPlanningEnd(lines);
     if (planEnd > 0) {
