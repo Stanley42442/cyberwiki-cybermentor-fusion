@@ -371,25 +371,64 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
         },
       });
       if (error) throw error;
-      const isValid = data?.isValid !== false;
-      const isRelevant = data?.isRelevant !== false;
-      // Update local React state only — the edge function already updated the DB
+      const isValid      = data?.isValid !== false;
+      const isRelevant   = data?.isRelevant !== false;
+      const isFastTrack  = data?.isFastTrack === true;
+      const finalStatus  = data?.finalStatus as Contribution['status'] | undefined;
+      // Edge function already wrote the correct status to DB — sync local state only
+      const resolvedStatus = finalStatus ?? (isValid ? 'ai_accepted' : 'ai_rejected');
       const updated = withNew.map(c => c.id === newContrib.id ? {
-        ...c, status: (isValid ? 'ai_accepted' : 'ai_rejected') as Contribution['status'],
-        aiRejectionReason: isValid ? undefined : (data?.issues?.join('; ') || 'Did not pass quality checks'),
+        ...c,
+        status: resolvedStatus as Contribution['status'],
+        aiRejectionReason: isValid ? undefined : (data?.issues?.join(' | ') || 'Did not pass quality checks'),
         accuracyScore: data?.qualityScore,
       } : c);
-      setContributions(updated);   // local state only, no DB upsert (edge fn handled it)
-      addNotification({
-        userId: newContrib.authorMatNumber,
-        type: isValid ? 'ai_accepted' : 'ai_rejected',
-        message: isValid ? `Your contribution "${newContrib.title}" passed AI review and is pending admin approval.` : `Your contribution "${newContrib.title}" was rejected: ${data?.issues?.join('; ') || 'Quality check failed'}.`,
-        contributionId: newContrib.id, read: false,
-      });
-      if (!isRelevant) {
-        const courseName = course ? `${course.code} — ${course.title}` : 'Unknown Course';
-        notifyAdmins(`⚠️ Relevance flag: "${newContrib.title}" by ${newContrib.authorName} may not be relevant to ${courseName}.`, newContrib.id);
-        toast.warning('Your contribution was flagged for relevance review.');
+      setContributions(updated);
+      if (isFastTrack && isValid) {
+        // Trusted contributor / admin — auto-approved, run extraction immediately
+        toast.success(`"${newContrib.title}" auto-approved and queued for extraction.`);
+        addNotification({
+          userId: newContrib.authorMatNumber,
+          type: 'admin_approved',
+          message: `Your contribution "${newContrib.title}" was automatically approved.`,
+          contributionId: newContrib.id, read: false,
+        });
+        const runExtraction = async () => {
+          const course = courses.find(c => c.id === newContrib.courseId);
+          let offset = 0, done = false;
+          while (!done) {
+            const { data: exData, error: exErr } = await supabase.functions.invoke('extract-concepts', {
+              body: {
+                contributionId: newContrib.id,
+                contributionTitle: newContrib.title,
+                contributionContent: newContrib.content,
+                courseCode: course?.code ?? '',
+                courseTitle: course?.title ?? '',
+                batchOffset: offset,
+                batchSize: 2,
+              },
+            });
+            if (exErr) { console.error('[contributions] Fast-track extraction failed:', exErr); break; }
+            done = exData?.done ?? true;
+            offset = exData?.nextBatchOffset ?? offset + 4;
+          }
+          if (done) incrementUpdateStudyNote(newContrib.courseId);
+        };
+        runExtraction().catch(e => console.error('[contributions] Fast-track extraction threw:', e));
+      } else {
+        addNotification({
+          userId: newContrib.authorMatNumber,
+          type: isValid ? 'ai_accepted' : 'ai_rejected',
+          message: isValid
+            ? `Your contribution "${newContrib.title}" passed AI review and is pending admin approval.`
+            : `Your contribution "${newContrib.title}" was rejected: ${data?.issues?.[0] || 'Did not pass quality checks'}.`,
+          contributionId: newContrib.id, read: false,
+        });
+        if (!isRelevant) {
+          const courseName = course ? `${course.code} — ${course.title}` : 'Unknown Course';
+          notifyAdmins(`⚠️ Relevance: "${newContrib.title}" by ${newContrib.authorName} flagged for ${courseName} — ${data?.relevanceReason || 'see review queue'}.`, newContrib.id);
+          toast.warning('Your contribution was flagged for relevance review.');
+        }
       }
     } catch (e) {
       console.error('[contributions] Validation failed, using fallback:', e);
@@ -452,6 +491,13 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
       };
       runExtraction().catch(e => console.error('[contributions] Extraction loop threw:', e));
     }
+
+    // Trigger immediate incremental study note update (non-blocking)
+    // Runs after extraction completes via the extraction loop above,
+    // but also fires here for the case where extraction is instant.
+    incrementUpdateStudyNote(contrib.courseId).catch(
+      e => console.error('[contributions] Post-approve note update threw:', e)
+    );
   };
 
   const adminReject = async (id: string, reason: string, reviewerName: string) => {
