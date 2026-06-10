@@ -1,244 +1,294 @@
 // supabase/functions/validate-contribution/index.ts
-// Validates a contribution and updates its status in the DB using the service role key.
-// This bypasses RLS entirely, so the client never needs to do the status upsert.
+// Validates a student contribution using the Gemini model chain.
+// Returns specific, actionable rejection reasons — not generic flags.
+// Signals isFastTrack auto-approval for trusted_contributor and admin tiers.
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-const corsHeaders = {
+const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+// ── Gemini key pool ───────────────────────────────────────────────────────────
+function parseGeminiKeys(): string[] {
+  return (Deno.env.get('GEMINI_API_KEYS') ?? '')
+    .split(',').map(k => k.trim()).filter(Boolean);
 }
 
-Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders })
+// ── Single Gemini call (non-streaming) ───────────────────────────────────────
+async function callGemini(keys: string[], prompt: string, system: string): Promise<string> {
+  const MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
+  for (const modelId of MODELS) {
+    for (const key of keys) {
+      try {
+        const r = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${key}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              system_instruction: { parts: [{ text: system }] },
+              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              generationConfig: { maxOutputTokens: 512, temperature: 0.1 },
+            }),
+          }
+        );
+        if (r.status === 429) {
+          console.warn(`[validate] ${modelId} rate-limited on key …${key.slice(-4)}, trying next`);
+          continue;
+        }
+        if (!r.ok) {
+          console.warn(`[validate] ${modelId} HTTP ${r.status} on key …${key.slice(-4)}`);
+          break;
+        }
+        const text = (await r.json())?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+        if (text) return text;
+      } catch (e) {
+        const msg = String((e as Error)?.message ?? '');
+        if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+          console.warn(`[validate] ${modelId} rate-limit exception on key …${key.slice(-4)}`);
+          continue;
+        }
+        console.warn(`[validate] ${modelId} threw:`, msg);
+        break;
+      }
+    }
   }
+  throw new Error('callGemini: all models and keys exhausted');
+}
 
-  // ── Auth: require a valid Supabase session ─────────────────────────────────
-  const authHeader = req.headers.get('Authorization')
+// ── DB helpers ────────────────────────────────────────────────────────────────
+async function updateContributionStatus(
+  contributionId: string,
+  status: 'ai_accepted' | 'ai_rejected' | 'admin_approved',
+  rejectionReason: string | undefined,
+  qualityScore: number
+) {
+  const adminClient = createClient(
+    Deno.env.get('SUPABASE_URL')!,
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+  );
+  const { error } = await adminClient
+    .from('contributions')
+    .update({
+      status,
+      ai_rejection_reason: rejectionReason ?? null,
+      accuracy_score: qualityScore,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', contributionId);
+
+  if (error) {
+    console.error('[validate] Failed to update contribution status:', error.message);
+  } else {
+    console.log(`[validate] ${contributionId} → ${status}`);
+  }
+}
+
+async function getContributorTier(userId: string): Promise<string | null> {
+  const adminClient = createClient(
+    Deno.env.get('SUPABASE_URL')!,
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+  );
+  const { data } = await adminClient
+    .from('profiles')
+    .select('tier')
+    .eq('id', userId)
+    .maybeSingle();
+  return data?.tier ?? null;
+}
+
+// ── Main handler ──────────────────────────────────────────────────────────────
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+
+  const authHeader = req.headers.get('Authorization');
   if (!authHeader?.startsWith('Bearer ')) {
     return new Response(JSON.stringify({ error: 'Unauthorised' }), {
-      status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    })
+      status: 401, headers: { ...cors, 'Content-Type': 'application/json' },
+    });
   }
-  const { createClient: _sb } = await import('https://esm.sh/@supabase/supabase-js@2')
-  const sbAuth = _sb(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
-  const { data: { user }, error: authErr } = await sbAuth.auth.getUser(authHeader.replace('Bearer ', ''))
+
+  const sbAuth = createClient(
+    Deno.env.get('SUPABASE_URL')!,
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+  );
+  const { data: { user }, error: authErr } = await sbAuth.auth.getUser(
+    authHeader.replace('Bearer ', '')
+  );
   if (authErr || !user) {
     return new Response(JSON.stringify({ error: 'Unauthorised — invalid session' }), {
-      status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    })
+      status: 401, headers: { ...cors, 'Content-Type': 'application/json' },
+    });
   }
-  // ───────────────────────────────────────────────────────────────────────────
 
   try {
     const {
-      contributionId,   // NEW: used to update the DB status directly
+      contributionId,
       title,
       content,
       contentType,
       courseTitle,
       courseCode,
-    } = await req.json()
+    } = await req.json();
 
     if (!title || !content) {
       return new Response(JSON.stringify({ error: 'Missing title or content' }), {
-        status: 400,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
+        status: 400, headers: { ...cors, 'Content-Type': 'application/json' },
+      });
     }
 
-    const issues: string[] = []
+    const isPdf = contentType === 'pdf';
+    const minChars = isPdf ? 30 : 50;
+    const minWords = isPdf ? 10 : 20;
+    const words = content.split(/\s+/).filter(Boolean);
+    const hardIssues: string[] = [];
 
-    // Basic length checks — more lenient for document/pdf types
-    // because the extracted text may be formatted differently
-    const isPdfType = contentType === 'pdf'
-    const minChars = isPdfType ? 30 : 50
-    const minWords = isPdfType ? 10 : 20
+    // ── Hard structural checks (no AI needed) ────────────────────────────────
+    if (content.length < minChars)
+      hardIssues.push(`Content is too short — only ${content.length} characters. A meaningful contribution needs at least ${minChars}.`);
+    if (title.length < 5)
+      hardIssues.push(`Title "${title}" is too short. Use a descriptive title that tells students what the content covers.`);
+    if (title.length > 200)
+      hardIssues.push('Title exceeds the 200-character limit. Shorten it to the main topic.');
+    if (words.length < minWords)
+      hardIssues.push(`Content has only ${words.length} words. A useful study contribution needs at least ${minWords} words.`);
+    if (/(.)\\1{10,}/.test(content))
+      hardIssues.push('Content contains repeated characters (e.g. "aaaaaaa"). This looks like a test submission or accidental input.');
 
-    if (content.length < minChars) issues.push(`Content is too short (minimum ${minChars} characters)`)
-    if (title.length < 5) issues.push('Title is too short (minimum 5 characters)')
-    if (title.length > 200) issues.push('Title is too long (maximum 200 characters)')
-
-    const words = content.split(/\s+/).filter(Boolean)
-    if (words.length < minWords) issues.push(`Content has too few words (minimum ${minWords} words)`)
-    if (/(.)\1{10,}/.test(content)) issues.push('Content contains repeated characters (possible spam)')
-
-    if (issues.length > 0) {
-      const result = {
+    if (hardIssues.length > 0) {
+      if (contributionId) {
+        await updateContributionStatus(contributionId, 'ai_rejected', hardIssues.join(' | '), 0);
+      }
+      return new Response(JSON.stringify({
         isValid: false,
-        issues,
+        issues: hardIssues,
         qualityScore: 0,
         isRelevant: false,
-        relevanceReason: 'Failed basic quality checks',
+        relevanceReason: 'Failed structural checks before AI review.',
         validatedAt: new Date().toISOString(),
-      }
-      if (contributionId) {
-        await updateContributionStatus(contributionId, false, result.issues.join('; '), 0)
-      }
-      return new Response(JSON.stringify(result), {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
+      }), { headers: { ...cors, 'Content-Type': 'application/json' } });
     }
 
-    // AI validation
-    const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY')
-    let isRelevant = true
-    let relevanceReason = ''
-    let qualityScore = 0.5
+    // ── AI quality and relevance review ──────────────────────────────────────
+    const KEYS = parseGeminiKeys();
+    let isValid = true;
+    let isRelevant = true;
+    let qualityScore = 0.5;
+    let relevanceReason = '';
+    const aiIssues: string[] = [];
 
-    if (LOVABLE_API_KEY && courseTitle) {
+    if (KEYS.length > 0 && courseTitle) {
       try {
-        // For documents, take the first 3000 chars (the extracted text)
-        const contentSample = isPdfType ? content.slice(0, 4000) : content.slice(0, 3000)
+        const sample = content.slice(0, isPdf ? 4000 : 3000);
+        const raw = await callGemini(
+          KEYS,
+          `You are reviewing a student contribution submitted to the CyberWiki platform for UNIPORT's Cybersecurity department.
 
-        const aiResponse = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${LOVABLE_API_KEY}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            model: 'google/gemini-3-flash-preview',
-            messages: [
-              {
-                role: 'system',
-                content: `You are an academic content validator for a university Cybersecurity department. You evaluate student contributions for quality and relevance. For document uploads (PDF/DOCX), be more lenient because the text is machine-extracted and may have formatting artefacts. Focus on whether the core academic content is relevant and substantial, not formatting perfection.`,
-              },
-              {
-                role: 'user',
-                content: `Evaluate this contribution for the course "${courseCode} — ${courseTitle}".
-
-Content Type: ${contentType}
+Course: ${courseCode} — ${courseTitle}
+Content type: ${contentType}
 Title: "${title}"
-Content (first 4000 chars of ${content.length} total):
+Content (first ${sample.length} of ${content.length} chars):
 """
-${contentSample}
+${sample}
 """
 
-Respond with ONLY valid JSON (no markdown, no code fences):
+Evaluate this contribution on three dimensions:
+
+1. RELEVANCE — Is this content actually about ${courseCode} — ${courseTitle}? Be lenient for PDF uploads (formatting artefacts are expected). Only mark irrelevant if the content is clearly about a completely different subject.
+
+2. QUALITY — Is this genuine academic content a student could learn from? Look for: coherent explanations, technical accuracy, proper structure. Not perfect grammar — this is student work.
+
+3. ISSUES — If you find problems, describe them SPECIFICALLY. Do not write generic phrases like "content quality is low" or "lacks depth". Instead write exactly what is wrong:
+   - WRONG: "The content is not detailed enough."
+   - RIGHT: "The section on AES encryption only states that it uses a 128-bit key but does not explain the key schedule, the SubBytes step, or why AES replaced DES — a student cannot learn the algorithm from this."
+   Another example:
+   - WRONG: "Content may not be relevant."
+   - RIGHT: "This content describes general project management principles (Agile sprints, Scrum ceremonies) with no connection to cybersecurity, data security, or any topic in ${courseCode}."
+
+Respond ONLY with valid JSON, no markdown fences:
 {
-  "isRelevant": true/false,
-  "relevanceReason": "brief explanation",
+  "isRelevant": true or false,
+  "relevanceReason": "specific explanation if false, empty string if true",
   "qualityScore": 0.0 to 1.0,
-  "qualityIssues": [],
-  "summary": "one-sentence summary"
+  "qualityIssues": ["specific issue 1", "specific issue 2"],
+  "summary": "one sentence describing what this contribution covers"
 }`,
-              },
-            ],
-          }),
-        })
+          'Return only valid JSON. No markdown, no fences, no preamble.'
+        );
 
-        if (aiResponse.ok) {
-          const aiData = await aiResponse.json()
-          const aiText = aiData.choices?.[0]?.message?.content || ''
-          let cleanJson = aiText.trim()
-          if (cleanJson.startsWith('```')) {
-            cleanJson = cleanJson.replace(/^```(?:json)?\n?/, '').replace(/\n?```$/, '')
-          }
-          try {
-            const parsed = JSON.parse(cleanJson)
-            isRelevant = parsed.isRelevant !== false
-            relevanceReason = parsed.relevanceReason || ''
-            qualityScore = typeof parsed.qualityScore === 'number' ? parsed.qualityScore : 0.5
-            if (Array.isArray(parsed.qualityIssues)) {
-              issues.push(...parsed.qualityIssues)
-            }
-          } catch {
-            console.error('Failed to parse AI response:', aiText)
-          }
-        } else if (aiResponse.status === 429) {
-          console.warn('AI rate limited, falling back to basic validation')
-        } else if (aiResponse.status === 402) {
-          console.warn('AI credits exhausted, falling back to basic validation')
+        // Strip markdown fences if model added them despite instructions
+        const clean = raw.trim().replace(/^```(?:json)?\n?/, '').replace(/\n?```$/, '');
+        const parsed = JSON.parse(clean);
+
+        isRelevant     = parsed.isRelevant !== false;
+        relevanceReason = parsed.relevanceReason ?? '';
+        qualityScore   = typeof parsed.qualityScore === 'number' ? parsed.qualityScore : 0.5;
+
+        if (Array.isArray(parsed.qualityIssues)) {
+          aiIssues.push(...parsed.qualityIssues.filter((s: unknown) => typeof s === 'string' && s.trim()));
         }
+
+        // Relevance failure is a hard block — not just a flag
+        if (!isRelevant && relevanceReason) {
+          aiIssues.unshift(`Relevance: ${relevanceReason}`);
+        }
+
       } catch (e) {
-        console.error('AI validation error:', e)
+        console.error('[validate] Gemini call failed, using fallback:', (e as Error).message);
+        // Fallback heuristic score
+        qualityScore = Math.min(1, Math.max(0,
+          (Math.min(words.length, 200) / 200) * 0.4 +
+          (content.includes('\n') ? 0.2 : 0) +
+          (title.length >= 10 ? 0.2 : 0.1) +
+          0.2
+        ));
+        if (isPdf) qualityScore = Math.max(qualityScore, 0.4);
       }
     } else {
-      // Fallback basic relevance check — applies to all content types
-      if (courseTitle) {
-        const contentLower = content.toLowerCase()
-        const titleWords = courseTitle.toLowerCase().split(/\s+/)
-        const hasRelevance = titleWords.some((w: string) => w.length > 3 && contentLower.includes(w))
-        if (!hasRelevance && words.length < 50) {
-          // For documents, only flag, don't reject — the extracted text may not contain exact course keywords
-          if (!isPdfType) {
-            isRelevant = false
-            relevanceReason = 'Content may not be relevant to the course topic'
-          }
-        }
-      }
-      qualityScore = Math.max(0, Math.min(1,
+      // No Gemini keys — basic heuristic only
+      qualityScore = Math.min(1, Math.max(0,
         (Math.min(words.length, 200) / 200) * 0.4 +
         (content.includes('\n') ? 0.2 : 0) +
         (title.length >= 10 ? 0.2 : 0.1) +
-        (issues.length === 0 ? 0.2 : 0)
-      ))
-      // Document contributions get a slight quality score boost in fallback
-      if (isPdfType) qualityScore = Math.max(qualityScore, 0.4)
+        0.2
+      ));
+      if (isPdf) qualityScore = Math.max(qualityScore, 0.4);
     }
 
-    const isValid = issues.length === 0 && qualityScore >= 0.3
+    isValid = aiIssues.length === 0 && qualityScore >= 0.3;
+    const allIssues = [...hardIssues, ...aiIssues];
 
-    const result = {
+    // ── Fast-track: auto-approve trusted contributors and admins ─────────────
+    const tier = await getContributorTier(user.id);
+    const isFastTrack = tier === 'trusted_contributor' || tier === 'admin';
+    const finalStatus = isValid && isFastTrack ? 'admin_approved' : isValid ? 'ai_accepted' : 'ai_rejected';
+
+    if (contributionId) {
+      await updateContributionStatus(
+        contributionId,
+        finalStatus,
+        isValid ? undefined : allIssues.join(' | '),
+        Math.round(qualityScore * 100) / 100
+      );
+    }
+
+    return new Response(JSON.stringify({
       isValid,
-      issues,
+      isFastTrack,
+      finalStatus,
+      issues: allIssues,
       qualityScore: Math.round(qualityScore * 100) / 100,
       isRelevant,
       relevanceReason,
       validatedAt: new Date().toISOString(),
-    }
+    }), { headers: { ...cors, 'Content-Type': 'application/json' } });
 
-    // Update the contribution status in the DB using service role (bypasses RLS)
-    if (contributionId) {
-      await updateContributionStatus(
-        contributionId,
-        isValid,
-        isValid ? undefined : (issues.join('; ') || 'Did not pass quality checks'),
-        result.qualityScore
-      )
-    }
-
-    return new Response(JSON.stringify(result), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    })
   } catch (e) {
+    console.error('[validate] Fatal:', e);
     return new Response(JSON.stringify({ error: 'Validation failed', details: String(e) }), {
-      status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    })
+      status: 500, headers: { ...cors, 'Content-Type': 'application/json' },
+    });
   }
-})
-
-// Update contribution status using the service role key (bypasses RLS)
-async function updateContributionStatus(
-  contributionId: string,
-  isValid: boolean,
-  rejectionReason: string | undefined,
-  qualityScore: number
-) {
-  const supabaseUrl = Deno.env.get('SUPABASE_URL')
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
-  if (!supabaseUrl || !serviceRoleKey) {
-    console.error('[validate-contribution] Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY')
-    return
-  }
-
-  const adminClient = createClient(supabaseUrl, serviceRoleKey)
-  const { error } = await adminClient
-    .from('contributions')
-    .update({
-      status: isValid ? 'ai_accepted' : 'ai_rejected',
-      ai_rejection_reason: rejectionReason ?? null,
-      accuracy_score: qualityScore,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', contributionId)
-
-  if (error) {
-    console.error('[validate-contribution] Failed to update contribution status:', error.message)
-  } else {
-    console.log(`[validate-contribution] ${contributionId} → ${isValid ? 'ai_accepted' : 'ai_rejected'}`)
-  }
-}
+});
