@@ -518,6 +518,8 @@ const MODES: { id: Mode; label: string; emoji: string }[] = [
   { id: 'exam',     label: 'ASSESSMENT',     emoji: '📋' },
 ];
 
+const GATED_MODES = new Set<Mode>(['quiz', 'lab', 'scenario', 'exam']);
+
 // ── Selective context extraction ──────────────────────────────────────────────
 // Finds the section of the study note relevant to the current topic instead of
 // blindly sending the first 3000 chars (which is always Chapter 1 regardless
@@ -570,6 +572,15 @@ function extractTopicContext(
 // ─── Main Component ───────────────────────────────────────────
 export default function TutorPage() {
   const { user, loading: authLoading } = useAuth();
+  // True when the user has an active paid subscription (admins and trusted contributors bypass)
+  const isActiveSubscriber = (() => {
+    if (!user) return false;
+    if (user.tier === 'admin') return true;
+    if (user.tier !== 'subscriber') return false;
+    const exp = (user as Record<string, unknown>).subscription_expires_at as string | null;
+    if (!exp) return false;
+    return new Date(exp) > new Date();
+  })();
   const navigate = useNavigate();
   const { courseId } = useParams<{ courseId?: string }>();
 
@@ -880,6 +891,11 @@ export default function TutorPage() {
   };
 
   const switchMode = async (m: Mode) => {
+    // Gate paid modes — redirect to subscribe page for free users
+    if (GATED_MODES.has(m) && !isActiveSubscriber) {
+      window.location.href = '/subscribe?from=career_mode_gate';
+      return;
+    }
     setMode(m);
     setAwaitingConfirmation(false); setNextBlockName(null);
     setQuizPhase('idle'); setQuizQs([]); setQuizAns({}); setQuizResult(null);
@@ -1106,10 +1122,17 @@ export default function TutorPage() {
           </div>
           <div className="flex items-center gap-1.5 px-3 py-2 border-b border-border flex-shrink-0 overflow-x-auto">
             {MODES.map(m => (
-              <button key={m.id} onClick={() => switchMode(m.id)}
-                className={`flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-mono font-semibold tracking-wider uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-gold text-black shadow-sm' : 'border border-border text-muted-foreground hover:border-gold/40 hover:text-foreground'}`}>
-                <span className="text-[12px]">{m.emoji}</span> {m.label}
-              </button>
+              {MODES.map(m => {
+                const isLocked = GATED_MODES.has(m.id) && !isActiveSubscriber;
+                return (
+                  <button key={m.id} onClick={() => switchMode(m.id)}
+                    title={isLocked ? 'Upgrade to Pro to unlock this mode' : undefined}
+                    className={`relative flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-mono font-semibold tracking-wider uppercase transition-all flex-shrink-0 min-h-[30px] ${mode === m.id ? 'bg-gold text-black shadow-sm' : isLocked ? 'border border-border text-muted-foreground/50 opacity-60 cursor-not-allowed' : 'border border-border text-muted-foreground hover:border-gold/40 hover:text-foreground'}`}>
+                    <span className="text-[12px]">{m.emoji}</span> {m.label}
+                    {isLocked && <span className="ml-0.5 text-[10px] opacity-70">🔒</span>}
+                  </button>
+                );
+              })}
             ))}
           </div>
 
