@@ -509,7 +509,7 @@ export default function CourseTutorPage() {
   // True when the user has an active paid subscription
   const isActiveSubscriber = (() => {
     if (!user) return false;
-    if (user.tier === 'admin' || user.tier === 'trusted_contributor') return true;
+    if (user.tier === 'admin') return true;
     if (user.tier !== 'subscriber') return false;
     const exp = (user as Record<string, unknown>).subscription_expires_at as string | null;
     if (!exp) return false;
