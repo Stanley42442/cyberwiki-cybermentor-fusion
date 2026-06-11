@@ -1121,8 +1121,7 @@ export default function TutorPage() {
             {started && mode !== 'quiz' && mode !== 'exam' && <button onClick={() => { setMessages([]); setStarted(false); }} className="p-1.5 rounded-lg text-muted-foreground hover:text-primary transition-colors" title="Reset"><RotateCcw className="h-3.5 w-3.5" /></button>}
           </div>
           <div className="flex items-center gap-1.5 px-3 py-2 border-b border-border flex-shrink-0 overflow-x-auto">
-            {MODES.map(m => (
-              {MODES.map(m => {
+            {MODES.map(m => {
                 const isLocked = GATED_MODES.has(m.id) && !isActiveSubscriber;
                 return (
                   <button key={m.id} onClick={() => switchMode(m.id)}
@@ -1133,7 +1132,6 @@ export default function TutorPage() {
                   </button>
                 );
               })}
-            ))}
           </div>
 
           <div className="flex-1 overflow-hidden flex flex-col min-h-0">
