@@ -206,6 +206,9 @@ export default function SubscribePage() {
           <p className="text-muted-foreground text-sm max-w-md mx-auto">
             All plans include the same full Pro features — pick the billing period that works for you.
           </p>
+          <Link to="/about" className="text-xs text-[hsl(var(--cyan))] hover:underline mt-2 inline-block">
+            Built by a UNIPORT Cybersecurity student — read why →
+          </Link>
         </div>
 
         {/* Active subscription banner */}
