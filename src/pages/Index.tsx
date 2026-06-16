@@ -127,9 +127,14 @@ const Index = () => {
   // Hero background switches based on mode.
   // NOTE: both use background-size:cover + background-position:center (set in style prop
   // below, not just className) so both images fill the container identically.
+  // Layered backgrounds (first listed paints on top):
+  //  1. a soft radial "pool" centered on the text column, so headline/sub-copy
+  //     stay legible without flattening the artwork everywhere else
+  //  2. a light top-to-bottom wash for overall contrast
+  //  3. the actual artwork, now far less obscured than before
   const heroBg = theme === "light"
-    ? "linear-gradient(to bottom, rgba(200,225,255,0.25), rgba(230,242,255,0.82)), url('/herosection-light.jpg')"
-    : "linear-gradient(to bottom, rgba(8,18,38,0.78), rgba(8,18,38,0.97)), url('/herosection.webp')";
+    ? "radial-gradient(ellipse 65% 55% at 50% 38%, rgba(225,236,250,0.55), transparent 70%), linear-gradient(to bottom, rgba(225,236,250,0.10), rgba(225,236,250,0.38)), url('/herosection-light.jpg')"
+    : "radial-gradient(ellipse 65% 55% at 50% 38%, rgba(5,11,22,0.62), transparent 70%), linear-gradient(to bottom, rgba(5,11,22,0.28), rgba(5,11,22,0.5)), url('/herosection.webp')";
   const heroRef   = useRef<HTMLElement>(null);
   const { scrollYProgress } = useScroll({ target: heroRef, offset: ["start start", "end start"] });
   const bgY       = useTransform(scrollYProgress, [0, 1], ["0%", "28%"]);
@@ -182,6 +187,11 @@ const Index = () => {
           {/* Headline */}
           <motion.h1
             className="text-4xl md:text-6xl font-bold text-foreground mb-4 leading-tight"
+            style={{
+              textShadow: theme === "light"
+                ? "0 2px 16px rgba(255,255,255,0.85), 0 1px 3px rgba(255,255,255,0.6)"
+                : "0 2px 16px rgba(0,0,0,0.7), 0 1px 3px rgba(0,0,0,0.5)",
+            }}
             initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.18, duration: 0.6, ease: "easeOut" }}
@@ -193,6 +203,11 @@ const Index = () => {
           {/* Sub-copy */}
           <motion.p
             className="text-muted-foreground max-w-lg mx-auto mb-8 text-sm md:text-base leading-relaxed"
+            style={{
+              textShadow: theme === "light"
+                ? "0 1px 8px rgba(255,255,255,0.8)"
+                : "0 1px 8px rgba(0,0,0,0.65)",
+            }}
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.3, duration: 0.6 }}
