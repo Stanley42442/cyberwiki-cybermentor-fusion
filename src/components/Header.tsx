@@ -74,12 +74,22 @@ const Header = () => {
     };
   }, [mobileOpen]);
 
-  // Auto-hide nav on scroll down, show on scroll up
+  // Auto-hide nav on scroll down, show on scroll up — mobile only.
+  // On desktop/tablet (md breakpoint, same one used by the nav layout itself
+  // below) the bar stays fixed and always visible; auto-hiding only makes
+  // sense on the compact mobile bar where screen real estate is scarce.
   useEffect(() => {
     const onScroll = () => {
       if (ticking.current) return;
       ticking.current = true;
       requestAnimationFrame(() => {
+        if (window.innerWidth >= 768) {
+          // Desktop/tablet — never hide, regardless of scroll direction.
+          setNavHidden(false);
+          lastScrollY.current = window.scrollY;
+          ticking.current = false;
+          return;
+        }
         const current = window.scrollY;
         if (current > lastScrollY.current + 6 && current > 80) {
           setNavHidden(true);
@@ -91,7 +101,19 @@ const Header = () => {
       });
     };
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+
+    // If the viewport crosses into desktop/tablet width without a scroll
+    // event firing first (e.g. rotating a tablet, resizing a window), make
+    // sure the nav doesn't stay stuck hidden.
+    const onResize = () => {
+      if (window.innerWidth >= 768) setNavHidden(false);
+    };
+    window.addEventListener('resize', onResize);
+
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onResize);
+    };
   }, []);
 
   const userNotifications = notifications.filter(n => n.userId === user?.mat_number || n.userId === user?.id);
