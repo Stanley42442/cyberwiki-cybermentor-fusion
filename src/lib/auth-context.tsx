@@ -313,7 +313,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const { data, error } = await supabase.auth.signUp({
       email: realEmail, password,
-      options: { data: { mat_number: matNumber, display_name: displayName, year_level: String(yearLevel) } },
+      options: {
+        data: { mat_number: matNumber, display_name: displayName, year_level: String(yearLevel) },
+        // Verification link lands the user on /about with their session
+        // already active — that's where new accounts are meant to land.
+        emailRedirectTo: `${window.location.origin}/about`,
+      },
     });
     if (error) throw new Error(error.message);
     if (!data.user) throw new Error('Signup failed — no user returned. Check Supabase settings.');
