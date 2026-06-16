@@ -111,6 +111,9 @@ const Signup = () => {
             <p className="text-sm text-muted-foreground mt-1">
               Join the CyberWiki × CyberMentor community
             </p>
+            <Link to="/about" className="text-xs text-[hsl(var(--cyan))] hover:underline mt-1.5 inline-block">
+              Curious who's behind this? Read our story →
+            </Link>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
