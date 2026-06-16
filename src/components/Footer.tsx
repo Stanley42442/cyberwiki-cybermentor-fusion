@@ -15,6 +15,10 @@ const Footer = () => {
           © 2026 CyberWiki • Department of Cybersecurity, Uniport
         </p>
         <div className="flex items-center justify-center gap-4 mt-3">
+          <Link to="/about" className="text-xs text-muted-foreground hover:text-foreground transition-colors">
+            About Us
+          </Link>
+          <span className="text-muted-foreground/40 text-xs">•</span>
           <Link to="/terms" className="text-xs text-muted-foreground hover:text-foreground transition-colors">
             Terms of Service
           </Link>
