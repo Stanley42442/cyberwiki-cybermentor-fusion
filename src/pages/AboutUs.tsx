@@ -1,27 +1,15 @@
 // src/pages/AboutUs.tsx
+import { useEffect, useState } from 'react';
 import Layout from '@/components/Layout';
 import { Link } from 'react-router-dom';
+import { supabase } from '@/integrations/supabase/client';
 
-// ─────────────────────────────────────────────────────────────
-// EDIT THESE — this is the only part you need to touch.
-// ─────────────────────────────────────────────────────────────
-const FOUNDER_NAME = 'Your Name Here';
-const FOUNDER_TITLE = 'Cybersecurity Student, UNIPORT • Sole Builder';
-// Drop a square photo in /public (e.g. /founder.jpg) and put the path here.
-// Leave blank to show an initials avatar instead.
-const FOUNDER_PHOTO = '';
-
-// Write your own "why I built this" story below. A few prompts that tend
-// to make this section land well with readers:
-//   - What problem did you personally run into that made you build this?
-//   - What did studying for Cybersecurity courses look like before this existed?
-//   - What do you want a student to feel when they open CyberWiki for the first time?
-const FOUNDER_STORY = `
-Write your story here. Replace this paragraph with the real one — why you
-built CyberWiki, what you saw that needed fixing, and what you want it to
-become for the department.
-`;
-// ─────────────────────────────────────────────────────────────
+interface AboutContent {
+  founder_name: string;
+  founder_title: string;
+  founder_photo_url: string | null;
+  founder_story: string;
+}
 
 function initials(name: string) {
   return name
@@ -33,6 +21,38 @@ function initials(name: string) {
 }
 
 export default function AboutUs() {
+  const [content, setContent] = useState<AboutContent | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    supabase
+      .from('about_page_content')
+      .select('founder_name, founder_title, founder_photo_url, founder_story')
+      .eq('id', 'main')
+      .single()
+      .then(({ data }) => {
+        if (data) setContent(data as AboutContent);
+        setLoading(false);
+      });
+  }, []);
+
+  if (loading) {
+    return (
+      <Layout>
+        <div className="max-w-3xl mx-auto px-4 py-12">
+          <p className="text-sm text-muted-foreground animate-pulse">Loading…</p>
+        </div>
+      </Layout>
+    );
+  }
+
+  // Edited from the admin dashboard → "About Page" tab. Falls back to
+  // generic placeholders if the row is ever missing, so the page never breaks.
+  const founderName = content?.founder_name || 'Your Name Here';
+  const founderTitle = content?.founder_title || 'Cybersecurity Student, UNIPORT';
+  const founderPhoto = content?.founder_photo_url || '';
+  const founderStory = content?.founder_story || 'This story hasn\'t been written yet.';
+
   return (
     <Layout>
       <div className="max-w-3xl mx-auto px-4 py-12 space-y-10">
@@ -45,25 +65,26 @@ export default function AboutUs() {
 
         {/* Founder card */}
         <section className="flex items-start gap-4 p-4 rounded-xl border border-border bg-secondary/30">
-          {FOUNDER_PHOTO ? (
+          {founderPhoto ? (
             <img
-              src={FOUNDER_PHOTO}
-              alt={FOUNDER_NAME}
+              src={founderPhoto}
+              alt={founderName}
               className="h-16 w-16 rounded-full object-cover border border-border flex-shrink-0"
             />
           ) : (
             <div className="h-16 w-16 rounded-full bg-[hsl(var(--gold)/0.15)] text-[hsl(var(--gold))] flex items-center justify-center font-semibold text-lg flex-shrink-0">
-              {initials(FOUNDER_NAME)}
+              {initials(founderName)}
             </div>
           )}
           <div>
-            <p className="text-base font-semibold text-foreground">{FOUNDER_NAME}</p>
-            <p className="text-xs text-muted-foreground">{FOUNDER_TITLE}</p>
+            <p className="text-base font-semibold text-foreground">{founderName}</p>
+            <p className="text-xs text-muted-foreground">{founderTitle}</p>
           </div>
         </section>
 
         <Section title="Why I Built This">
-          {FOUNDER_STORY.trim()
+          {founderStory
+            .trim()
             .split('\n')
             .filter(Boolean)
             .map((para, i) => (

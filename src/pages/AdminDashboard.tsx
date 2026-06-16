@@ -12,7 +12,7 @@ import LogViewerPanel from '@/components/LogViewerPanel';
 import { toast } from 'sonner';
 import type { Course } from '@/lib/placeholder-data';
 
-type Tab = 'pending-users' | 'all-users' | 'contributions' | 'courses' | 'study-notes' | 'topic-flags' | 'exam-dates' | 'academic-events' | 'feedback' | 'diagnostics';
+type Tab = 'pending-users' | 'all-users' | 'contributions' | 'courses' | 'study-notes' | 'topic-flags' | 'exam-dates' | 'academic-events' | 'about-page' | 'feedback' | 'diagnostics';
 
 const LEVEL_COLORS: Record<string, string> = {
   error: 'text-red-400', warn: 'text-orange-400',
@@ -78,6 +78,12 @@ const AdminDashboard = () => {
   const [evtForm, setEvtForm] = useState({ title: '', description: '', eventType: 'other', startDate: '', endDate: '', yearLevels: '' });
   const [evtLoading, setEvtLoading] = useState(false);
 
+  // ── About page state ──────────────────────────────────────────────────────
+  const [aboutForm, setAboutForm] = useState({ founderName: '', founderTitle: '', founderPhotoUrl: '', founderStory: '' });
+  const [aboutLoading, setAboutLoading] = useState(false);
+  const [aboutSaving, setAboutSaving] = useState(false);
+  const [aboutUpdatedAt, setAboutUpdatedAt] = useState<string | null>(null);
+
   // Feedback
   const [feedbackItems, setFeedbackItems] = useState<{ id: string; category: string; title: string; description: string; status: string; page_url?: string; created_at: string; contact_email?: string; group_key?: string }[]>([]);
   const [feedbackLoading, setFeedbackLoading] = useState(false);
@@ -138,6 +144,24 @@ const AdminDashboard = () => {
     });
   }, [tab]);
 
+  // Load about page content when tab opens
+  useEffect(() => {
+    if (tab !== 'about-page') return;
+    setAboutLoading(true);
+    supabase.from('about_page_content').select('*').eq('id', 'main').single().then(({ data }) => {
+      if (data) {
+        setAboutForm({
+          founderName: data.founder_name || '',
+          founderTitle: data.founder_title || '',
+          founderPhotoUrl: data.founder_photo_url || '',
+          founderStory: data.founder_story || '',
+        });
+        setAboutUpdatedAt(data.updated_at || null);
+      }
+      setAboutLoading(false);
+    });
+  }, [tab]);
+
   // Load feedback when tab opens
   useEffect(() => {
     if (tab !== 'feedback') return;
@@ -189,6 +213,7 @@ const AdminDashboard = () => {
     { key: 'topic-flags', label: 'Topic Flags' },
     { key: 'exam-dates', label: 'Exam Dates' },
     { key: 'academic-events', label: 'Academic Calendar' },
+    { key: 'about-page', label: 'About Page' },
     { key: 'feedback', label: 'Feedback', count: feedbackItems.filter(f => f.status === 'open').length || undefined },
     { key: 'diagnostics', label: 'Diagnostics', dot: log.errorCount > 0 },
   ];
@@ -290,6 +315,27 @@ const AdminDashboard = () => {
     await supabase.from('academic_events').delete().eq('id', id);
     setAcademicEvents(prev => prev.filter(e => e.id !== id));
     toast.success('Event removed');
+  };
+
+  // ── About page helper ──────────────────────────────────────────────────────
+  const saveAboutPage = async () => {
+    if (!aboutForm.founderName.trim() || !aboutForm.founderStory.trim()) {
+      toast.error('Name and story are required');
+      return;
+    }
+    setAboutSaving(true);
+    const { data, error } = await supabase.from('about_page_content').update({
+      founder_name: aboutForm.founderName.trim(),
+      founder_title: aboutForm.founderTitle.trim(),
+      founder_photo_url: aboutForm.founderPhotoUrl.trim() || null,
+      founder_story: aboutForm.founderStory.trim(),
+      updated_at: new Date().toISOString(),
+      updated_by: user.id,
+    }).eq('id', 'main').select().single();
+    setAboutSaving(false);
+    if (error) { toast.error('Failed to save About page'); return; }
+    setAboutUpdatedAt(data.updated_at);
+    toast.success('About page updated — live now');
   };
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -1134,6 +1180,79 @@ const AdminDashboard = () => {
                     })}
                   </div>
                 )}
+          </div>
+        )}
+
+        {/* ── About Page ───────────────────────────────────────────────────────── */}
+        {tab === 'about-page' && (
+          <div>
+            <div className="card-cyber p-5">
+              <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
+                <h3 className="font-semibold text-foreground">Edit About Page</h3>
+                <a href="/about" target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline flex items-center gap-1">
+                  <ExternalLink className="h-3 w-3" /> View live page
+                </a>
+              </div>
+
+              {aboutLoading ? (
+                <p className="text-muted-foreground text-sm animate-pulse">Loading…</p>
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <label className="text-xs text-muted-foreground ml-1">Your name</label>
+                    <input
+                      value={aboutForm.founderName}
+                      onChange={e => setAboutForm(p => ({ ...p, founderName: e.target.value }))}
+                      placeholder="e.g. Benjamin Stanley"
+                      className="mt-1 w-full px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-muted-foreground ml-1">Title / role line</label>
+                    <input
+                      value={aboutForm.founderTitle}
+                      onChange={e => setAboutForm(p => ({ ...p, founderTitle: e.target.value }))}
+                      placeholder="e.g. 300L Cybersecurity, UNIPORT • Sole Builder"
+                      className="mt-1 w-full px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-muted-foreground ml-1">Photo URL (optional — leave blank for an initials avatar)</label>
+                    <input
+                      value={aboutForm.founderPhotoUrl}
+                      onChange={e => setAboutForm(p => ({ ...p, founderPhotoUrl: e.target.value }))}
+                      placeholder="https://…"
+                      className="mt-1 w-full px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground focus:border-primary focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-muted-foreground ml-1">Why I built this (each blank line starts a new paragraph)</label>
+                    <textarea
+                      value={aboutForm.founderStory}
+                      onChange={e => setAboutForm(p => ({ ...p, founderStory: e.target.value }))}
+                      rows={8}
+                      placeholder="Write your story here…"
+                      className="mt-1 w-full px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground focus:border-primary focus:outline-none resize-y"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between flex-wrap gap-2 pt-2">
+                    <p className="text-xs text-muted-foreground">
+                      {aboutUpdatedAt
+                        ? `Last updated ${new Date(aboutUpdatedAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`
+                        : 'Not saved yet'}
+                    </p>
+                    <button
+                      onClick={saveAboutPage}
+                      disabled={aboutSaving}
+                      className="px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-medium min-h-[40px] hover:bg-primary/90 transition-colors disabled:opacity-50"
+                    >
+                      {aboutSaving ? 'Saving…' : 'Save Changes'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
 

@@ -48,7 +48,7 @@ const Signup = () => {
       } else {
         // Email confirmation is OFF — log in immediately as before
         toast.success("Account created! Welcome to CyberWiki.");
-        navigate("/");
+        navigate("/about");
       }
     } catch (err) {
       toast.error((err as Error).message || "Signup failed");
