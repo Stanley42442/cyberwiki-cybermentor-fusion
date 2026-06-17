@@ -438,6 +438,9 @@ CRITICAL PRESERVATION RULES — you MUST follow these exactly:
 4. Do not omit specific tool names, parameter values, functions, or Nigerian references (NDPR, Cybercrimes Act, NCC, etc.).
 5. After each major section, add an EXAM TIP highlighting the most likely exam question.
 6. Plain text only — no markdown symbols (#, **, *, backticks).
+7. Math & Equations: the website renders real LaTeX math via KaTeX, so write every formula, equation, or piece of mathematical notation wrapped in dollar signs. Inline math goes between single dollar signs: $O(n^2)$, $x_i$, $2^{32}$. A standalone formula gets its own line in double dollar signs:
+   $$\\text{Value} = (-1)^{\\text{sign}} \\times (1 + \\text{Mantissa}) \\times 2^{\\text{Exponent} - \\text{Bias}}$$
+   Use real LaTeX commands (\\frac, \\sum, \\sqrt, subscripts, superscripts, Greek letters), not Unicode approximations or plain-text shorthand outside dollar signs. WRONG: "O(n^2)" or "the sum of x_i from i=1 to n" as bare text. RIGHT: "$O(n^2)$" and "$\\sum_{i=1}^{n} x_i$". This is the one exception to rule 6 — dollar-sign math delimiters are not markdown decoration, they are required for the equation to render at all instead of showing as raw symbols.
 
 HEADING FORMAT — ALL headings must be in FULL ALL-CAPS, no exceptions:
 
