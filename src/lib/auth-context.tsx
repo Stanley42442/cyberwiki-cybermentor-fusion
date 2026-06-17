@@ -40,6 +40,39 @@ function rowToNotification(row: Record<string, unknown>): Notification {
   };
 }
 
+// Surfaces a toast for unread notifications the user hasn't already been
+// shown — e.g. when extraction silently fails in the background after
+// admin approval, this is what actually gets the "why" in front of the
+// student, since the bell icon alone is easy to miss. Each notification ID
+// is toasted at most once ever (tracked in localStorage), regardless of how
+// many times fetchNotifications re-runs across a session — otherwise every
+// auth refresh would re-announce the same still-unread item.
+const TOASTED_KEY = 'cw_notif_toasted_ids';
+const TOAST_CAP = 3;
+
+function announceNewNotifications(notifications: Notification[]) {
+  let toasted: string[] = [];
+  try { toasted = JSON.parse(localStorage.getItem(TOASTED_KEY) ?? '[]'); } catch { /* ignore */ }
+  const toastedSet = new Set(toasted);
+
+  const fresh = notifications.filter(n => !n.read && !toastedSet.has(n.id));
+  if (fresh.length === 0) return;
+
+  const toShow = fresh.slice(0, TOAST_CAP);
+  for (const n of toShow) {
+    const isGoodNews = n.type === 'ai_accepted' || n.type === 'admin_approved';
+    if (isGoodNews) toast.success(n.message);
+    else toast.warning(n.message, { duration: 8000 });
+  }
+  if (fresh.length > TOAST_CAP) {
+    toast.info(`+${fresh.length - TOAST_CAP} more notification(s) — check the bell icon.`);
+  }
+
+  try {
+    localStorage.setItem(TOASTED_KEY, JSON.stringify([...toastedSet, ...fresh.map(n => n.id)].slice(-500)));
+  } catch { /* ignore */ }
+}
+
 function matToEmail(mat: string) { return `${mat.toLowerCase().replace(/\//g, '')}@student.uniport.edu.ng`; }
 
 function rowToUser(row: Record<string, unknown>): UserProfile {
@@ -132,7 +165,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .order('created_at', { ascending: false })
         .limit(100);
       if (error) throw error;
-      if (data) setNotifications(data.map(rowToNotification));
+      if (data) {
+        const parsed = data.map(rowToNotification);
+        setNotifications(parsed);
+        announceNewNotifications(parsed);
+      }
     } catch (e) {
       log.error('auth', 'fetchNotifications failed', { error: String(e) });
     }
