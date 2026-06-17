@@ -634,6 +634,16 @@ const AdminDashboard = () => {
                         </div>
                       )}
 
+                      {/* Extraction failure — the source document produced no usable content,
+                          almost always equations/diagrams rendered as images. Shown regardless
+                          of approval status since extraction runs after approval. */}
+                      {c.extraction_status === 'failed_low_quality' && (
+                        <div className="mb-2 p-2.5 rounded-lg bg-amber-500/8 border border-amber-500/20">
+                          <p className="text-xs font-medium text-amber-500 mb-0.5">⚠ Extraction produced no usable content:</p>
+                          <p className="text-xs text-muted-foreground">{c.extractionFailureReason || 'The source document had no real extractable text — likely equations/diagrams rendered as images. Ask the contributor to re-upload.'}</p>
+                        </div>
+                      )}
+
                       {/* Action buttons */}
                       <div className="flex gap-2 flex-wrap mt-3 pt-3 border-t border-border/50">
                         {/* Approve actions — for ai_accepted AND ai_rejected (admin override) */}
@@ -822,6 +832,7 @@ const AdminDashboard = () => {
               const approved = contributions.filter(x => x.courseId === c.id && x.status === 'admin_approved');
               const ready      = approved.filter(x => x.extraction_status === 'complete').length;
               const inProgress = approved.filter(x => x.extraction_status === 'in_progress').length;
+              const failed     = approved.filter(x => x.extraction_status === 'failed_low_quality').length;
               // Study guides don't go through extract-concepts — don't count them as legacy
               const legacy     = approved.filter(x => !x.extraction_status && x.contributionType !== 'study_note').length;
               const total      = approved.length;
@@ -962,6 +973,11 @@ const AdminDashboard = () => {
                       {legacy > 0 && (
                         <span className="text-orange-400">
                           ⚠ {legacy} legacy — will extract on next Generate
+                        </span>
+                      )}
+                      {failed > 0 && (
+                        <span className="text-destructive">
+                          ✕ {failed} failed — no usable content, see contribution below
                         </span>
                       )}
                       {ready === total && total > 0 && (

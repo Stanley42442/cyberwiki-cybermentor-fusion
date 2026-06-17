@@ -122,9 +122,16 @@ const Contribute = () => {
     // Extract text immediately so the AI gets the real document content
     setIsExtracting(true);
     try {
-      const text = await extractTextFromFile(file);
+      const { text, warning } = await extractTextFromFile(file);
       setExtractedText(text);
-      if (text && text.length > 100) {
+      if (warning) {
+        // Block submission outright — content the AI can't read produces a
+        // garbled or hallucinated study note either way, so there's no safe
+        // "submit anyway" path. Reuse fileError since it already gates
+        // canSubmit and already has a visible spot in the form below.
+        setFileError(warning);
+        toast.error('This document needs to be fixed before it can be submitted.');
+      } else if (text && text.length > 100) {
         toast.success('Document read successfully — AI will validate the full content.');
       } else {
         toast.info('Could not read document text automatically. Please fill in the summary below.');
@@ -421,8 +428,8 @@ const Contribute = () => {
               )}
 
               {fileError && (
-                <div className="flex items-center gap-2 mt-2 text-destructive text-xs">
-                  <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" /> {fileError}
+                <div className="flex items-start gap-2 mt-2 text-destructive text-xs leading-relaxed">
+                  <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" /> <span>{fileError}</span>
                 </div>
               )}
 

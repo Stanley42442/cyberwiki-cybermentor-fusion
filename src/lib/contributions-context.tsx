@@ -81,6 +81,7 @@ function rowToContribution(row: Record<string, unknown>): Contribution {
     isEdited: row.is_edited as boolean | undefined,
     reviewOutcome: row.review_outcome as Contribution['reviewOutcome'],
     extraction_status: row.extraction_status as Contribution['extraction_status'],
+    extractionFailureReason: row.extraction_failure_reason as string | undefined,
   };
 }
 
@@ -395,7 +396,7 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
         });
         const runExtraction = async () => {
           const course = courses.find(c => c.id === newContrib.courseId);
-          let offset = 0, done = false;
+          let offset = 0, done = false, lowQuality = false;
           while (!done) {
             const { data: exData, error: exErr } = await supabase.functions.invoke('extract-concepts', {
               body: {
@@ -410,9 +411,15 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
             });
             if (exErr) { console.error('[contributions] Fast-track extraction failed:', exErr); break; }
             done = exData?.done ?? true;
+            lowQuality = exData?.lowQuality ?? false;
             offset = exData?.nextBatchOffset ?? offset + 4;
           }
-          if (done) incrementUpdateStudyNote(newContrib.courseId);
+          if (done && lowQuality) {
+            const courseName = course ? `${course.code} — ${course.title}` : 'Unknown Course';
+            notifyAdmins(`⚠️ Extraction failed: "${newContrib.title}" by ${newContrib.authorName} for ${courseName} produced no usable content — likely equations/diagrams rendered as images rather than text. Needs manual re-upload.`, newContrib.id);
+          } else if (done) {
+            incrementUpdateStudyNote(newContrib.courseId);
+          }
         };
         runExtraction().catch(e => console.error('[contributions] Fast-track extraction threw:', e));
       } else {
@@ -466,6 +473,7 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
       const runExtraction = async () => {
         let offset = 0;
         let done = false;
+        let lowQuality = false;
         while (!done) {
           const { data, error } = await supabase.functions.invoke('extract-concepts', {
             body: {
@@ -485,9 +493,14 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
           const cumulative = offset + (data?.chunksProcessed ?? 0);
           console.log(`[contributions] Extraction batch done — offset ${offset}, chunks processed: ${cumulative}/${data?.totalChunks}`);
           done = data?.done ?? true;
+          lowQuality = data?.lowQuality ?? false;
           offset = data?.nextBatchOffset ?? offset + 4;
         }
-        if (done) console.log(`[contributions] Extraction complete for "${contrib.title}"`);
+        if (done && lowQuality) {
+          toast.warning(`"${contrib.title}" produced no usable content. The source file likely has equations/diagrams rendered as images rather than text — ask the contributor to re-upload.`);
+        } else if (done) {
+          console.log(`[contributions] Extraction complete for "${contrib.title}"`);
+        }
       };
       runExtraction().catch(e => console.error('[contributions] Extraction loop threw:', e));
     }
@@ -542,9 +555,11 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
     if (legacy.length > 0) {
       toast.info(`Extracting concepts from ${legacy.length} legacy contribution(s) first — this may take a minute…`);
       const extractedIds: string[] = [];
+      const lowQualityTitles: string[] = [];
       for (const contrib of legacy) {
         let offset = 0;
         let done = false;
+        let lowQuality = false;
         while (!done) {
           const { data, error } = await supabase.functions.invoke('extract-concepts', {
             body: {
@@ -562,18 +577,26 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
             break;
           }
           done = data?.done ?? true;
+          lowQuality = data?.lowQuality ?? false;
           offset = data?.nextBatchOffset ?? offset + 2;
         }
         extractedIds.push(contrib.id);
-        console.log(`[contributions] Legacy extraction done for "${contrib.title}"`);
+        if (lowQuality) lowQualityTitles.push(contrib.title);
+        console.log(`[contributions] Legacy extraction done for "${contrib.title}" — status: ${lowQuality ? 'failed_low_quality' : 'complete'}`);
       }
       // Reflect completion in local state immediately — clears the "legacy" badge
       // in the admin Study Notes tab without requiring a page reload.
       if (extractedIds.length > 0) {
-        const idSet = new Set(extractedIds);
+        const lowQualitySet = new Set(lowQualityTitles.length ? legacy.filter(c => lowQualityTitles.includes(c.title)).map(c => c.id) : []);
         setContributions(prev =>
-          prev.map(c => idSet.has(c.id) ? { ...c, extraction_status: 'complete' as const } : c)
+          prev.map(c => extractedIds.includes(c.id)
+            ? { ...c, extraction_status: (lowQualitySet.has(c.id) ? 'failed_low_quality' : 'complete') as const }
+            : c
+          )
         );
+      }
+      if (lowQualityTitles.length > 0) {
+        toast.warning(`${lowQualityTitles.length} legacy contribution(s) produced no usable content: ${lowQualityTitles.join(', ')}. Likely equations/diagrams rendered as images — needs manual re-upload.`, { duration: 10000 });
       }
     }
 

@@ -38,7 +38,8 @@ export interface Contribution {
   accuracyScore?: number;
   isEdited?: boolean;
   reviewOutcome?: 'accepted_as_is' | 'accepted_with_edits' | 'rejected';
-  extraction_status?: 'in_progress' | 'complete' | null;
+  extraction_status?: 'in_progress' | 'complete' | 'failed_low_quality' | null;
+  extractionFailureReason?: string | null;
 }
 
 export interface StudyNote {
