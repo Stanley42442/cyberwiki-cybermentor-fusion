@@ -9,6 +9,7 @@ import { useContributions } from '@/lib/contributions-context';
 import { supabase } from '@/integrations/supabase/client';
 import { log } from '@/lib/logger';
 import LogViewerPanel from '@/components/LogViewerPanel';
+import PhotoDropUpload from '@/components/PhotoDropUpload';
 import { toast } from 'sonner';
 import type { Course } from '@/lib/placeholder-data';
 
@@ -336,6 +337,19 @@ const AdminDashboard = () => {
     if (error) { toast.error('Failed to save About page'); return; }
     setAboutUpdatedAt(data.updated_at);
     toast.success('About page updated — live now');
+  };
+
+  // Photo uploads are saved immediately (unlike the text fields, which wait for
+  // "Save Changes") — same pattern as the avatar uploader on the Profile page.
+  const handleAboutPhotoUploaded = async (url: string | null) => {
+    setAboutForm(p => ({ ...p, founderPhotoUrl: url || '' }));
+    const { data, error } = await supabase.from('about_page_content').update({
+      founder_photo_url: url,
+      updated_at: new Date().toISOString(),
+      updated_by: user.id,
+    }).eq('id', 'main').select().single();
+    if (error) { toast.error('Failed to save photo'); return; }
+    setAboutUpdatedAt(data.updated_at);
   };
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -1233,12 +1247,17 @@ const AdminDashboard = () => {
                     />
                   </div>
                   <div>
-                    <label className="text-xs text-muted-foreground ml-1">Photo URL (optional — leave blank for an initials avatar)</label>
-                    <input
-                      value={aboutForm.founderPhotoUrl}
-                      onChange={e => setAboutForm(p => ({ ...p, founderPhotoUrl: e.target.value }))}
-                      placeholder="https://…"
-                      className="mt-1 w-full px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground focus:border-primary focus:outline-none"
+                    <label className="text-xs text-muted-foreground ml-1 block mb-1.5">
+                      Photo (shown large on the About page — leave empty for an initials avatar)
+                    </label>
+                    <PhotoDropUpload
+                      bucket="about-page"
+                      path="main/founder-photo.webp"
+                      currentUrl={aboutForm.founderPhotoUrl || null}
+                      onUploaded={handleAboutPhotoUploaded}
+                      maxDimension={1600}
+                      aspect="portrait"
+                      label="Photo"
                     />
                   </div>
                   <div>

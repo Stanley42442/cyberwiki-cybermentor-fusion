@@ -11,6 +11,8 @@ import {
   type Career, type TopicItem,
 } from '@/lib/tutor-data';
 import AIMessageCounter, { type AIUsage } from '@/components/AIMessageCounter';
+import { useUsageEscalation } from '@/hooks/useUsageEscalation';
+import UsageLimitModal from '@/components/UsageLimitModal';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -611,6 +613,7 @@ export default function TutorPage() {
   const [dbTopics, setDbTopics] = useState<{ id: string; name: string; slug: string; description: string | null; source_section: string | null; topic_order: number }[]>([]);
   const [summarising, setSummarising] = useState(false);
   const [aiUsage, setAiUsage] = useState<AIUsage | null>(null);
+  const { limitReached, dismissLimitReached } = useUsageEscalation(aiUsage);
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
   const [nextBlockName,        setNextBlockName]        = useState<string | null>(null);
 
@@ -1047,6 +1050,7 @@ export default function TutorPage() {
   return (
     <div className="flex flex-col h-screen bg-background overflow-hidden">
       <Header />
+      <UsageLimitModal open={limitReached} onClose={dismissLimitReached} limit={aiUsage?.limit ?? 20} />
       <div className="flex flex-1 overflow-hidden relative">
         {sidebarOpen && <div className="fixed inset-0 bg-black/60 z-20 md:hidden backdrop-blur-sm" onClick={() => setSidebarOpen(false)} />}
 
