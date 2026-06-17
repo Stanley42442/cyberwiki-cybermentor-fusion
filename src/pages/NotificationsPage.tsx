@@ -84,13 +84,8 @@ export default function NotificationsPage() {
           <div className="space-y-2">
             {userNotifications.map(n => {
               const cfg = TYPE_CONFIG[n.type] ?? TYPE_CONFIG.ai_accepted;
-              return (
-                <button
-                  key={n.id}
-                  onClick={() => !n.read && markNotificationRead(n.id)}
-                  className={`w-full text-left p-4 rounded-xl border transition-colors flex items-start gap-3
-                    ${n.read ? 'border-border bg-card' : 'border-primary/30 bg-primary/5'}`}
-                >
+              const content = (
+                <>
                   <div className={`h-8 w-8 rounded-lg border flex items-center justify-center flex-shrink-0 ${cfg.bg} ${cfg.color}`}>
                     {cfg.icon}
                   </div>
@@ -101,6 +96,30 @@ export default function NotificationsPage() {
                     <p className="text-xs text-muted-foreground mt-1">{timeAgo(n.createdAt)}</p>
                   </div>
                   {!n.read && <span className="h-2 w-2 rounded-full bg-primary flex-shrink-0 mt-1.5" />}
+                </>
+              );
+              const className = `w-full text-left p-4 rounded-xl border transition-colors flex items-start gap-3
+                    ${n.read ? 'border-border bg-card' : 'border-primary/30 bg-primary/5'}`;
+
+              if (n.contributionId) {
+                return (
+                  <Link
+                    key={n.id}
+                    to={`/my-submissions#${n.contributionId}`}
+                    onClick={() => !n.read && markNotificationRead(n.id)}
+                    className={className}
+                  >
+                    {content}
+                  </Link>
+                );
+              }
+              return (
+                <button
+                  key={n.id}
+                  onClick={() => !n.read && markNotificationRead(n.id)}
+                  className={className}
+                >
+                  {content}
                 </button>
               );
             })}

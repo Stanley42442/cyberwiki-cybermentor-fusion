@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Search, Bell, LogOut, User, Menu, X, Brain, Sparkles, Sun, Moon } from "lucide-react";
+import { Search, Bell, LogOut, User, Menu, X, Brain, Sparkles, Sun, Moon, FileText } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useTheme } from "@/lib/theme-context";
 import { useState, useRef, useEffect } from "react";
@@ -290,6 +290,9 @@ const Header = () => {
           <Link to="/profile" className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-secondary/50 transition-colors" onClick={() => setShowUserMenu(false)}>
             <User className="h-4 w-4" /> Profile
           </Link>
+          <Link to="/my-submissions" className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-secondary/50 transition-colors" onClick={() => setShowUserMenu(false)}>
+            <FileText className="h-4 w-4" /> My Submissions
+          </Link>
           <Link to="/subscribe" className="flex items-center gap-2 px-3 py-2 text-sm text-amber-400 hover:bg-secondary/50 transition-colors" onClick={() => setShowUserMenu(false)}>
             <Sparkles className="h-4 w-4" /> Subscribe
           </Link>
@@ -393,6 +396,12 @@ const Header = () => {
                       className="flex items-center gap-2.5 px-3 py-3 rounded-lg text-sm text-muted-foreground hover:bg-secondary/50 hover:text-foreground min-h-[48px] transition-colors"
                     >
                       <User className="h-4 w-4" /> Profile
+                    </Link>
+                    <Link
+                      to="/my-submissions"
+                      className="flex items-center gap-2.5 px-3 py-3 rounded-lg text-sm text-muted-foreground hover:bg-secondary/50 hover:text-foreground min-h-[48px] transition-colors"
+                    >
+                      <FileText className="h-4 w-4" /> My Submissions
                     </Link>
                     <Link
                       to="/subscribe"
