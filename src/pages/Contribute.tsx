@@ -259,7 +259,10 @@ const Contribute = () => {
         </Link>
 
         <h1 className="text-3xl font-bold text-foreground mb-2">Submit Contribution</h1>
-        <p className="text-muted-foreground text-sm mb-8">Share your knowledge to help fellow students. All contributions are AI-validated then reviewed by an admin before going live.</p>
+        <p className="text-muted-foreground text-sm mb-2">Share your knowledge to help fellow students. All contributions are AI-validated then reviewed by an admin before going live.</p>
+        <Link to="/my-submissions" className="inline-flex items-center gap-1.5 text-xs font-medium mb-8" style={{ color: 'hsl(var(--cyan))' }}>
+          <FileText className="h-3.5 w-3.5" /> View my submissions →
+        </Link>
 
         <form onSubmit={handleSubmit} className="space-y-6">
 

@@ -39,6 +39,7 @@ import TermsOfService from "./pages/TermsOfService";
 import PrivacyPolicy from "./pages/PrivacyPolicy";
 import AboutUs from "./pages/AboutUs";
 import NotificationsPage from "./pages/NotificationsPage";
+import MySubmissionsPage from "./pages/MySubmissionsPage";
 
 function PostHogPageTracker() {
   const location = useLocation();
@@ -96,6 +97,7 @@ function AnimatedRoutes() {
           <Route path="/privacy"                     element={<PrivacyPolicy />} />
           <Route path="/about"                       element={<AboutUs />} />
           <Route path="/notifications"               element={<NotificationsPage />} />
+          <Route path="/my-submissions"               element={<MySubmissionsPage />} />
           <Route path="*"                          element={<NotFound />} />
         </Routes>
       </motion.div>
