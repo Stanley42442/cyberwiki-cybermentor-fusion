@@ -229,6 +229,13 @@ const Header = () => {
                         ))
                       )}
                     </div>
+                    <Link
+                      to="/notifications"
+                      onClick={() => setShowNotifications(false)}
+                      className="block text-center p-2.5 text-xs font-medium text-primary hover:bg-secondary/50 transition-colors border-t border-border"
+                    >
+                      View all notifications
+                    </Link>
                   </div>
                 )}
               </div>

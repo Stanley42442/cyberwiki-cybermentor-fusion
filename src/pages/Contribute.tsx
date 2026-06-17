@@ -348,6 +348,16 @@ const Contribute = () => {
                 <span className="text-muted-foreground font-normal ml-2">(.pdf, .doc, .docx, .txt — max {MAX_FILE_MB}MB)</span>
               </label>
 
+              <p className="text-xs text-amber-500/90 mb-2 flex items-start gap-1.5 p-2 rounded-lg bg-amber-500/5 border border-amber-500/20">
+                <span>⚠️</span>
+                <span>
+                  Scanned photos and documents where text or equations are rendered as images
+                  (common with Google Docs/Gemini exports) can't be read by our system — these
+                  will be blocked automatically. Use a typed document, or export one with real
+                  selectable text.
+                </span>
+              </p>
+
               {!selectedFile ? (
                 <div
                   onClick={() => fileInputRef.current?.click()}

@@ -79,7 +79,7 @@ export interface UserProfile {
 export interface Notification {
   id: string;
   userId: string;
-  type: 'ai_accepted' | 'ai_rejected' | 'admin_approved' | 'admin_rejected' | 'relevance_flagged';
+  type: 'ai_accepted' | 'ai_rejected' | 'admin_approved' | 'admin_rejected' | 'relevance_flagged' | 'extraction_failed';
   message: string;
   contributionId: string;
   read: boolean;

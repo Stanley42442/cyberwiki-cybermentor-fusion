@@ -417,6 +417,12 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
           if (done && lowQuality) {
             const courseName = course ? `${course.code} — ${course.title}` : 'Unknown Course';
             notifyAdmins(`⚠️ Extraction failed: "${newContrib.title}" by ${newContrib.authorName} for ${courseName} produced no usable content — likely equations/diagrams rendered as images rather than text. Needs manual re-upload.`, newContrib.id);
+            addNotification({
+              userId: newContrib.authorMatNumber,
+              type: 'extraction_failed',
+              message: `"${newContrib.title}" was approved, but we couldn't read its content — it likely has equations, diagrams, or text rendered as images rather than real text. Please re-upload as a typed document or a PDF with selectable text.`,
+              contributionId: newContrib.id, read: false,
+            });
           } else if (done) {
             incrementUpdateStudyNote(newContrib.courseId);
           }
@@ -498,6 +504,12 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
         }
         if (done && lowQuality) {
           toast.warning(`"${contrib.title}" produced no usable content. The source file likely has equations/diagrams rendered as images rather than text — ask the contributor to re-upload.`);
+          addNotification({
+            userId: contrib.authorMatNumber,
+            type: 'extraction_failed',
+            message: `"${contrib.title}" was approved, but we couldn't read its content — it likely has equations, diagrams, or text rendered as images rather than real text. Please re-upload as a typed document or a PDF with selectable text.`,
+            contributionId: id, read: false,
+          });
         } else if (done) {
           console.log(`[contributions] Extraction complete for "${contrib.title}"`);
         }
