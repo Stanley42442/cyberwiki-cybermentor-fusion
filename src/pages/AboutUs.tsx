@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import Layout from '@/components/Layout';
 import { Link } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
+import { BookOpenCheck, Bot, ShieldCheck, MessageSquare, ArrowRight } from 'lucide-react';
 
 interface AboutContent {
   founder_name: string;
@@ -39,7 +40,7 @@ export default function AboutUs() {
   if (loading) {
     return (
       <Layout>
-        <div className="max-w-3xl mx-auto px-4 py-12">
+        <div className="max-w-4xl mx-auto px-4 py-12">
           <p className="text-sm text-muted-foreground animate-pulse">Loading…</p>
         </div>
       </Layout>
@@ -51,85 +52,124 @@ export default function AboutUs() {
   const founderName = content?.founder_name || 'Your Name Here';
   const founderTitle = content?.founder_title || 'Cybersecurity Student, UNIPORT';
   const founderPhoto = content?.founder_photo_url || '';
-  const founderStory = content?.founder_story || 'This story hasn\'t been written yet.';
+  const founderStory = content?.founder_story || "This story hasn't been written yet.";
+  const storyParagraphs = founderStory.trim().split('\n').filter(Boolean);
 
   return (
     <Layout>
-      <div className="max-w-3xl mx-auto px-4 py-12 space-y-10">
-        <div>
-          <h1 className="text-2xl font-semibold text-foreground mb-1">About CyberWiki</h1>
-          <p className="text-sm text-muted-foreground">
-            Built by a UNIPORT Cybersecurity student, for UNIPORT Cybersecurity students.
-          </p>
-        </div>
+      <div className="max-w-4xl mx-auto px-4 py-12 md:py-16">
 
-        {/* Founder card */}
-        <section className="flex items-start gap-4 p-4 rounded-xl border border-border bg-secondary/30">
-          {founderPhoto ? (
-            <img
-              src={founderPhoto}
-              alt={founderName}
-              className="h-16 w-16 rounded-full object-cover border border-border flex-shrink-0"
-            />
-          ) : (
-            <div className="h-16 w-16 rounded-full bg-[hsl(var(--gold)/0.15)] text-[hsl(var(--gold))] flex items-center justify-center font-semibold text-lg flex-shrink-0">
-              {initials(founderName)}
+        {/* ── Hero ───────────────────────────────────────────────────────── */}
+        <section className="relative overflow-hidden rounded-3xl border border-border bg-gradient-to-br from-secondary/60 via-secondary/20 to-transparent p-6 sm:p-10 mb-12">
+          <div
+            className="absolute -top-24 -right-24 h-72 w-72 rounded-full opacity-20 pointer-events-none"
+            style={{ background: 'radial-gradient(circle, hsl(var(--cyan)) 0%, transparent 70%)' }}
+          />
+          <div className="relative flex flex-col sm:flex-row items-center sm:items-start gap-8 sm:gap-10">
+            {/* Big photo */}
+            <div className="flex-shrink-0">
+              {founderPhoto ? (
+                <img
+                  src={founderPhoto}
+                  alt={founderName}
+                  className="h-48 w-48 sm:h-60 sm:w-60 rounded-2xl object-cover border-2 shadow-xl"
+                  style={{ borderColor: 'hsl(var(--gold) / 0.4)' }}
+                />
+              ) : (
+                <div
+                  className="h-48 w-48 sm:h-60 sm:w-60 rounded-2xl flex items-center justify-center font-bold text-6xl border-2 shadow-xl"
+                  style={{
+                    background: 'hsl(var(--gold) / 0.12)',
+                    color: 'hsl(var(--gold))',
+                    borderColor: 'hsl(var(--gold) / 0.35)',
+                  }}
+                >
+                  {initials(founderName)}
+                </div>
+              )}
             </div>
-          )}
-          <div>
-            <p className="text-base font-semibold text-foreground">{founderName}</p>
-            <p className="text-xs text-muted-foreground">{founderTitle}</p>
+
+            {/* Name / title / tagline */}
+            <div className="text-center sm:text-left">
+              <p
+                className="text-xs font-semibold uppercase tracking-[0.15em] mb-3"
+                style={{ color: 'hsl(var(--cyan))' }}
+              >
+                About CyberWiki
+              </p>
+              <h1 className="text-3xl sm:text-4xl font-bold text-foreground mb-2 leading-tight">
+                {founderName}
+              </h1>
+              <p className="text-sm sm:text-base text-muted-foreground mb-5">{founderTitle}</p>
+              <p className="text-sm text-muted-foreground leading-relaxed max-w-md">
+                Built by a UNIPORT Cybersecurity student, for UNIPORT Cybersecurity students.
+              </p>
+            </div>
           </div>
         </section>
 
-        <Section title="Why I Built This">
-          {founderStory
-            .trim()
-            .split('\n')
-            .filter(Boolean)
-            .map((para, i) => (
+        {/* ── Why I built this ──────────────────────────────────────────── */}
+        <section className="mb-12">
+          <h2 className="text-xl font-bold text-foreground mb-4">Why I Built This</h2>
+          <div className="space-y-4 text-sm sm:text-base text-muted-foreground leading-relaxed">
+            {storyParagraphs.map((para, i) => (
               <p key={i}>{para}</p>
             ))}
-        </Section>
+          </div>
+        </section>
 
-        <Section title="How CyberWiki Works">
-          <p>
-            Study notes on this platform are built from real contributions submitted by students
-            in the Cybersecurity department — class notes, past questions, and topic write-ups.
-            Every contribution is reviewed before it's published, so what you're reading has been
-            checked by a real person, not just generated and posted automatically.
-          </p>
-          <p>
-            The Course Tutor and Career Path Tutor are AI-powered, built on Google's Gemini models.
-            They're grounded in the actual study notes for your course rather than answering from
-            general knowledge alone, so the explanations stay tied to what's actually been taught.
-            AI can still make mistakes — treat it as a study aid alongside your lecturers and
-            textbooks, not a replacement for them.
-          </p>
-          <p>
-            CyberWiki is an independent, student-run project. It is not officially operated by or
-            affiliated with the University of Port Harcourt.
-          </p>
-        </Section>
+        {/* ── How it works — feature grid ───────────────────────────────── */}
+        <section className="mb-12">
+          <h2 className="text-xl font-bold text-foreground mb-5">How CyberWiki Works</h2>
+          <div className="grid sm:grid-cols-3 gap-4">
+            <FeatureCard
+              icon={<BookOpenCheck className="h-5 w-5" />}
+              title="Reviewed contributions"
+              description="Study notes are built from real student contributions — class notes, past questions, topic write-ups — and every one is reviewed by a real person before it's published."
+            />
+            <FeatureCard
+              icon={<Bot className="h-5 w-5" />}
+              title="AI tutors, grounded in your notes"
+              description="The Course Tutor and Career Path Tutor run on Google's Gemini models, grounded in your course's actual study notes rather than general knowledge alone."
+            />
+            <FeatureCard
+              icon={<ShieldCheck className="h-5 w-5" />}
+              title="Independent, student-run"
+              description="CyberWiki is an independent project — not officially operated by or affiliated with the University of Port Harcourt. AI can make mistakes; treat it as a study aid alongside your lecturers."
+            />
+          </div>
+        </section>
 
-        <Section title="Get In Touch">
-          <p>
-            Found a bug, have a feature idea, or just want to say something didn't work the way you
-            expected? Use the{' '}
-            <Link to="/issues" className="text-[hsl(var(--cyan))] hover:underline">
-              issues page
-            </Link>{' '}
-            — it goes straight to the admin and is the fastest way to reach me.
-          </p>
-        </Section>
+        {/* ── Get in touch ───────────────────────────────────────────────── */}
+        <section className="mb-12">
+          <div className="card-cyber p-6 sm:p-8 flex flex-col sm:flex-row items-center sm:items-center justify-between gap-5">
+            <div className="flex items-start gap-3 text-center sm:text-left">
+              <MessageSquare className="h-5 w-5 mt-0.5 flex-shrink-0" style={{ color: 'hsl(var(--cyan))' }} />
+              <div>
+                <h3 className="text-base font-semibold text-foreground mb-1">Get In Touch</h3>
+                <p className="text-sm text-muted-foreground">
+                  Found a bug, have a feature idea, or something didn't work the way you expected?
+                  The issues page goes straight to the admin — it's the fastest way to reach me.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/issues"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium border flex-shrink-0 transition-colors whitespace-nowrap"
+              style={{ borderColor: 'hsl(var(--cyan) / 0.4)', color: 'hsl(var(--cyan))', background: 'hsl(var(--cyan) / 0.08)' }}
+            >
+              Report an issue <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        </section>
 
-        <p className="text-xs text-muted-foreground pt-4 border-t border-border">
+        <p className="text-xs text-muted-foreground pt-6 border-t border-border text-center sm:text-left">
           See also:{' '}
-          <Link to="/terms" className="text-[hsl(var(--cyan))] hover:underline">
+          <Link to="/terms" className="hover:underline" style={{ color: 'hsl(var(--cyan))' }}>
             Terms of Service
           </Link>{' '}
           •{' '}
-          <Link to="/privacy" className="text-[hsl(var(--cyan))] hover:underline">
+          <Link to="/privacy" className="hover:underline" style={{ color: 'hsl(var(--cyan))' }}>
             Privacy Policy
           </Link>
         </p>
@@ -138,11 +178,25 @@ export default function AboutUs() {
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function FeatureCard({
+  icon,
+  title,
+  description,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  description: string;
+}) {
   return (
-    <section className="space-y-2">
-      <h2 className="text-base font-semibold text-foreground">{title}</h2>
-      <div className="text-sm text-muted-foreground leading-relaxed space-y-2">{children}</div>
-    </section>
+    <div className="card-cyber p-5 h-full">
+      <div
+        className="h-9 w-9 rounded-lg flex items-center justify-center mb-3"
+        style={{ background: 'hsl(var(--gold) / 0.12)', color: 'hsl(var(--gold))' }}
+      >
+        {icon}
+      </div>
+      <h3 className="text-sm font-semibold text-foreground mb-1.5">{title}</h3>
+      <p className="text-xs text-muted-foreground leading-relaxed">{description}</p>
+    </div>
   );
 }

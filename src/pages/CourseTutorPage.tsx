@@ -15,6 +15,8 @@ import { supabase } from '@/integrations/supabase/client';
 import Header from '@/components/Header';
 import SafeMarkdown from '@/components/SafeMarkdown';
 import AIMessageCounter, { type AIUsage } from '@/components/AIMessageCounter';
+import { useUsageEscalation } from '@/hooks/useUsageEscalation';
+import UsageLimitModal from '@/components/UsageLimitModal';
 import { useLearnerProfile } from '@/lib/learner-profile';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
@@ -546,6 +548,7 @@ export default function CourseTutorPage() {
   const [error,       setError]       = useState<string | null>(null);
   const [started,     setStarted]     = useState(false);
   const [aiUsage,     setAiUsage]     = useState<AIUsage | null>(null);
+  const { limitReached, dismissLimitReached } = useUsageEscalation(aiUsage);
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
   const [nextBlockName,        setNextBlockName]        = useState<string | null>(null);
 
@@ -1083,6 +1086,7 @@ export default function CourseTutorPage() {
   return (
     <div className="flex flex-col h-screen bg-background overflow-hidden">
       <Header />
+      <UsageLimitModal open={limitReached} onClose={dismissLimitReached} limit={aiUsage?.limit ?? 20} />
       <div className="flex flex-1 overflow-hidden relative">
         {sidebarOpen && (
           <div className="fixed inset-0 bg-black/60 z-20 md:hidden backdrop-blur-sm" onClick={() => setSidebarOpen(false)} />
