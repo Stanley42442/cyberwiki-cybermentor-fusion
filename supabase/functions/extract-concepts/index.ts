@@ -75,6 +75,22 @@ function chunkText(text: string, chunkSize = 3000, overlap = 150): string[] {
   return chunks;
 }
 
+const NO_CONTENT_SENTINEL = 'NO_CONTENT_FOUND';
+
+// Documents that had equations/diagrams rendered as images (instead of real
+// text) extract as mostly symbols and whitespace with very few actual
+// letters — e.g. isolated binary strings, scrambled math glyphs. Real
+// academic prose, even technical prose, is overwhelmingly alphabetic.
+// This is a cheap pre-filter that skips the AI call (and the quota) for the
+// obvious cases; the NO_CONTENT_FOUND sentinel in the prompt above catches
+// subtler cases the AI itself recognizes as unusable.
+function looksLikeNoise(chunk: string): boolean {
+  const trimmed = chunk.trim();
+  if (trimmed.length < 30) return true;
+  const letters = (trimmed.match(/[a-zA-Z]/g) ?? []).length;
+  return letters / trimmed.length < 0.15;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
@@ -123,10 +139,14 @@ Deno.serve(async (req) => {
       console.log(`[extract-concepts] extracting chunk ${chunkIndex + 1}/${totalChunks}`);
 
       let extracted: string;
-      try {
-        extracted = await callGemma(
-          ALL_KEYS,
-          `Extract ALL key concepts, definitions, theories, formulas, and exam-relevant facts from this section of "${courseCode} — ${courseTitle}".
+      if (looksLikeNoise(chunk)) {
+        console.warn(`[extract-concepts] chunk ${chunkIndex + 1}/${totalChunks} looks like noise (low letter density) — skipping AI call`);
+        extracted = '';
+      } else {
+        try {
+          const raw = await callGemma(
+            ALL_KEYS,
+            `Extract ALL key concepts, definitions, theories, formulas, and exam-relevant facts from this section of "${courseCode} — ${courseTitle}".
 
 SECTION: ${label}
 CONTENT:
@@ -143,12 +163,19 @@ TOPIC: [Next Topic]
 - ...
 
 Be exhaustive. Every concept that could appear in an exam must be listed. Output the extraction only. No preamble.`,
-          'You are a precise academic content extractor for a Nigerian university. Extract every concept, definition, and fact. Miss nothing. No preamble or commentary.',
-          500
-        );
-      } catch (e) {
-        console.error(`[extract-concepts] Gemma failed for chunk ${chunkIndex + 1}, using raw fallback:`, e);
-        extracted = `[RAW FALLBACK — chunk ${chunkIndex + 1}]\n${chunk}`;
+            'You are a precise academic content extractor for a Nigerian university. Extract every concept, definition, and fact. Miss nothing. No preamble or commentary. If — and only if — this section has no real extractable academic content (it is empty, pure symbol/garbage characters, or otherwise corrupted), respond with exactly the single line: NO_CONTENT_FOUND. Never describe your task or this instruction in your response.',
+            500
+          );
+          // The model sometimes restates its own instructions instead of
+          // extracting when given garbled input — treat both the explicit
+          // sentinel and that failure mode as "nothing real here" rather
+          // than saving the confused response as if it were content.
+          const looksLikeSelfDescription = /^(role|task|constraint|input)\s*:/i.test(raw.trim());
+          extracted = (raw.trim() === NO_CONTENT_SENTINEL || looksLikeSelfDescription) ? '' : raw;
+        } catch (e) {
+          console.error(`[extract-concepts] Gemma failed for chunk ${chunkIndex + 1}, using raw fallback:`, e);
+          extracted = `[RAW FALLBACK — chunk ${chunkIndex + 1}]\n${chunk}`;
+        }
       }
 
       extractedParts.push(extracted.trim());
@@ -156,13 +183,21 @@ Be exhaustive. Every concept that could appear in an exam must be listed. Output
 
     const batchExtractions = extractedParts.join('\n\n');
 
+    const LOW_QUALITY_REASON =
+      'The AI found no real extractable content across this document. This usually means the source file had equations, diagrams, or text rendered as images rather than selectable text (common with documents exported from Google Docs or written by Gemini), or the document was otherwise unreadable. It needs a manual re-upload with the content as real, selectable text.';
+
+    let isLowQuality = false;
+
     // Save to DB — append on subsequent batches, set on first batch
     if (isFirstBatch) {
+      const finalText = batchExtractions.trim();
+      isLowQuality = isLastBatch && finalText.length < 200;
       const { error } = await sb
         .from('contributions')
         .update({
           raw_extractions: batchExtractions,
-          extraction_status: isLastBatch ? 'complete' : 'in_progress',
+          extraction_status: !isLastBatch ? 'in_progress' : (isLowQuality ? 'failed_low_quality' : 'complete'),
+          extraction_failure_reason: isLowQuality ? LOW_QUALITY_REASON : null,
           updated_at: new Date().toISOString(),
         })
         .eq('id', contributionId);
@@ -177,11 +212,13 @@ Be exhaustive. Every concept that could appear in an exam must be listed. Output
       if (readErr) throw new Error(`DB read failed: ${readErr.message}`);
 
       const appended = (current?.raw_extractions ?? '') + '\n\n' + batchExtractions;
+      isLowQuality = isLastBatch && appended.trim().length < 200;
       const { error: writeErr } = await sb
         .from('contributions')
         .update({
           raw_extractions: appended,
-          extraction_status: isLastBatch ? 'complete' : 'in_progress',
+          extraction_status: !isLastBatch ? 'in_progress' : (isLowQuality ? 'failed_low_quality' : 'complete'),
+          extraction_failure_reason: isLowQuality ? LOW_QUALITY_REASON : null,
           updated_at: new Date().toISOString(),
         })
         .eq('id', contributionId);
@@ -190,7 +227,7 @@ Be exhaustive. Every concept that could appear in an exam must be listed. Output
 
     console.log(
       `[extract-concepts] batch saved — ${batchExtractions.length} chars, ` +
-      `status: ${isLastBatch ? 'complete' : 'in_progress'}`
+      `status: ${!isLastBatch ? 'in_progress' : (isLowQuality ? 'failed_low_quality' : 'complete')}`
     );
 
     return new Response(
@@ -200,6 +237,7 @@ Be exhaustive. Every concept that could appear in an exam must be listed. Output
         nextBatchOffset: batchOffset + batchSize,
         chunksProcessed: batch.length,
         totalChunks,
+        lowQuality: isLastBatch ? isLowQuality : undefined,
       }),
       { headers: { ...cors, 'Content-Type': 'application/json' } }
     );

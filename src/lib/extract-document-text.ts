@@ -11,6 +11,15 @@
 //
 // The safety cap (500,000 chars) only exists to prevent tab memory exhaustion
 // on truly enormous files. No student contribution will hit it.
+//
+// QUALITY DETECTION: documents authored in Google Docs (including Gemini's
+// doc-writing tool) often render equations, diagrams, or whole sections as
+// embedded images rather than real selectable text. mammoth/pdfjs can only
+// extract real text — embedded pictures are invisible to them. A document
+// like that produces a near-empty extraction, which the AI pipeline then
+// has nothing real to work with, and tends to hallucinate a confused
+// response instead of failing cleanly. We detect that pattern here and
+// surface a warning so it gets caught before submission, not after.
 
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -20,30 +29,39 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const SAFETY_CAP = 500_000;
 
+export interface ExtractionResult {
+  text: string | null;
+  /** Set when the extraction strongly suggests real content was rendered as
+   *  images rather than text. Callers should treat this as a hard stop, not
+   *  a soft hint — content the AI can't read produces garbage either way. */
+  warning?: string;
+}
+
 /**
  * Extract the full plain text from a PDF or DOCX File object.
- * Returns null on failure — caller falls back to the user-typed summary.
+ * Returns { text: null } on failure — caller falls back to the user-typed summary.
  */
-export async function extractTextFromFile(file: File): Promise<string | null> {
+export async function extractTextFromFile(file: File): Promise<ExtractionResult> {
   const ext = file.name.split('.').pop()?.toLowerCase();
   try {
     if (ext === 'pdf') return await extractPdf(file);
     if (ext === 'docx' || ext === 'doc') return await extractDocx(file);
-    if (ext === 'txt') return await extractTxt(file);
-    return null;
+    if (ext === 'txt') return { text: await extractTxt(file) };
+    return { text: null };
   } catch (e) {
     console.warn('[extract-document-text] extraction failed:', e);
-    return null;
+    return { text: null };
   }
 }
 
 // ── PDF ───────────────────────────────────────────────────────────────────────
-async function extractPdf(file: File): Promise<string> {
+async function extractPdf(file: File): Promise<ExtractionResult> {
   const arrayBuffer = await file.arrayBuffer();
   const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) }).promise;
 
   const totalPages = pdf.numPages;
   const parts: string[] = [];
+  let charsExtracted = 0;
 
   for (let i = 1; i <= totalPages; i++) {
     const page = await pdf.getPage(i);
@@ -53,7 +71,7 @@ async function extractPdf(file: File): Promise<string> {
       .join(' ')
       .replace(/\s{3,}/g, '\n\n')
       .trim();
-    if (text) parts.push(text);
+    if (text) { parts.push(text); charsExtracted += text.length; }
 
     if (parts.join('\n\n').length >= SAFETY_CAP) {
       parts.push(`\n[Safety cap reached — extracted ${i} of ${totalPages} pages]`);
@@ -61,7 +79,21 @@ async function extractPdf(file: File): Promise<string> {
     }
   }
 
-  return parts.join('\n\n').trim();
+  const text = parts.join('\n\n').trim();
+  const avgCharsPerPage = totalPages > 0 ? charsExtracted / totalPages : 0;
+
+  // A normal page of real notes runs well over a thousand characters of text.
+  // Multi-page PDFs averaging under ~180 chars/page are almost always math,
+  // diagrams, or whole paragraphs rendered as images rather than selectable
+  // text — common when a document is exported from Google Docs or written
+  // by Gemini's doc tool, which can fall back to inserting pictures for
+  // equations and complex layout instead of real characters.
+  let warning: string | undefined;
+  if (totalPages >= 2 && avgCharsPerPage < 180) {
+    warning = `This PDF only has about ${Math.round(avgCharsPerPage)} characters of real readable text per page across ${totalPages} pages. That usually means equations, diagrams, or whole sections were rendered as images rather than selectable text — common with documents exported from Google Docs or written by Gemini. The AI can't read pixels, so it would likely produce a garbled or meaningless study note from this file. Try re-exporting the source document with equations written as plain text/Unicode rather than inserted pictures, or paste the content directly into the summary box below instead.`;
+  }
+
+  return { text, warning };
 }
 
 // ── TXT ───────────────────────────────────────────────────────────────────────
@@ -76,15 +108,31 @@ async function extractTxt(file: File): Promise<string> {
 // and code-like content are preserved in the HTML, which we then convert to
 // a clean plain-text representation that matches the original document's
 // structure rather than just dumping all the words in order.
-async function extractDocx(file: File): Promise<string> {
+async function extractDocx(file: File): Promise<ExtractionResult> {
   const arrayBuffer = await file.arrayBuffer();
 
   // mammoth.convertToHtml preserves structure (tables, headings, lists)
   const result = await mammoth.convertToHtml({ arrayBuffer });
   const html = result.value;
 
+  // mammoth turns embedded pictures into <img> tags with no text content,
+  // and htmlToPlainText() below has no case for "img" so they're silently
+  // dropped. Count them here, before that happens, so we have a signal.
+  const imageCount = (html.match(/<img\b/gi) ?? []).length;
+
   const text = htmlToPlainText(html).trim();
-  return text.length > SAFETY_CAP ? text.slice(0, SAFETY_CAP) + '\n[Safety cap reached]' : text;
+  const capped = text.length > SAFETY_CAP ? text.slice(0, SAFETY_CAP) + '\n[Safety cap reached]' : text;
+
+  // Several embedded images alongside very little real text is almost
+  // always a document where equations, diagrams, or whole sections were
+  // inserted as pictures instead of text — common with Google Docs/Gemini
+  // exports. The AI pipeline can't read pixels.
+  let warning: string | undefined;
+  if (imageCount >= 3 && capped.length < 2000) {
+    warning = `This document has ${imageCount} embedded images and only ${capped.length} characters of real extractable text. That usually means equations, diagrams, or whole sections were inserted as pictures rather than text — common with documents exported from Google Docs or written by Gemini. The AI can't read pixels, so it would likely produce a garbled or meaningless study note from this file. Try re-exporting the source document with equations written as plain text/Unicode rather than inserted pictures, or paste the content directly into the summary box below instead.`;
+  }
+
+  return { text: capped, warning };
 }
 
 // ── HTML → Plain text converter ───────────────────────────────────────────────

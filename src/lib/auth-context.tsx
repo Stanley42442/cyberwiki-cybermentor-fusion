@@ -27,13 +27,19 @@ interface AuthContextType {
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
-const NOTIFICATIONS_KEY = 'cyberwiki-notifications';
 
-function loadNotifications(): Notification[] {
-  try { const s = localStorage.getItem(NOTIFICATIONS_KEY); if (s) return JSON.parse(s); } catch { /**/ }
-  return [];
+function rowToNotification(row: Record<string, unknown>): Notification {
+  return {
+    id: row.id as string,
+    userId: row.user_id as string,
+    type: row.type as Notification['type'],
+    message: row.message as string,
+    contributionId: row.contribution_id as string,
+    read: row.read as boolean,
+    createdAt: row.created_at as string,
+  };
 }
-function saveNotifications(n: Notification[]) { localStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(n)); }
+
 function matToEmail(mat: string) { return `${mat.toLowerCase().replace(/\//g, '')}@student.uniport.edu.ng`; }
 
 function rowToUser(row: Record<string, unknown>): UserProfile {
@@ -102,7 +108,7 @@ function setCachedProfile(p: UserProfile) {
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
-  const [notifications, setNotifications] = useState<Notification[]>(loadNotifications);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
   // Use a generation counter instead of a boolean lock.
   // Each loadProfile call increments it; only the latest call commits its result.
@@ -111,6 +117,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const lastSessionIdRef = useRef<string | null>(null);
   // Track whether allUsers has been fetched (lazy load)
   const allUsersFetchedRef = useRef(false);
+
+  // Fetch notifications for whichever user just got committed. user_id on
+  // the row may be either the auth UUID (admin-targeted notifications) or
+  // the mat_number (student-targeted notifications) — match both, same as
+  // the RLS policy and Header.tsx's existing filter.
+  const fetchNotifications = useCallback(async (profile: UserProfile) => {
+    try {
+      const ids = [profile.id, profile.mat_number].filter(Boolean) as string[];
+      const { data, error } = await supabase
+        .from('notifications')
+        .select('*')
+        .in('user_id', ids)
+        .order('created_at', { ascending: false })
+        .limit(100);
+      if (error) throw error;
+      if (data) setNotifications(data.map(rowToNotification));
+    } catch (e) {
+      log.error('auth', 'fetchNotifications failed', { error: String(e) });
+    }
+  }, []);
 
   // Fetch and set user profile — never throws, never hangs
   const loadProfile = useCallback(async (
@@ -126,6 +152,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (profileGenRef.current === myGen) {
         setUser(profile);
         setCachedProfile(profile);
+        fetchNotifications(profile);
       }
     };
 
@@ -210,9 +237,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         created_at: new Date().toISOString(),
       });
     }
-  }, []);
-
-  // Lazy loader — only fetches all profiles when a page actually calls it.
+  }, [fetchNotifications]);
   // Deduplicates: once fetched, won't re-fetch unless force=true.
   const fetchAllUsers = useCallback(async (force = false) => {
     if (allUsersFetchedRef.current && !force) return;
@@ -264,7 +289,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // No session — stop loading and clear user
         setLoading(false);
         lastSessionIdRef.current = null;
-        if (event === 'SIGNED_OUT') setUser(null);
+        if (event === 'SIGNED_OUT') { setUser(null); setNotifications([]); }
         // INITIAL_SESSION with no user = not logged in
         if (event === 'INITIAL_SESSION') setUser(null);
       }
@@ -272,8 +297,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     return () => { mounted = false; subscription.unsubscribe(); };
   }, [loadProfile]);
-
-  useEffect(() => { saveNotifications(notifications); }, [notifications]);
 
   // login() ONLY does signInWithPassword — no blocking profile fetch
   // onAuthStateChange above handles the profile in background
@@ -351,7 +374,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { needsVerification: !data.session };
   };
 
-  const logout = async () => { await supabase.auth.signOut(); setUser(null); };
+  const logout = async () => { await supabase.auth.signOut(); setUser(null); setNotifications([]); };
 
   const updateProfileInDB = useCallback(async (userId: string, updates: Record<string, unknown>) => {
     try {
@@ -373,10 +396,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (t) updateProfileInDB(t.id, stats as Record<string, unknown>);
   };
 
-  const unreadCount = notifications.filter(n => n.userId === user?.id && !n.read).length;
-  const markNotificationRead = (id: string) => setNotifications(p => p.map(n => n.id === id ? { ...n, read: true } : n));
-  const addNotification = (n: Omit<Notification, 'id' | 'createdAt'>) =>
-    setNotifications(p => [{ ...n, id: crypto.randomUUID(), createdAt: new Date().toISOString() }, ...p]);
+  // Matches Header.tsx's existing filter — a row's user_id may be either
+  // the auth UUID or the mat_number, depending on which call site created it.
+  const unreadCount = notifications.filter(n => (n.userId === user?.id || n.userId === user?.mat_number) && !n.read).length;
+
+  const markNotificationRead = (id: string) => {
+    setNotifications(p => p.map(n => n.id === id ? { ...n, read: true } : n));
+    supabase.from('notifications').update({ read: true }).eq('id', id)
+      .then(({ error }) => { if (error) log.error('auth', 'markNotificationRead failed', { error: error.message }); });
+  };
+
+  const addNotification = (n: Omit<Notification, 'id' | 'createdAt'>) => {
+    // Only reflect it in this session's own local state when it's actually
+    // for the signed-in user — e.g. notifyAdmins() targeting OTHER admins
+    // should never show up in the submitting student's own notification list.
+    const isForMe = !!user && (n.userId === user.id || n.userId === user.mat_number);
+    if (isForMe) {
+      setNotifications(p => [{ ...n, id: crypto.randomUUID(), createdAt: new Date().toISOString() }, ...p]);
+    }
+    // Persist regardless of who it's for — this is what actually lets the
+    // real recipient see it next time their own session fetches notifications.
+    supabase.from('notifications').insert({
+      user_id: n.userId,
+      type: n.type,
+      message: n.message,
+      contribution_id: n.contributionId || null,
+      read: n.read,
+    }).then(({ error }) => { if (error) log.error('auth', 'addNotification insert failed', { error: error.message }); });
+  };
 
   return (
     <AuthContext.Provider value={{
