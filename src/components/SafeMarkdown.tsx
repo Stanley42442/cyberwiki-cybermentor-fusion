@@ -13,32 +13,75 @@
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
 import type { Components } from 'react-markdown';
 
-// ── LaTeX math → Unicode preprocessor ────────────────────────────────────────
-const LATEX_MAP: [RegExp, string][] = [
-  [/\$\\rightarrow\$/g,'→'],[/\$\\leftarrow\$/g,'←'],[/\$\\leftrightarrow\$/g,'↔'],
-  [/\$\\Rightarrow\$/g,'⇒'],[/\$\\Leftarrow\$/g,'⇐'],[/\$\\Leftrightarrow\$/g,'⇔'],
-  [/\$\\to\$/g,'→'],[/\$\\gets\$/g,'←'],
-  [/\$\\leq\$/g,'≤'],[/\$\\geq\$/g,'≥'],[/\$\\neq\$/g,'≠'],
-  [/\$\\approx\$/g,'≈'],[/\$\\equiv\$/g,'≡'],
-  [/\$\\in\$/g,'∈'],[/\$\\notin\$/g,'∉'],[/\$\\subset\$/g,'⊂'],
-  [/\$\\subseteq\$/g,'⊆'],[/\$\\supset\$/g,'⊃'],
-  [/\$\\times\$/g,'×'],[/\$\\div\$/g,'÷'],[/\$\\pm\$/g,'±'],
-  [/\$\\cup\$/g,'∪'],[/\$\\cap\$/g,'∩'],[/\$\\sum\$/g,'∑'],[/\$\\prod\$/g,'∏'],
-  [/\$\\alpha\$/g,'α'],[/\$\\beta\$/g,'β'],[/\$\\gamma\$/g,'γ'],
-  [/\$\\delta\$/g,'δ'],[/\$\\sigma\$/g,'σ'],[/\$\\pi\$/g,'π'],
-  [/\$\\mu\$/g,'μ'],[/\$\\lambda\$/g,'λ'],[/\$\\theta\$/g,'θ'],[/\$\\omega\$/g,'ω'],
-  [/\$\\infty\$/g,'∞'],[/\$\\forall\$/g,'∀'],[/\$\\exists\$/g,'∃'],
-  [/\$\\therefore\$/g,'∴'],[/\$\\because\$/g,'∵'],
-  [/\$\\ldots\$/g,'…'],[/\$\\cdots\$/g,'⋯'],
-];
-function preprocessLatex(text: string): string {
-  let out = text;
-  for (const [p, r] of LATEX_MAP) out = out.replace(p, r);
-  out = out.replace(/\$([^$\n]{1,80})\$/g, (_m, i: string) => i.replace(/\\/g, ''));
-  out = out.replace(/\\\(([^)]{1,80})\\\)/g, (_m, i: string) => i.replace(/\\/g, ''));
-  return out;
+// ── LaTeX math rendering ──────────────────────────────────────────────────────
+// Real KaTeX rendering via remark-math + rehype-katex inside ReactMarkdown
+// (wired into the `<ReactMarkdown>` call below). This replaces the previous
+// approach, which stripped backslashes from $...$ content and only mapped a
+// hardcoded list of ~30 symbols to Unicode — e.g. $\frac{1}{2}$ rendered as
+// the literal text "frac{1}{2}" instead of a fraction. KaTeX understands the
+// full LaTeX command set (\frac, \sum, \int, \sqrt, subscripts/superscripts,
+// matrices, Greek letters, etc.), not just a fixed lookup table.
+//
+// renderKatex() below is only used for inline math INSIDE CalloutCard bodies
+// (which render through renderInline(), not ReactMarkdown, since callout
+// bodies are custom JSX, not markdown trees). Regular text segments get
+// math via the ReactMarkdown remarkMath/rehypeKatex pipeline instead.
+function renderKatex(latex: string, displayMode: boolean): string {
+  try {
+    return katex.renderToString(latex.trim(), {
+      displayMode,
+      throwOnError: false,
+      output: 'html',
+      trust: false,
+    });
+  } catch {
+    return `<code>${latex}</code>`;
+  }
+}
+
+// Splits text into alternating plain-text / math segments so callout bodies
+// (which use renderInline, not ReactMarkdown) can render real KaTeX too.
+// Display math ($$...$$) is matched first so it isn't swallowed by the
+// inline ($...$) pattern.
+type MathSegment =
+  | { kind: 'text'; content: string }
+  | { kind: 'math'; content: string; display: boolean };
+
+function splitMath(text: string): MathSegment[] {
+  if (!text.includes('$')) return [{ kind: 'text', content: text }];
+
+  const matches: { index: number; end: number; display: boolean; content: string }[] = [];
+
+  const displayPattern = /\$\$([\s\S]+?)\$\$/g;
+  let m: RegExpExecArray | null;
+  while ((m = displayPattern.exec(text)) !== null) {
+    matches.push({ index: m.index, end: m.index + m[0].length, display: true, content: m[1] });
+  }
+
+  const inlinePattern = /\$([^$\n]+?)\$/g;
+  while ((m = inlinePattern.exec(text)) !== null) {
+    const overlaps = matches.some(d => m!.index >= d.index && m!.index < d.end);
+    if (!overlaps) matches.push({ index: m.index, end: m.index + m[0].length, display: false, content: m[1] });
+  }
+
+  matches.sort((a, b) => a.index - b.index);
+
+  const segments: MathSegment[] = [];
+  let last = 0;
+  for (const match of matches) {
+    if (match.index > last) segments.push({ kind: 'text', content: text.slice(last, match.index) });
+    segments.push({ kind: 'math', content: match.content, display: match.display });
+    last = match.end;
+  }
+  if (last < text.length) segments.push({ kind: 'text', content: text.slice(last) });
+
+  return segments;
 }
 
 // ── Callout type catalogue ────────────────────────────────────────────────────
@@ -83,9 +126,9 @@ const CALLOUT_STYLES: Record<string, CalloutStyle> = {
 };
 
 // ── Inline markdown renderer ──────────────────────────────────────────────────
-// Used inside CalloutCard bodies so **bold** and *italic* render correctly
-// without spinning up a full ReactMarkdown instance per paragraph.
-function renderInline(text: string): React.ReactNode {
+// Used inside CalloutCard bodies so **bold**, *italic*, and $math$ render
+// correctly without spinning up a full ReactMarkdown instance per paragraph.
+function renderBoldItalic(text: string): React.ReactNode {
   const boldParts = text.split(/(\*\*[^*]+\*\*)/);
   return (
     <>
@@ -103,6 +146,26 @@ function renderInline(text: string): React.ReactNode {
             )}
           </React.Fragment>
         );
+      })}
+    </>
+  );
+}
+
+function renderInline(text: string): React.ReactNode {
+  const mathSegments = splitMath(text);
+  return (
+    <>
+      {mathSegments.map((seg, i) => {
+        if (seg.kind === 'math') {
+          return (
+            <span
+              key={i}
+              className={seg.display ? 'block my-2 overflow-x-auto' : 'inline'}
+              dangerouslySetInnerHTML={{ __html: renderKatex(seg.content, seg.display) }}
+            />
+          );
+        }
+        return <React.Fragment key={i}>{renderBoldItalic(seg.content)}</React.Fragment>;
       })}
     </>
   );
@@ -510,7 +573,7 @@ interface Props { content: string; className?: string }
 export default function SafeMarkdown({ content, className = '' }: Props) {
   if (content.startsWith('[SESSION SUMMARY')) return null;
 
-  const segments = segmentContent(preprocessLatex(content));
+  const segments = segmentContent(content);
 
   return (
     <div className={`prose-sm max-w-none ${className}`}>
@@ -519,7 +582,12 @@ export default function SafeMarkdown({ content, className = '' }: Props) {
           return <CalloutCard key={idx} type={seg.calloutType} body={seg.body} />;
         }
         return (
-          <ReactMarkdown key={idx} remarkPlugins={[remarkGfm]} components={mdComponents}>
+          <ReactMarkdown
+            key={idx}
+            remarkPlugins={[remarkGfm, remarkMath]}
+            rehypePlugins={[rehypeKatex]}
+            components={mdComponents}
+          >
             {seg.content}
           </ReactMarkdown>
         );
