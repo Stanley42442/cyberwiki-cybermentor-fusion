@@ -21,6 +21,15 @@
 -- table keeps that exact existing convention (TEXT, not a UUID FK)
 -- rather than redesigning notification targeting as part of this fix.
 -- The RLS policy below checks both forms against the requesting user.
+--
+-- NOTE ON contribution_id (2026-06-17 fix): the live contributions.id
+-- column is TEXT, not UUID — confirmed via information_schema against
+-- the actual remote database, despite migration files elsewhere
+-- declaring it UUID. The original version of this migration assumed
+-- UUID and failed with SQLSTATE 42804 (incompatible FK types) before
+-- this table was ever created. contribution_id is now TEXT to match
+-- reality. If contributions.id is ever migrated to UUID, this FK
+-- should be revisited at the same time.
 -- ============================================================
 
 CREATE TABLE IF NOT EXISTS public.notifications (
@@ -28,7 +37,7 @@ CREATE TABLE IF NOT EXISTS public.notifications (
   user_id         TEXT NOT NULL,
   type            TEXT NOT NULL,
   message         TEXT NOT NULL,
-  contribution_id UUID REFERENCES public.contributions(id) ON DELETE CASCADE,
+  contribution_id TEXT REFERENCES public.contributions(id) ON DELETE CASCADE,
   read            BOOLEAN NOT NULL DEFAULT false,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
