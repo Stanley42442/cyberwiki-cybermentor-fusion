@@ -10,6 +10,7 @@ import {
   useTransform,
   useSpring,
   useMotionValue,
+  useMotionTemplate,
   useInView,
 } from "framer-motion";
 import { useRef, useEffect, useState, useCallback } from "react";
@@ -46,6 +47,12 @@ function TiltCard({ children, className = "" }: { children: React.ReactNode; cla
   const rotateY = useSpring(useTransform(x, [-0.5, 0.5], [-7, 7]), { stiffness: 280, damping: 28 });
   const glowX = useTransform(x, [-0.5, 0.5], ["0%", "100%"]);
   const glowY = useTransform(y, [-0.5, 0.5], ["0%", "100%"]);
+  // glowX/glowY are MotionValues — interpolating them directly into a plain
+  // template string (`...${glowX}...`) only stringifies the object once at
+  // render time and never updates, and was producing an invalid `background`
+  // value in some browsers. useMotionTemplate is the framer-motion-aware way
+  // to build a CSS string from live motion values.
+  const glowBackground = useMotionTemplate`radial-gradient(circle at ${glowX} ${glowY}, hsl(192 100% 50% / 0.08) 0%, transparent 60%)`;
 
   const onMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -66,7 +73,7 @@ function TiltCard({ children, className = "" }: { children: React.ReactNode; cla
       <motion.div
         className="pointer-events-none absolute inset-0 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity"
         style={{
-          background: `radial-gradient(circle at ${glowX} ${glowY}, hsl(192 100% 50% / 0.08) 0%, transparent 60%)`,
+          background: glowBackground,
         }}
       />
       {children}
@@ -230,7 +237,7 @@ const Index = () => {
             </Link>
             <Link
               to="/tutor"
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl border border-primary/40 bg-primary/8 text-primary font-semibold text-sm hover:bg-primary/15 transition-all duration-200 hover:scale-105 min-h-[48px]"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl border border-primary/50 bg-card/85 backdrop-blur-sm text-primary font-semibold text-sm shadow-sm hover:bg-card hover:border-primary/70 transition-all duration-200 hover:scale-105 min-h-[48px]"
             >
               <Brain className="h-4 w-4" /> Try AI Tutor
             </Link>
