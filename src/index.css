@@ -680,12 +680,41 @@ html.light .md-h-chapter {
   }
 }
 
-/* ── Hide scrollbars globally while preserving scroll functionality ───── */
+/* ── Custom scrollbar ────────────────────────────────────────────────────── */
+/* Firefox */
 * {
-  -ms-overflow-style: none;  /* IE / Edge */
-  scrollbar-width: none;     /* Firefox */
+  scrollbar-width: thin;
+  scrollbar-color: hsl(192 100% 50% / 0.25) transparent;
 }
+
+/* Chrome / Safari / Edge */
 *::-webkit-scrollbar {
-  display: none;             /* Chrome / Safari / Opera */
+  width: 4px;
+  height: 4px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: hsl(192 100% 50% / 0.22);
+  border-radius: 999px;
+  transition: background 0.2s;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: hsl(192 100% 50% / 0.55);
+}
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Light mode adjusts to the teal primary */
+.light * {
+  scrollbar-color: hsl(192 90% 38% / 0.3) transparent;
+}
+.light *::-webkit-scrollbar-thumb {
+  background: hsl(192 90% 38% / 0.25);
+}
+.light *::-webkit-scrollbar-thumb:hover {
+  background: hsl(192 90% 38% / 0.55);
 }
 
