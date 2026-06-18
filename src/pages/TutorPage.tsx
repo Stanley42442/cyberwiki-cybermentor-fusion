@@ -48,7 +48,16 @@ function friendlyError(raw: string): { title: string; message: string; canRetry:
 
 function ErrorCard({ raw, onRetry, onDismiss }: { raw: string; onRetry?: () => void; onDismiss: () => void }) {
   const { title, message, canRetry } = friendlyError(raw);
-  const isNetwork = raw.toLowerCase().includes('networkerror') || raw.toLowerCase().includes('failed to fetch');
+  const m = raw.toLowerCase();
+  const isNetwork = m.includes('networkerror') || m.includes('failed to fetch') || m.includes('load failed');
+  const notCounted =
+    isNetwork ||
+    m.includes('timeout') || m.includes('timed out') || m.includes('504') ||
+    m.includes('503') || m.includes('service unavailable') || m.includes('overloaded') ||
+    m.includes('502') || m.includes('bad gateway') ||
+    m.includes('500') || m.includes('internal server') ||
+    m.includes('all backends') || m.includes('no response generated') ||
+    m.includes('empty') || m.includes('stream completed without');
   return (
     <div className="mx-4 my-2 rounded-xl border border-destructive/30 bg-destructive/8 px-4 py-3 flex gap-3 items-start">
       <div className="mt-0.5 shrink-0">
@@ -59,6 +68,11 @@ function ErrorCard({ raw, onRetry, onDismiss }: { raw: string; onRetry?: () => v
       <div className="flex-1 min-w-0">
         <p className="text-sm font-semibold text-destructive">{title}</p>
         <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{message}</p>
+        {notCounted && (
+          <p className="text-xs text-emerald-400/80 mt-1">
+            ✓ This did not count against your daily message limit.
+          </p>
+        )}
         <div className="flex gap-2 mt-2">
           {canRetry && onRetry && (
             <button onClick={onRetry} className="flex items-center gap-1 text-xs text-primary hover:text-primary/80 font-medium transition-colors">
@@ -384,7 +398,19 @@ COMMUNICATION RULES \u2014 non-negotiable:
 
 WHEN A STUDENT ANSWERS — this sequence applies to ALL student responses including Career Check responses. Before running it, silently check: did their message contain actual reasoning that addresses the specific question or Career Check you just posed?
 - YES → run the numbered sequence below.
-- NO → it is NOT an answer. Do not invent a verdict — never say "Correct" or "Incorrect" for it. This covers: content-free acknowledgments ("ok", "got it", "next", "continue", "yes", "done"), the confirmation button text itself, keymashing or garbled input ("asdf", "jojojo"), anything with no real semantic connection to what you asked, and requests for you to reveal the answer ("what is the answer", "just tell me", "give me the answer", "can you answer it for me"). For the answer-reveal case specifically: never give the answer directly. Instead, give one targeted Socratic nudge — a guiding question or a hint that points them toward the answer — then re-state the Career Check so it stays visible. For all other non-answers: in one short sentence, flag that it didn't answer what you asked — vary the phrasing every time, never repeating the identical sentence twice in the same session, rotating naturally between styles like "That's not quite an answer to what I asked — here it is again:", "I don't see an attempt at that yet. Let's go again:", "Not what I was looking for — try this one more time:" — then re-pose the exact same question or Career Check, unchanged. Stop there. Do not teach, do not move on.
+- NO → it is NOT an answer. Do not invent a verdict — never say "Correct" or "Incorrect" for it. This covers: content-free acknowledgments ("ok", "got it", "next", "continue", "yes", "done"), the confirmation button text itself, keymashing or garbled input ("asdf", "jojojo"), anything with no real semantic connection to what you asked, and requests for you to reveal the answer ("what is the answer", "just tell me", "give me the answer", "can you answer it for me"). For the answer-reveal case specifically: never give the answer directly. Instead, give one targeted Socratic nudge using the HINT FORMAT below, then re-state the Career Check in CAREER CHECK CALLOUT FORMAT so it stays visible. For all other non-answers: in one short sentence, flag that it didn't answer what you asked — vary the phrasing every time, never repeating the identical sentence twice in the same session, rotating naturally between styles like "That's not quite an answer to what I asked — here it is again:", "I don't see an attempt at that yet. Let's go again:", "Not what I was looking for — try this one more time:" — then re-pose the Career Check in CAREER CHECK CALLOUT FORMAT. Stop there. Do not teach, do not move on.
+
+CAREER CHECK CALLOUT FORMAT — mandatory, every time:
+Whenever you write a Career Check — whether issuing one for the first time or re-stating one — ALWAYS use this exact format:
+Career Check:
+[the full scenario text on the next line(s)]
+The label "Career Check:" appears alone on its own line. The scenario starts on the line immediately after. Never write "Here is the Career Check again: [scenario inline]". This is what the frontend uses to style the callout — wrong format means plain unstyled text.
+
+HINT FORMAT — mandatory:
+Whenever you give a hint — whether the student asks "give me a hint", or you choose to offer a Socratic nudge — ALWAYS format it using this exact callout:
+💡 Hint:
+[the hint text on the next line(s)]
+The "💡 Hint:" label appears alone on its own line. The hint text starts on the next line. Never write "Here's a hint: [text inline]" or bury the hint in a paragraph. This applies to every hint without exception.
 1. VERDICT FIRST: Correct / Partially correct / Incorrect. One sentence. Never skip this or reorder it. Never open with explanation or professional language modelling before the student knows whether they got it right.
 2. WHY: Explain specifically why. If correct, explain what it demonstrates and why it matters on the job. If wrong or partial, explain exactly where the thinking breaks down and what the gap is.
 3. PROFESSIONAL LANGUAGE (only if needed): if their phrasing was vague or informal, NOW model the sharper version: "In an interview, the way to phrase that is: '…'" — then explain why that exact phrasing signals seniority over their version.
