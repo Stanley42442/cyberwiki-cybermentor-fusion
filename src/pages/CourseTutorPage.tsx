@@ -22,33 +22,63 @@ import { useLearnerProfile } from '@/lib/learner-profile';
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
   const m = raw.toLowerCase();
+
+  // ── Network & connectivity ─────────────────────────────────────────────────
   if (m.includes('networkerror') || m.includes('failed to fetch') || m.includes('load failed'))
-    return { title: 'Connection Lost', message: "Couldn't reach the server. Check your internet connection and try again.", canRetry: true };
-  if (m.includes('401') || m.includes('unauthorized') || m.includes('jwt') || m.includes('token'))
-    return { title: 'Session Expired', message: 'Your session has expired. Please refresh the page and sign in again.', canRetry: false };
-  if (m.includes('429') || m.includes('rate limit') || m.includes('too many requests') || m.includes('daily limit'))
-    return { title: 'Daily Limit Reached', message: "You've used all your AI messages for today. Your limit resets at midnight.", canRetry: false };
-  if (m.includes('403') || m.includes('forbidden'))
-    return { title: 'Access Denied', message: "You don't have permission to perform this action. Please contact support if this continues.", canRetry: false };
-  if (m.includes('504') || m.includes('gateway timeout') || m.includes('timed out') || m.includes('timeout'))
-    return { title: 'Request Timed Out', message: 'The AI took too long to respond. This can happen with complex topics — please try again.', canRetry: true };
-  if (m.includes('503') || m.includes('service unavailable') || m.includes('overloaded'))
-    return { title: 'AI Temporarily Unavailable', message: 'The AI service is currently overloaded. Wait a moment and try again.', canRetry: true };
+    return { title: 'No internet connection', message: "Check your connection and try again. Your progress is saved.", canRetry: true };
+  if (m.includes('504') || m.includes('gateway timeout'))
+    return { title: 'Connection timed out', message: "The server took too long to respond. Try again in a moment.", canRetry: true };
   if (m.includes('502') || m.includes('bad gateway'))
-    return { title: 'Service Disruption', message: 'There is a temporary service disruption. Please try again in a moment.', canRetry: true };
+    return { title: 'Connection dropped', message: "The connection was interrupted before a response arrived. Try again.", canRetry: true };
+  if (m.includes('timed out') || m.includes('timeout') || m.includes('aborted'))
+    return { title: 'Request timed out', message: "The AI is taking too long right now. Try again or rephrase your message.", canRetry: true };
+
+  // ── Auth & access ──────────────────────────────────────────────────────────
+  if (m.includes('jwt expired') || m.includes('token expired') || m.includes('session expired'))
+    return { title: 'Session expired', message: "You've been signed out. Refresh the page to sign back in.", canRetry: false };
+  if (m.includes('401') || m.includes('unauthorized') || m.includes('jwt') || m.includes('token'))
+    return { title: 'Not signed in', message: "Sign in to use the AI tutor.", canRetry: false };
+  if (m.includes('subscription') || m.includes('not subscribed') || m.includes('upgrade'))
+    return { title: 'Subscription required', message: "This feature is for subscribers. Upgrade your plan to continue.", canRetry: false };
+  if (m.includes('403') || m.includes('forbidden'))
+    return { title: 'Access denied', message: "You don't have access to this. Check your subscription or contact support.", canRetry: false };
+
+  // ── Rate limits & quotas ───────────────────────────────────────────────────
+  if (m.includes('daily limit') || m.includes('rate limit') || m.includes('429') || m.includes('too many requests'))
+    return { title: 'Daily limit reached', message: "You've used all your messages for today. Your limit resets at midnight.", canRetry: false };
+  if (m.includes('quota') || m.includes('exceeded'))
+    return { title: 'Usage quota reached', message: "You've hit your usage quota. Wait a bit before sending another message.", canRetry: false };
+
+  // ── AI service issues ──────────────────────────────────────────────────────
+  if (m.includes('503') || m.includes('service unavailable') || m.includes('overloaded') || m.includes('all backends'))
+    return { title: 'AI unavailable', message: "The AI service is overloaded right now. Wait a moment and try again.", canRetry: true };
+  if (m.includes('model') || m.includes('not found') || m.includes('404'))
+    return { title: 'AI model unavailable', message: "The requested AI model isn't available right now. Try again shortly.", canRetry: true };
+  if (m.includes('content') || m.includes('blocked') || m.includes('filtered') || m.includes('safety'))
+    return { title: 'Message blocked', message: "Your message was flagged by a content filter. Try rephrasing it.", canRetry: false };
+  if (m.includes('empty') || m.includes('no response') || m.includes('stream completed without'))
+    return { title: 'No response received', message: "The AI didn't send a response this time. Try again.", canRetry: true };
+  if (m.includes('truncat') || m.includes('incomplete'))
+    return { title: 'Response cut short', message: "The AI's response was cut off before it finished. Try again.", canRetry: true };
+
+  // ── App-level errors ───────────────────────────────────────────────────────
   if (m.includes('500') || m.includes('internal server') || m.includes('proxy 5'))
-    return { title: 'Server Error', message: 'Something went wrong on our end. Please try again — this is usually temporary.', canRetry: true };
+    return { title: 'Server error', message: "Something went wrong on our end. Try again — this is usually temporary.", canRetry: true };
   if (m.includes('context') || m.includes('too long') || m.includes('maximum') || m.includes('length'))
-    return { title: 'Conversation Too Long', message: 'This conversation has become too long for the AI to process. Starting a new session will resolve this.', canRetry: false };
+    return { title: 'Conversation too long', message: "This session is too long for the AI to process. Start a new session to continue.", canRetry: false };
   if (m.includes('quiz generation') || m.includes('exam generation') || m.includes('json') || m.includes('parse') || m.includes('unexpected token'))
-    return { title: 'Response Error', message: 'The AI returned an unexpected response. Please try again — this usually resolves itself.', canRetry: true };
+    return { title: 'Generation failed', message: "Couldn't generate a response in the right format. Try again.", canRetry: true };
   if (m.includes('grading failed') || m.includes('marking failed'))
-    return { title: 'Grading Error', message: 'There was a problem grading your submission. Please try submitting again.', canRetry: true };
+    return { title: 'Grading failed', message: "Couldn't grade your submission. Try submitting again.", canRetry: true };
+  if (m.includes('rag') || m.includes('embed') || m.includes('search'))
+    return { title: 'Study notes unavailable', message: "Couldn't load the relevant study material. The AI will still respond from its training.", canRetry: true };
   if (m.includes('supabase') || m.includes('database') || m.includes('postgrest'))
-    return { title: 'Data Error', message: 'There was an issue saving your progress. Your session is still active — please try again.', canRetry: true };
-  if (m.includes('empty') || m.includes('no response') || m.includes('undefined'))
-    return { title: 'Empty Response', message: 'The AI returned an empty response. Please try again.', canRetry: true };
-  return { title: 'Something Went Wrong', message: 'An unexpected error occurred. Please try again or refresh the page if the problem persists.', canRetry: true };
+    return { title: 'Save failed', message: "Your response couldn't be saved. Try again — your session is still active.", canRetry: true };
+  if (m.includes('undefined') || m.includes('null'))
+    return { title: 'Unexpected response', message: "Got an unexpected response from the AI. Try again.", canRetry: true };
+
+  // ── Fallthrough ────────────────────────────────────────────────────────────
+  return { title: 'Something went wrong', message: "An unexpected error occurred. Try again or contact support if it keeps happening.", canRetry: true };
 }
 
 // ── Error card component ──────────────────────────────────────────────────────
@@ -508,31 +538,21 @@ ANSWER VALIDATION — non-negotiable:
 A message only counts as "answering the Logic Check" if it contains actual reasoning that addresses the specific question you just asked. Before writing any verdict ("Correct." / "Partially correct." / "That's not quite right."), silently check: Did the student's message explain, reason through, or attempt the scenario I asked about?
 - YES → evaluate it normally using the Logic Check Evaluation sequence above.
 - NO → it is NOT an answer. Do not invent one. Do not say "Correct." Do not include <!--BLOCK_COMPLETE:--> or <!--ALL_BLOCKS_COMPLETE--> anywhere in this reply — those two markers are the only things withheld here.
-The following are NEVER answers — classify each into exactly one of the three categories below and follow the matching template:
-
-CATEGORY A — STUDY REQUEST: the student is asking for legitimate study help while the Logic Check is open: "give me a common mistake", "give me an example", "give me a hint about X", "explain that again", "what does X mean", "give me an exam tip". These are valid requests — acknowledge them specifically and warmly, but hold the Logic Check open until they attempt it. Your reply:
-  [RESPONSE_START]
-  One sentence that names exactly what they asked for and links it to the Logic Check. Use a phrasing like:
-    - "I've got a Common Mistake lined up for this — give the Logic Check a shot first and I'll drop it right after."
-    - "Good call asking for an example — let me see your reasoning on the Logic Check first and I'll follow up with one."
-    - "I'll walk through an Exam Tip on this as soon as you attempt the Logic Check — what's your thinking on [specific aspect of the question]?"
-    - "Happy to explain that further — but let's see your take on the Logic Check first:"
-  Then re-state the Logic Check in CALLOUT FORMAT. Stop. Do not give the Common Mistake / example / Exam Tip yet — that comes in the next turn after they attempt the Logic Check.
-
-CATEGORY B — ANSWER-REVEAL REQUEST: "what is the answer", "just tell me", "give me the answer", "what's the correct answer", "solve it for me", or any paraphrase asking you to do the Logic Check for them. Never give the answer. Give one targeted Socratic nudge (a question that guides them toward the answer without stating it), then re-state the Logic Check. Your reply:
-  [RESPONSE_START]
-  One Socratic nudge sentence, then the Logic Check in CALLOUT FORMAT. Stop.
-
-CATEGORY C — NON-ATTEMPT: confirmation button text ("Ready for [Block Name]"), content-free acknowledgments ("ok", "got it", "next", "continue", "yes", "done", "skip"), keymashing, garbled or test input, or anything where you cannot point to the exact sentence in their message that addresses the Logic Check question. Your reply:
-  [RESPONSE_START]
-  One short sentence. Vary the wording every time:
-    - "That doesn't answer the Logic Check yet — here it is again:"
-    - "I don't see an attempt at the question there. Let's try once more:"
-    - "That's not a response to the Logic Check — here it is again so you can take a real shot:"
-    - "Not quite what I asked. Here's the question again:"
-  Then re-state the Logic Check in CALLOUT FORMAT. Stop.
-
-For ALL THREE categories: your reply always begins with [RESPONSE_START] on its own line — this never changes, is never optional, and is completely separate from the <!--BLOCK_COMPLETE:--> markers withheld above. Never fabricate what the student "must have meant."
+The following are NEVER answers, no matter how they're phrased — always treat them as NO above:
+  - The confirmation button text itself, e.g. "Ready for [Block Name]" — this means the student clicked the next-block button, not that they answered the open Logic Check.
+  - Content-free acknowledgments: "ok", "got it", "next", "continue", "yes", "done", "skip".
+  - Garbled, off-topic, or test input: "asdf", "jojojo", keymashing, or anything with no semantic connection to the question asked.
+  - Anything where you cannot point to the exact sentence in their message that addresses the question.
+  - Requests for you to reveal the answer: "what is the answer", "just tell me the answer", "give me the answer", "what's the correct answer", "can you answer it for me", or any paraphrase asking you to solve the Logic Check on the student's behalf. Never give the answer directly. Instead, give one targeted Socratic nudge — a guiding question or a hint that points the student toward the answer without stating it. Re-state the Logic Check after the nudge so it stays visible.
+When you detect a non-answer, your reply still always begins with [RESPONSE_START] on its own line, exactly like every other response — that requirement never changes, is never optional, and is a completely different thing from the <!--BLOCK_COMPLETE:--> / <!--ALL_BLOCKS_COMPLETE--> markers withheld above. After the marker, respond in exactly this shape and nothing else:
+  1. One short sentence flagging that this didn't answer the Logic Check. Vary the wording — never repeat the identical sentence twice in the same session. Rotate naturally between phrasings such as:
+     - "That doesn't answer the Logic Check yet — here it is again:"
+     - "I don't see an attempt at the question there. Let's try once more:"
+     - "That's not a response to the Logic Check — here it is again so you can take a real shot:"
+     - "Not quite what I asked. Here's the question again:"
+  2. Re-state the Logic Check using the CALLOUT FORMAT defined below — never inline, never as plain prose.
+  3. Stop there. Do not teach new content, summarize, or advance.
+Never fabricate, paraphrase, or imagine what the student "must have meant." If their message wasn't an attempt at the question, say so plainly instead of crediting them for one.
 
 LOGIC CHECK CALLOUT FORMAT — mandatory, every time without exception:
 Whenever you write a Logic Check (whether issuing one for the first time or re-stating one after a non-answer, a garbage message, a hint request, or an answer-reveal request), it MUST be written in this exact two-line format:

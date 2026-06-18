@@ -17,33 +17,61 @@ import UsageLimitModal from '@/components/UsageLimitModal';
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
   const m = raw.toLowerCase();
+
+  // ── Network & connectivity ─────────────────────────────────────────────────
   if (m.includes('networkerror') || m.includes('failed to fetch') || m.includes('load failed'))
-    return { title: 'Connection Lost', message: "Couldn't reach the server. Check your internet connection and try again.", canRetry: true };
-  if (m.includes('401') || m.includes('unauthorized') || m.includes('jwt') || m.includes('token'))
-    return { title: 'Session Expired', message: 'Your session has expired. Please refresh the page and sign in again.', canRetry: false };
-  if (m.includes('429') || m.includes('rate limit') || m.includes('too many requests') || m.includes('daily limit'))
-    return { title: 'Daily Limit Reached', message: "You've used all your AI messages for today. Your limit resets at midnight.", canRetry: false };
-  if (m.includes('403') || m.includes('forbidden'))
-    return { title: 'Access Denied', message: "You don't have permission to perform this action. Please contact support if this continues.", canRetry: false };
-  if (m.includes('504') || m.includes('gateway timeout') || m.includes('timed out') || m.includes('timeout'))
-    return { title: 'Request Timed Out', message: 'The AI took too long to respond. This can happen with complex topics — please try again.', canRetry: true };
-  if (m.includes('503') || m.includes('service unavailable') || m.includes('overloaded'))
-    return { title: 'AI Temporarily Unavailable', message: 'The AI service is currently overloaded. Wait a moment and try again.', canRetry: true };
+    return { title: 'No internet connection', message: "Check your connection and try again. Your progress is saved.", canRetry: true };
+  if (m.includes('504') || m.includes('gateway timeout'))
+    return { title: 'Connection timed out', message: "The server took too long to respond. Try again in a moment.", canRetry: true };
   if (m.includes('502') || m.includes('bad gateway'))
-    return { title: 'Service Disruption', message: 'There is a temporary service disruption. Please try again in a moment.', canRetry: true };
+    return { title: 'Connection dropped', message: "The connection was interrupted before a response arrived. Try again.", canRetry: true };
+  if (m.includes('timed out') || m.includes('timeout') || m.includes('aborted'))
+    return { title: 'Request timed out', message: "The AI is taking too long right now. Try again or rephrase your message.", canRetry: true };
+
+  // ── Auth & access ──────────────────────────────────────────────────────────
+  if (m.includes('jwt expired') || m.includes('token expired') || m.includes('session expired'))
+    return { title: 'Session expired', message: "You've been signed out. Refresh the page to sign back in.", canRetry: false };
+  if (m.includes('401') || m.includes('unauthorized') || m.includes('jwt') || m.includes('token'))
+    return { title: 'Not signed in', message: "Sign in to use the AI tutor.", canRetry: false };
+  if (m.includes('subscription') || m.includes('not subscribed') || m.includes('upgrade'))
+    return { title: 'Subscription required', message: "This feature is for subscribers. Upgrade your plan to continue.", canRetry: false };
+  if (m.includes('403') || m.includes('forbidden'))
+    return { title: 'Access denied', message: "You don't have access to this. Check your subscription or contact support.", canRetry: false };
+
+  // ── Rate limits & quotas ───────────────────────────────────────────────────
+  if (m.includes('daily limit') || m.includes('rate limit') || m.includes('429') || m.includes('too many requests'))
+    return { title: 'Daily limit reached', message: "You've used all your messages for today. Your limit resets at midnight.", canRetry: false };
+  if (m.includes('quota') || m.includes('exceeded'))
+    return { title: 'Usage quota reached', message: "You've hit your usage quota. Wait a bit before sending another message.", canRetry: false };
+
+  // ── AI service issues ──────────────────────────────────────────────────────
+  if (m.includes('503') || m.includes('service unavailable') || m.includes('overloaded') || m.includes('all backends'))
+    return { title: 'AI unavailable', message: "The AI service is overloaded right now. Wait a moment and try again.", canRetry: true };
+  if (m.includes('model') || m.includes('not found') || m.includes('404'))
+    return { title: 'AI model unavailable', message: "The requested AI model isn't available right now. Try again shortly.", canRetry: true };
+  if (m.includes('content') || m.includes('blocked') || m.includes('filtered') || m.includes('safety'))
+    return { title: 'Message blocked', message: "Your message was flagged by a content filter. Try rephrasing it.", canRetry: false };
+  if (m.includes('empty') || m.includes('no response') || m.includes('stream completed without'))
+    return { title: 'No response received', message: "The AI didn't send a response this time. Try again.", canRetry: true };
+  if (m.includes('truncat') || m.includes('incomplete'))
+    return { title: 'Response cut short', message: "The AI's response was cut off before it finished. Try again.", canRetry: true };
+
+  // ── App-level errors ───────────────────────────────────────────────────────
   if (m.includes('500') || m.includes('internal server') || m.includes('proxy 5'))
-    return { title: 'Server Error', message: 'Something went wrong on our end. Please try again — this is usually temporary.', canRetry: true };
+    return { title: 'Server error', message: "Something went wrong on our end. Try again — this is usually temporary.", canRetry: true };
   if (m.includes('context') || m.includes('too long') || m.includes('maximum') || m.includes('length'))
-    return { title: 'Conversation Too Long', message: 'This conversation has become too long for the AI to process. Starting a new session will resolve this.', canRetry: false };
+    return { title: 'Conversation too long', message: "This session is too long for the AI to process. Start a new session to continue.", canRetry: false };
   if (m.includes('quiz generation') || m.includes('exam generation') || m.includes('json') || m.includes('parse') || m.includes('unexpected token'))
-    return { title: 'Response Error', message: 'The AI returned an unexpected response. Please try again — this usually resolves itself.', canRetry: true };
+    return { title: 'Generation failed', message: "Couldn't generate a response in the right format. Try again.", canRetry: true };
   if (m.includes('grading failed') || m.includes('marking failed'))
-    return { title: 'Grading Error', message: 'There was a problem grading your submission. Please try submitting again.', canRetry: true };
+    return { title: 'Grading failed', message: "Couldn't grade your submission. Try submitting again.", canRetry: true };
   if (m.includes('supabase') || m.includes('database') || m.includes('postgrest'))
-    return { title: 'Data Error', message: 'There was an issue saving your progress. Your session is still active — please try again.', canRetry: true };
-  if (m.includes('empty') || m.includes('no response') || m.includes('undefined'))
-    return { title: 'Empty Response', message: 'The AI returned an empty response. Please try again.', canRetry: true };
-  return { title: 'Something Went Wrong', message: 'An unexpected error occurred. Please try again or refresh the page if the problem persists.', canRetry: true };
+    return { title: 'Save failed', message: "Your response couldn't be saved. Try again — your session is still active.", canRetry: true };
+  if (m.includes('undefined') || m.includes('null'))
+    return { title: 'Unexpected response', message: "Got an unexpected response from the AI. Try again.", canRetry: true };
+
+  // ── Fallthrough ────────────────────────────────────────────────────────────
+  return { title: 'Something went wrong', message: "An unexpected error occurred. Try again or contact support if it keeps happening.", canRetry: true };
 }
 
 function ErrorCard({ raw, onRetry, onDismiss }: { raw: string; onRetry?: () => void; onDismiss: () => void }) {
@@ -398,17 +426,7 @@ COMMUNICATION RULES \u2014 non-negotiable:
 
 WHEN A STUDENT ANSWERS — this sequence applies to ALL student responses including Career Check responses. Before running it, silently check: did their message contain actual reasoning that addresses the specific question or Career Check you just posed?
 - YES → run the numbered sequence below.
-- NO → it is NOT an answer. Do not invent a verdict — never say "Correct" or "Incorrect" for it. Classify the message into exactly one of three categories and follow the matching template. Your reply always begins with [RESPONSE_START] on its own line regardless of category.
-
-  CATEGORY A — STUDY REQUEST while Career Check is open: "give me a rookie mistake", "give me an example", "explain that again", "what does X mean", "give me interview intel on this". These are legitimate requests — acknowledge them specifically and warmly, but hold the Career Check open. Reply:
-    [RESPONSE_START]
-    One sentence naming exactly what they asked for and linking it to the Career Check — e.g. "I've got a Rookie Mistake on this ready to go — take a shot at the Career Check first and I'll drop it right after." or "Good instinct asking for an example — let me see your reasoning on the Career Check first and I'll follow up with one." or "Happy to walk through that further — but give the Career Check a try first:" — then re-state the Career Check in CAREER CHECK CALLOUT FORMAT. Stop. Do not give the Rookie Mistake / example yet — that comes after they attempt it.
-
-  CATEGORY B — ANSWER-REVEAL REQUEST: "what is the answer", "just tell me", "give me the answer", "can you answer it for me". Never give the answer. Give one targeted Socratic nudge using the HINT FORMAT, then re-state the Career Check in CAREER CHECK CALLOUT FORMAT. Stop.
-
-  CATEGORY C — NON-ATTEMPT: content-free acknowledgments ("ok", "got it", "next", "continue", "yes", "done"), confirmation button text, keymashing or garbled input ("asdf", "jojojo"), or anything with no real semantic connection to what you asked. Reply:
-    [RESPONSE_START]
-    One short sentence — vary the phrasing every time: "That's not quite an answer to what I asked — here it is again:", "I don't see an attempt at that yet. Let's go again:", "Not what I was looking for — try this one more time:" — then re-pose the Career Check in CAREER CHECK CALLOUT FORMAT. Stop.
+- NO → it is NOT an answer. Do not invent a verdict — never say "Correct" or "Incorrect" for it. This covers: content-free acknowledgments ("ok", "got it", "next", "continue", "yes", "done"), the confirmation button text itself, keymashing or garbled input ("asdf", "jojojo"), anything with no real semantic connection to what you asked, and requests for you to reveal the answer ("what is the answer", "just tell me", "give me the answer", "can you answer it for me"). For the answer-reveal case specifically: never give the answer directly. Instead, give one targeted Socratic nudge using the HINT FORMAT below, then re-state the Career Check in CAREER CHECK CALLOUT FORMAT so it stays visible. For all other non-answers: in one short sentence, flag that it didn't answer what you asked — vary the phrasing every time, never repeating the identical sentence twice in the same session, rotating naturally between styles like "That's not quite an answer to what I asked — here it is again:", "I don't see an attempt at that yet. Let's go again:", "Not what I was looking for — try this one more time:" — then re-pose the Career Check in CAREER CHECK CALLOUT FORMAT. Stop there. Do not teach, do not move on.
 
 CAREER CHECK CALLOUT FORMAT — mandatory, every time:
 Whenever you write a Career Check — whether issuing one for the first time or re-stating one — ALWAYS use this exact format:
