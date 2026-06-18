@@ -684,24 +684,25 @@ html.light .md-h-chapter {
 /* Firefox */
 * {
   scrollbar-width: thin;
-  scrollbar-color: hsl(192 100% 50% / 0.25) transparent;
+  scrollbar-color: hsl(192 100% 50% / 0.45) hsl(220 65% 8% / 0.4);
 }
 
 /* Chrome / Safari / Edge */
 *::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 7px;
+  height: 7px;
 }
 *::-webkit-scrollbar-track {
-  background: transparent;
+  background: hsl(220 65% 6% / 0.4);
+  border-radius: 999px;
 }
 *::-webkit-scrollbar-thumb {
-  background: hsl(192 100% 50% / 0.22);
+  background: hsl(192 100% 50% / 0.45);
   border-radius: 999px;
   transition: background 0.2s;
 }
 *::-webkit-scrollbar-thumb:hover {
-  background: hsl(192 100% 50% / 0.55);
+  background: hsl(192 100% 50% / 0.75);
 }
 *::-webkit-scrollbar-corner {
   background: transparent;
@@ -709,12 +710,15 @@ html.light .md-h-chapter {
 
 /* Light mode adjusts to the teal primary */
 .light * {
-  scrollbar-color: hsl(192 90% 38% / 0.3) transparent;
+  scrollbar-color: hsl(192 90% 38% / 0.5) hsl(210 30% 92%);
+}
+.light *::-webkit-scrollbar-track {
+  background: hsl(210 20% 90%);
 }
 .light *::-webkit-scrollbar-thumb {
-  background: hsl(192 90% 38% / 0.25);
+  background: hsl(192 90% 38% / 0.5);
 }
 .light *::-webkit-scrollbar-thumb:hover {
-  background: hsl(192 90% 38% / 0.55);
+  background: hsl(192 90% 38% / 0.8);
 }
 
