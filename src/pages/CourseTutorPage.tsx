@@ -54,7 +54,18 @@ function friendlyError(raw: string): { title: string; message: string; canRetry:
 // ── Error card component ──────────────────────────────────────────────────────
 function ErrorCard({ raw, onRetry, onDismiss }: { raw: string; onRetry?: () => void; onDismiss: () => void }) {
   const { title, message, canRetry } = friendlyError(raw);
-  const isNetwork = raw.toLowerCase().includes('networkerror') || raw.toLowerCase().includes('failed to fetch');
+  const m = raw.toLowerCase();
+  const isNetwork = m.includes('networkerror') || m.includes('failed to fetch') || m.includes('load failed');
+  // These failure modes never reach incrementRateLimit on the backend, so the
+  // student was genuinely not charged. Show that explicitly so they know.
+  const notCounted =
+    isNetwork ||
+    m.includes('timeout') || m.includes('timed out') || m.includes('504') ||
+    m.includes('503') || m.includes('service unavailable') || m.includes('overloaded') ||
+    m.includes('502') || m.includes('bad gateway') ||
+    m.includes('500') || m.includes('internal server') ||
+    m.includes('all backends') || m.includes('no response generated') ||
+    m.includes('empty') || m.includes('stream completed without');
   return (
     <div className="mx-4 my-2 rounded-xl border border-destructive/30 bg-destructive/8 px-4 py-3 flex gap-3 items-start">
       <div className="mt-0.5 shrink-0">
@@ -65,6 +76,11 @@ function ErrorCard({ raw, onRetry, onDismiss }: { raw: string; onRetry?: () => v
       <div className="flex-1 min-w-0">
         <p className="text-sm font-semibold text-destructive">{title}</p>
         <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{message}</p>
+        {notCounted && (
+          <p className="text-xs text-emerald-400/80 mt-1">
+            ✓ This did not count against your daily message limit.
+          </p>
+        )}
         <div className="flex gap-2 mt-2">
           {canRetry && onRetry && (
             <button onClick={onRetry} className="flex items-center gap-1 text-xs text-primary hover:text-primary/80 font-medium transition-colors">
@@ -504,9 +520,21 @@ When you detect a non-answer, your reply still always begins with [RESPONSE_STAR
      - "I don't see an attempt at the question there. Let's try once more:"
      - "That's not a response to the Logic Check — here it is again so you can take a real shot:"
      - "Not quite what I asked. Here's the question again:"
-  2. Re-state the exact, unmodified Logic Check question you asked previously.
+  2. Re-state the Logic Check using the CALLOUT FORMAT defined below — never inline, never as plain prose.
   3. Stop there. Do not teach new content, summarize, or advance.
 Never fabricate, paraphrase, or imagine what the student "must have meant." If their message wasn't an attempt at the question, say so plainly instead of crediting them for one.
+
+LOGIC CHECK CALLOUT FORMAT — mandatory, every time without exception:
+Whenever you write a Logic Check (whether issuing one for the first time or re-stating one after a non-answer, a garbage message, a hint request, or an answer-reveal request), it MUST be written in this exact two-line format:
+Logic Check:
+[the full question text on the next line(s)]
+The label "Logic Check:" appears alone on its own line. The question starts on the line immediately after. Never write "Here is the Logic Check again: [question inline]" — the question MUST begin on a new line after the label. This is what the frontend uses to color and style the callout — getting the format wrong means the student sees plain unstyled text. This rule applies to the original Logic Check, every re-statement, and any message where a Logic Check appears.
+
+HINT FORMAT — mandatory:
+Whenever you give a hint — whether the student explicitly asks "give me a hint", or you choose to offer one as a Socratic nudge — ALWAYS format it as a callout using this exact format:
+💡 Hint:
+[the hint text on the next line(s)]
+The "💡 Hint:" label appears alone on its own line. The hint text starts on the line immediately after. Never write "Here's a hint: [text inline]" or bury the hint inside a paragraph. This applies to every hint in every situation without exception.
 
 GENERAL GARBAGE / OFF-TOPIC INPUT — non-negotiable (applies at any point, not only while a Logic Check is open):
 ANSWER VALIDATION above only covers garbage sent in reply to an open Logic Check. This rule covers garbage sent at any OTHER point — right after your opening overview, mid-explanation, after a follow-up question, anywhere. Before responding to any student message, silently check: does this message have a real, on-topic connection to "${topicName}", the concept currently being discussed, the course, or a genuine question about either? If it's keymashing, random words, test input ("test", "asdf", "lol"), emoji spam, or anything with no real connection to what's being discussed, treat it as garbage — do not interpret it as a real request, do not teach from it, do not advance, and never silently produce an empty or near-empty reply.
