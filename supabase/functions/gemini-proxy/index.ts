@@ -109,22 +109,38 @@ async function incrementRateLimit(
   await sb.rpc('increment_ai_call_count', { p_user_id: userId, p_bucket: bucket });
 }
 
-// ── Primary timeout ───────────────────────────────────────────────────────────
-// gemma-4-31b-it is fast (~7-15 s) but can be slow on bad days.
-// Cap it at 40 s so the fallbacks still have time within Supabase's ~50 s limit.
-async function withPrimaryTimeout<T>(promise: Promise<T>): Promise<T> {
+// ── Generic timeout wrapper (non-streaming calls) ─────────────────────────────
+// Races a promise against a timer. Used for every non-streaming fallback, not
+// just the primary, so a single-shot fetch that never resolves can't stall
+// the whole chain either.
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error('gemma-4-31b-it timed out after 40s')),
-      40_000
-    );
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
   });
   try {
     return await Promise.race([promise, timeout]);
   } finally {
     clearTimeout(timer!);
   }
+}
+
+// ── Streaming timeout (via AbortSignal) ───────────────────────────────────────
+// The non-streaming path above can race a timeout against a plain Promise,
+// but streaming calls hold an open reader loop (`while (true) { await
+// reader.read() }`) with no upper bound — if the upstream stream stalls or
+// never closes, that loop hangs forever with nothing to race against, and
+// the student is stuck on "Generating response…" with no way out short of
+// Supabase's own hard function-timeout eventually killing the whole request.
+// An AbortSignal lets us actually cancel the underlying fetch + reader when
+// a model takes too long, so the fallback chain can move on cleanly instead.
+function withTimeoutSignal(ms: number): { signal: AbortSignal; clear: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new Error(`timed out after ${ms}ms`)),
+    ms
+  );
+  return { signal: controller.signal, clear: () => clearTimeout(timer) };
 }
 
 // ── API key pool ──────────────────────────────────────────────────────────────
@@ -214,6 +230,7 @@ async function callGeminiStream(
   req: GeminiRequest,
   ctrl: ReadableStreamDefaultController<Uint8Array>,
   enc: TextEncoder,
+  signal?: AbortSignal,
 ): Promise<void> {
   const keys = parseGeminiKeys();
   if (!keys.length) throw new Error('GEMINI_API_KEYS not set');
@@ -226,7 +243,7 @@ async function callGeminiStream(
     try {
       const r = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:streamGenerateContent?key=${key}&alt=sse`,
-        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal }
       );
       if (isRateLimit(r.status)) {
         console.warn(`[proxy] ${modelId} rate-limited on key …${key.slice(-4)}`);
@@ -303,6 +320,7 @@ async function callGroqStream(
   req: GeminiRequest,
   ctrl: ReadableStreamDefaultController<Uint8Array>,
   enc: TextEncoder,
+  signal?: AbortSignal,
 ): Promise<void> {
   const key = Deno.env.get('GROQ_API_KEY');
   if (!key) throw new Error('GROQ_API_KEY not set');
@@ -317,6 +335,7 @@ async function callGroqStream(
   const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    signal,
     body: JSON.stringify({
       model: modelId,
       messages: msgs,
@@ -395,11 +414,11 @@ Deno.serve(async (req) => {
       // ── System (condense / learner profile): fast + cheap, NOT counted ────
       // These are background operations the user didn't explicitly request.
       // They must never consume a daily message slot.
-      try { text = await callGoogle('gemini-3.1-flash-lite', body); }
+      try { text = await withTimeout(callGoogle('gemini-3.1-flash-lite', body), 15_000, 'flash-lite'); }
       catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
 
       if (!text) {
-        try { text = await callGroq('llama-3.1-8b-instant', body); }
+        try { text = await withTimeout(callGroq('llama-3.1-8b-instant', body), 10_000, 'groq-instant'); }
         catch (e) { errs.push(`groq-instant: ${(e as Error).message}`); }
       }
 
@@ -423,34 +442,40 @@ Deno.serve(async (req) => {
         async start(ctrl) {
           let streamed = false;
           // 1st — gemma-4-31b-it (Gemini, best quality, same model as non-streaming)
+          // 40s cap matches the non-streaming primary timeout — generous for a
+          // slow day, but never indefinite.
+          const t1 = withTimeoutSignal(40_000);
           try {
-            await callGeminiStream('gemma-4-31b-it', body, ctrl, enc);
+            await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, t1.signal);
             streamed = true;
           } catch (e1) {
             console.warn('[proxy] streaming gemma-4-31b-it failed:', (e1 as Error).message);
             // 2nd — gemini-3.1-flash-lite (Gemini, fast + reliable)
+            const t2 = withTimeoutSignal(15_000);
             try {
-              await callGeminiStream('gemini-3.1-flash-lite', body, ctrl, enc);
+              await callGeminiStream('gemini-3.1-flash-lite', body, ctrl, enc, t2.signal);
               streamed = true;
             } catch (e2) {
               console.warn('[proxy] streaming gemini-flash-lite failed:', (e2 as Error).message);
               // 3rd — Groq 70B (generous free tier, good quality)
+              const t3 = withTimeoutSignal(15_000);
               try {
-                await callGroqStream('llama-3.3-70b-versatile', body, ctrl, enc);
+                await callGroqStream('llama-3.3-70b-versatile', body, ctrl, enc, t3.signal);
                 streamed = true;
               } catch (e3) {
                 console.warn('[proxy] streaming groq-70b failed:', (e3 as Error).message);
                 // 4th — Groq 8B (emergency, ~300ms)
+                const t4 = withTimeoutSignal(10_000);
                 try {
-                  await callGroqStream('llama-3.1-8b-instant', body, ctrl, enc);
+                  await callGroqStream('llama-3.1-8b-instant', body, ctrl, enc, t4.signal);
                   streamed = true;
                 } catch (e4) {
                   console.warn('[proxy] streaming groq-instant failed:', (e4 as Error).message);
                   ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ error: 'No response generated by any backend — please try rephrasing your message and try again.' })}\n\n`));
-                }
-              }
-            }
-          }
+                } finally { t4.clear(); }
+              } finally { t3.clear(); }
+            } finally { t2.clear(); }
+          } finally { t1.clear(); }
           // Only count against quota if something was actually streamed
           if (streamed) {
             await incrementRateLimit(user.id, rl.bucket, sb);
@@ -471,24 +496,24 @@ Deno.serve(async (req) => {
       // ── Chat: quality first, speed as fallback ────────────────────────────
 
       // 1st — gemma-4-31b-it (Google, 1500/day, best quality)
-      try { text = await withPrimaryTimeout(callGoogle('gemma-4-31b-it', body)); }
+      try { text = await withTimeout(callGoogle('gemma-4-31b-it', body), 40_000, 'gemma-31b'); }
       catch (e) { errs.push(`gemma-31b: ${(e as Error).message}`); }
 
       // 2nd — gemini-3.1-flash-lite (Google, 500/day, fast + reliable)
       if (!text) {
-        try { text = await callGoogle('gemini-3.1-flash-lite', body); }
+        try { text = await withTimeout(callGoogle('gemini-3.1-flash-lite', body), 15_000, 'flash-lite'); }
         catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
       }
 
       // 3rd — llama-3.3-70b-versatile (Groq, best Groq quality)
       if (!text) {
-        try { text = await callGroq('llama-3.3-70b-versatile', body); }
+        try { text = await withTimeout(callGroq('llama-3.3-70b-versatile', body), 15_000, 'groq-70b'); }
         catch (e) { errs.push(`groq-70b: ${(e as Error).message}`); }
       }
 
       // 4th — llama-3.1-8b-instant (Groq, emergency ~257ms)
       if (!text) {
-        try { text = await callGroq('llama-3.1-8b-instant', body); }
+        try { text = await withTimeout(callGroq('llama-3.1-8b-instant', body), 10_000, 'groq-instant'); }
         catch (e) { errs.push(`groq-instant: ${(e as Error).message}`); }
       }
     }
