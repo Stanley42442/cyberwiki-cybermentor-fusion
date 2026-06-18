@@ -209,12 +209,15 @@ async function callAIStream(
     buf = lines.pop() ?? '';
     for (const line of lines) {
       if (!line.startsWith('data: ')) continue;
+      let j: Record<string, unknown>;
       try {
-        const j = JSON.parse(line.slice(6));
-        if (j.error) throw new Error(j.error);
-        if (j.usage && onUsage) onUsage(j.usage as AIUsage);
-        if (j.text) { fullText += j.text; onChunk(fullText); }
-      } catch { /* skip malformed chunks */ }
+        j = JSON.parse(line.slice(6));
+      } catch {
+        continue; // malformed SSE line — skip just this one
+      }
+      if (j.error) throw new Error(j.error as string);
+      if (j.usage && onUsage) onUsage(j.usage as AIUsage);
+      if (j.text) { fullText += j.text as string; onChunk(fullText); }
     }
   }
   return fullText;
