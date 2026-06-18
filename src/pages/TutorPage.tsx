@@ -850,9 +850,12 @@ export default function TutorPage() {
     setLoading(false);
   };
 
-  const send = async () => {
-    if (!input.trim() || !topic) return;
-    const txt = input.trim();
+  // overrideText lets callers (e.g. the "Ready for X" gate button) pass the
+  // text to send directly instead of relying on `input` state — see the
+  // matching comment in CourseTutorPage.tsx for why this matters.
+  const send = async (overrideText?: string) => {
+    const txt = (overrideText ?? input).trim();
+    if (!txt || !topic || loading) return;
     setInput('');
     if (taRef.current) taRef.current.style.height = 'auto';
 
@@ -1312,8 +1315,9 @@ export default function TutorPage() {
                         onClick={async () => {
                           setAwaitingConfirmation(false);
                           setNextBlockName(null);
-                          setInput(`Ready for ${nextBlockName}`);
-                          setTimeout(() => send(), 0);
+                          const text = `Ready for ${nextBlockName}`;
+                          setInput(text);
+                          await send(text);
                         }}
                         className="w-full mb-2 px-4 py-2.5 rounded-xl border border-primary/40 bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/20 transition-colors flex items-center justify-center gap-2"
                       >
@@ -1326,7 +1330,7 @@ export default function TutorPage() {
                         className="flex-1 min-w-0 bg-background border border-border rounded-xl px-3 py-3 text-sm text-foreground resize-none min-h-[46px] max-h-[120px] outline-none focus:border-primary/50 transition-colors"
                         onChange={e => { setInput(e.target.value); if (taRef.current) { taRef.current.style.height = 'auto'; taRef.current.style.height = Math.min(taRef.current.scrollHeight, 120) + 'px'; } }}
                         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
-                      <button onClick={send} disabled={loading || !input.trim()} className="w-11 h-11 flex-shrink-0 bg-primary rounded-xl flex items-center justify-center hover:bg-primary/90 disabled:opacity-30"><Send className="h-4 w-4 text-primary-foreground" /></button>
+                      <button onClick={() => send()} disabled={loading || !input.trim()} className="w-11 h-11 flex-shrink-0 bg-primary rounded-xl flex items-center justify-center hover:bg-primary/90 disabled:opacity-30"><Send className="h-4 w-4 text-primary-foreground" /></button>
                     </div>
                     <AIMessageCounter usage={aiUsage} tier={user?.tier} subscriptionExpiresAt={(user as Record<string, unknown> | null)?.subscription_expires_at as string | null} />
                     <p className="text-[11px] font-mono text-muted-foreground mt-1 px-1">ENTER = send &nbsp;·&nbsp; SHIFT+ENTER = new line</p>
