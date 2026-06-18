@@ -107,16 +107,16 @@ interface CalloutStyle {
   italic?: boolean;
 }
 const CALLOUT_STYLES: Record<string, CalloutStyle> = {
-  'logic-check':             { border:'border-blue-500/60',    bg:'bg-blue-500/5',    label:'LOGIC CHECK',             labelColor:'text-blue-400'    },
+  'logic-check':             { border:'border-blue-500/60',    bg:'bg-blue-500/5',    label:'🧠 LOGIC CHECK',           labelColor:'text-blue-400'    },
   'common-mistake':          { border:'border-red-500/60',     bg:'bg-red-500/5',     label:'⚠ COMMON MISTAKE',        labelColor:'text-red-400'     },
-  'professional-expression': { border:'border-yellow-500/50',  bg:'bg-yellow-500/5',  label:'PROFESSIONAL EXPRESSION', labelColor:'text-yellow-400',  italic:true },
+  'professional-expression': { border:'border-yellow-500/50',  bg:'bg-yellow-500/5',  label:'💼 PROFESSIONAL EXPRESSION', labelColor:'text-yellow-400',  italic:true },
   'exam-tip':                { border:'border-violet-400/60',  bg:'bg-violet-400/5',  label:'📝 EXAM TIP',              labelColor:'text-violet-400'  },
   'hint':                    { border:'border-sky-400/60',     bg:'bg-sky-400/5',     label:'💡 HINT',                  labelColor:'text-sky-400'     },
   'correct':                 { border:'border-emerald-400/60', bg:'bg-emerald-400/5', label:'✓ CORRECT',                labelColor:'text-emerald-400' },
   'excellent':               { border:'border-orange-400/60',  bg:'bg-orange-400/5',  label:'🔥 EXCELLENT',             labelColor:'text-orange-400'  },
   // ── Career tutor callout styles ───────────────────────────────────────────
   // career-check: same visual weight as logic-check (both are Socratic checks)
-  'career-check':            { border:'border-blue-500/60',    bg:'bg-blue-500/5',    label:'CAREER CHECK',             labelColor:'text-blue-400'    },
+  'career-check':            { border:'border-blue-500/60',    bg:'bg-blue-500/5',    label:'🏆 CAREER CHECK',          labelColor:'text-blue-400'    },
   // rookie-mistake: same red as common-mistake — both flag errors
   'rookie-mistake':          { border:'border-red-500/60',     bg:'bg-red-500/5',     label:'🚫 ROOKIE MISTAKE',        labelColor:'text-red-400'     },
   // interview-intel: violet to distinguish it — unique to career tutor
