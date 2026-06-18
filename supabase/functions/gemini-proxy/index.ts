@@ -245,6 +245,7 @@ async function callGeminiStream(
       // the model forgets the marker entirely.
       const STREAM_MARKER = '[RESPONSE_START]';
       let markerFound = false;
+      let forwardedAny = false;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -265,18 +266,25 @@ async function callGeminiStream(
             if (markerFound) {
               // Marker already seen — forward everything normally
               ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: t })}\n\n`));
+              forwardedAny = true;
             } else if (t.includes(STREAM_MARKER)) {
               // Marker found in this chunk — forward only the part after it
               markerFound = true;
               const afterMarker = t.split(STREAM_MARKER).slice(1).join(STREAM_MARKER).trimStart();
-              if (afterMarker) ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: afterMarker })}\n\n`));
+              if (afterMarker) { ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: afterMarker })}\n\n`)); forwardedAny = true; }
             }
             // else: marker not yet found — drop this chunk (it's pre-marker thinking)
           } catch { /* skip malformed SSE lines */ }
         }
       }
-      // If the model never emitted the marker at all, fall through to the
-      // frontend safety net (stripAIThinking unconditional Layer 1.5).
+      // If the model never emitted the marker (or emitted it with nothing
+      // after it), every chunk in this stream was dropped as "thinking" —
+      // there is nothing for the frontend to recover, since we never sent
+      // it any bytes. Treat this the same as a backend failure so the
+      // existing fallback chain (flash-lite → Groq 70B → Groq 8B) retries
+      // with a model that's actually producing visible output, instead of
+      // silently returning an empty reply to the student.
+      if (!forwardedAny) throw new Error(`Gemini/${modelId}: stream completed without emitting [RESPONSE_START] — no visible content produced`);
       return;
     } catch (e) {
       if (isRateLimit((e as { status?: number })?.status ?? 0)) {

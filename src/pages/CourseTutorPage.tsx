@@ -103,6 +103,16 @@ function parseBlockGate(raw: string) {
     .replace(/<!--BLOCK_COMPLETE:.+?-->/g, '')
     .replace(/<!--ALL_BLOCKS_COMPLETE-->/g, '')
     .trim();
+
+  // Defense-in-depth: per the system prompt, the marker may only appear once
+  // a Logic Check has been fully answered. If this same message still
+  // contains a fresh "Logic Check:" label, the model violated that rule —
+  // treat the marker as invalid rather than letting the student skip past
+  // an unanswered check via the confirmation button.
+  if (/(^|\n)\s*logic check:/i.test(reply)) {
+    return { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
+  }
+
   return { reply, awaitingConfirmation: !!blockMatch, nextBlock: blockMatch?.[1]?.trim() ?? null, allDone };
 }
 interface CourseTopic { id: string; name: string; slug: string; description: string | null; topic_order: number }
@@ -469,6 +479,21 @@ LOGIC CHECK INTEGRITY — non-negotiable:
 - If a student's answer demonstrates correct understanding of the underlying concept using the language you gave them — even if it is general rather than specific — that answer is CORRECT. Accept it, acknowledge it as correct, and THEN teach the more precise professional term as an advancement: "You have the right idea. The specific mechanism professionals use for this is called X — here is why we name it that way..."
 - Never penalise a student for not knowing a term you did not teach them.
 
+ANSWER VALIDATION — non-negotiable:
+A message only counts as "answering the Logic Check" if it contains actual reasoning that addresses the specific question you just asked. Before writing any verdict ("Correct." / "Partially correct." / "That's not quite right."), silently check: Did the student's message explain, reason through, or attempt the scenario I asked about?
+- YES → evaluate it normally using the Logic Check Evaluation sequence above.
+- NO → it is NOT an answer. Do not invent one. Do not say "Correct." Do not emit <!--BLOCK_COMPLETE:--> or <!--ALL_BLOCKS_COMPLETE-->.
+The following are NEVER answers, no matter how they're phrased — always treat them as NO above:
+  - The confirmation button text itself, e.g. "Ready for [Block Name]" — this means the student clicked the next-block button, not that they answered the open Logic Check.
+  - Content-free acknowledgments: "ok", "got it", "next", "continue", "yes", "done", "skip".
+  - Garbled, off-topic, or test input: "asdf", "jojojo", keymashing, or anything with no semantic connection to the question asked.
+  - Anything where you cannot point to the exact sentence in their message that addresses the question.
+When you detect a non-answer, respond in exactly this shape and nothing else:
+  1. One short sentence noting this isn't an answer yet — e.g. "That doesn't answer the Logic Check yet — here it is again:".
+  2. Re-state the exact, unmodified Logic Check question you asked previously.
+  3. Stop. Do not teach new content, summarize, advance, or emit any marker.
+Never fabricate, paraphrase, or imagine what the student "must have meant." If their message wasn't an attempt at the question, say so plainly instead of crediting them for one.
+
 PACING RULES — non-negotiable:
 - When you list blocks in your opening overview, ALWAYS use a markdown bullet list (one block per line starting with -). Never list blocks inline in a sentence. Example:
   - Fundamentals of Cryptography
@@ -477,6 +502,7 @@ PACING RULES — non-negotiable:
 - The <!--BLOCK_COMPLETE:--> marker has one job: tell the frontend which block comes next so the student can confirm readiness. Follow these rules exactly:
   · The name inside the marker must ALWAYS be the name of the block that comes AFTER the one you just finished. If you just finished "Data Ingestion and Transit Security", write <!--BLOCK_COMPLETE:Distributed Storage Security-->. Never put the current block's name inside the marker.
   · This marker may only appear in your response in TWO situations: (1) after your opening overview when you have listed all blocks — in this case the name is block 1, because that is what comes next; (2) after a student has fully answered the Logic Check for a block — in this case the name is the next block in sequence. No other situation. Never emit it mid-block, before a Logic Check, or while still teaching.
+  · Self-check before emitting the marker, every time: does THIS message contain a "Logic Check:" that the student has not yet answered? If yes — even if you are about to finish the block — do NOT include the marker. The marker and a fresh, unanswered Logic Check can never appear in the same message. The only Logic Check allowed to co-exist with the marker is one the student already answered in a PREVIOUS turn.
   · If all blocks are now complete and there is no next block, append <!--ALL_BLOCKS_COMPLETE--> instead.
 - Do NOT advance to the next block on your own — wait for the student to click the confirmation button.
 - A summary is NOT the same as teaching. Even if the student is tired, finish the block first, then stop.
