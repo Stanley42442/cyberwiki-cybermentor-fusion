@@ -193,6 +193,7 @@ function CalloutCard({ type, body }: { type: string; body: string }) {
 type PatternEntry = { pattern: RegExp; type: string };
 
 const CALLOUT_PATTERNS: PatternEntry[] = [
+  // ── Course tutor ─────────────────────────────────────────────────────────
   { pattern: /^🔍?\s*Logic\s*Check\s*:/i,                                                         type: 'logic-check'            },
   { pattern: /^Logic\s*Check\s*:/i,                                                               type: 'logic-check'            },
   { pattern: /^⚠️?\s*Common\s*Mistake\s*:/i,                                                      type: 'common-mistake'         },
@@ -200,6 +201,7 @@ const CALLOUT_PATTERNS: PatternEntry[] = [
   { pattern: /^📝\s*Exam\s*Tip\s*:/i,                                                             type: 'exam-tip'               },
   { pattern: /^Exam\s*Tip\s*:/i,                                                                  type: 'exam-tip'               },
   { pattern: /^💡\s*Hint\s*:/i,                                                                   type: 'hint'                   },
+  { pattern: /^Hint\s*:/i,                                                                        type: 'hint'                   },
   { pattern: /^✅\s*Correct/i,                                                                    type: 'correct'                },
   { pattern: /^🔥/,                                                                                type: 'excellent'              },
   { pattern: /^Professional\s*(expression|way)[:\s]/i,                                            type: 'professional-expression'},
@@ -225,11 +227,39 @@ function stripMdWrappers(s: string): string {
 
 function matchCalloutPattern(line: string): PatternEntry | undefined {
   const trimmed = line.trim();
-  const stripped = stripMdWrappers(trimmed);
-  return (
-    CALLOUT_PATTERNS.find(({ pattern }) => pattern.test(trimmed)) ??
-    CALLOUT_PATTERNS.find(({ pattern }) => pattern.test(stripped))
-  );
+
+  // Build a small set of progressively-normalised variants to try in order.
+  // This handles the common ways the model decorates callout labels:
+  //   "### Logic Check:"        — heading prefix
+  //   "**Logic Check**:"        — bold with colon outside the closing **
+  //   "**Logic Check:**"        — bold with colon inside  (handled by stripMdWrappers)
+  //   "### **Logic Check:**"    — heading + bold
+  //   "**Hint:**" / "Hint:"     — hint with or without emoji
+
+  // Strip heading prefix (## / ### / ####)
+  const noHeading = trimmed.replace(/^#{1,4}\s+/, '');
+
+  // Strip trailing-colon-after-bold: "**Foo**:" → "Foo:"
+  // This is different from "**Foo:**" (colon inside) which stripMdWrappers already handles.
+  function stripBoldTrailingColon(s: string): string {
+    return s.replace(/^\*{1,3}(.*?)\*{1,3}(\s*:)/, '$1$2');
+  }
+
+  const variants = [
+    trimmed,
+    stripMdWrappers(trimmed),
+    noHeading,
+    stripMdWrappers(noHeading),
+    stripBoldTrailingColon(trimmed),
+    stripBoldTrailingColon(noHeading),
+    stripMdWrappers(stripBoldTrailingColon(noHeading)),
+  ];
+
+  for (const v of variants) {
+    const m = CALLOUT_PATTERNS.find(({ pattern }) => pattern.test(v));
+    if (m) return m;
+  }
+  return undefined;
 }
 
 // Strip the callout trigger keyword from the beginning of the captured body,
@@ -332,7 +362,7 @@ function segmentContent(text: string): Segment[] {
     if (patternEntry) {
       const blockLines: string[] = [raw];
       i++;
-      const isMultiPara = ['logic-check', 'scenario', 'career-check', 'interview-intel'].includes(patternEntry.type);
+      const isMultiPara = ['logic-check', 'scenario', 'career-check', 'interview-intel', 'common-mistake', 'rookie-mistake', 'hint', 'exam-tip', 'professional-expression'].includes(patternEntry.type);
       let blankRun = 0;
       while (i < lines.length) {
         const nt = lines[i].trim();
