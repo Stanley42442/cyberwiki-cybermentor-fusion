@@ -207,12 +207,19 @@ async function callAIStream(
     buf = lines.pop() ?? '';
     for (const line of lines) {
       if (!line.startsWith('data: ')) continue;
+      let j: Record<string, unknown>;
       try {
-        const j = JSON.parse(line.slice(6));
-        if (j.error) throw new Error(j.error);
-        if (j.usage && onUsage) onUsage(j.usage as AIUsage);
-        if (j.text) { fullText += j.text; onChunk(fullText); }
-      } catch { /* skip malformed */ }
+        j = JSON.parse(line.slice(6));
+      } catch {
+        continue; // malformed SSE line — skip just this one
+      }
+      // A deliberate error payload from the backend must propagate to the
+      // caller (which shows a friendly ErrorCard) — it must NOT be caught
+      // by the parse-failure handler above, or it silently vanishes and the
+      // student sees no reply at all while still being charged for the turn.
+      if (j.error) throw new Error(j.error as string);
+      if (j.usage && onUsage) onUsage(j.usage as AIUsage);
+      if (j.text) { fullText += j.text as string; onChunk(fullText); }
     }
   }
   return fullText;
