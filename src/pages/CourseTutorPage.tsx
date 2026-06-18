@@ -947,8 +947,14 @@ export default function CourseTutorPage() {
   };
 
   // ── Send message ─────────────────────────────────────────────────────────────
-  const send = async () => {
-    const text = input.trim();
+  // overrideText lets callers (e.g. the "Ready for X" gate button) pass the
+  // text to send directly instead of relying on `input` state. This matters
+  // because `send` is a fresh closure every render — a caller that does
+  // setInput(x) then defers to send() via setTimeout would still capture the
+  // OLD `input` value from the render where that closure was created, not
+  // the value just set. Passing the text explicitly sidesteps the staleness.
+  const send = async (overrideText?: string) => {
+    const text = (overrideText ?? input).trim();
     if (!text || loading || !activeTopic || !activeCourseId) return;
     setInput(''); if (taRef.current) taRef.current.style.height = 'auto';
     setError(null);
@@ -1591,8 +1597,9 @@ export default function CourseTutorPage() {
                       onClick={async () => {
                         setAwaitingConfirmation(false);
                         setNextBlockName(null);
-                        setInput(`Ready for ${nextBlockName}`);
-                        setTimeout(() => send(), 0);
+                        const text = `Ready for ${nextBlockName}`;
+                        setInput(text);
+                        await send(text);
                       }}
                       className="w-full mb-2 px-4 py-2.5 rounded-xl border border-primary/40 bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/20 transition-colors flex items-center justify-center gap-2"
                     >
@@ -1615,7 +1622,7 @@ export default function CourseTutorPage() {
                       className="flex-1 bg-background border border-border rounded-xl px-4 py-3 text-sm resize-none min-h-[46px] max-h-[120px] focus:outline-none focus:border-primary/50 transition-colors"
                     />
                     <button
-                      onClick={send}
+                      onClick={() => send()}
                       disabled={!input.trim() || loading}
                       className="w-11 h-11 flex-shrink-0 bg-primary rounded-xl flex items-center justify-center hover:bg-primary/90 disabled:opacity-30"
                     >
