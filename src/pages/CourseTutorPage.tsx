@@ -6,7 +6,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import {
-  Menu, X, Send, RotateCcw, BookOpen,
+  Menu, X, Send, RotateCcw, BookOpen, Square,
   ChevronRight, Brain, Loader2, AlertCircle, RefreshCw, WifiOff,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
@@ -180,12 +180,14 @@ async function callAIStream(
   onChunk: (partial: string) => void,
   onUsage?: (u: AIUsage) => void,
   task: 'chat' | 'system' = 'chat',
+  signal?: AbortSignal,
 ): Promise<string> {
   const tok  = await getToken();
   const safe = history.length > HISTORY_LIMIT ? history.slice(-HISTORY_LIMIT) : history;
   const res  = await fetch(PROXY, {
     method : 'POST',
     headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${tok}` },
+    signal,
     body   : JSON.stringify({
       ...(task === 'system' ? { task: 'system' } : {}),
       stream            : true,
@@ -612,6 +614,7 @@ export default function CourseTutorPage() {
   const streamDispRef  = useRef<string>('');
   const streamDoneRef  = useRef<boolean>(false);
   const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // ── Auth guard ──────────────────────────────────────────────────────────────
   useEffect(() => { if (!authLoading && !user) navigate('/login'); }, [user, authLoading, navigate]);
@@ -965,6 +968,8 @@ export default function CourseTutorPage() {
     const userMsg: Msg = { role: 'user', content: text };
     let updated: Msg[] = [...messages, userMsg];
     setMessages(updated); setLoading(true);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     try {
       const condensed = await condense(updated);
       if (condensed.length !== updated.length) { updated = condensed; setMessages(condensed); }
@@ -975,7 +980,7 @@ export default function CourseTutorPage() {
         const midx = partial.indexOf('[RESPONSE_START]');
         if (midx !== -1) streamRecvRef.current = partial.slice(midx + 17).trimStart();
         // No else — thinking stays hidden. stripAIThinking handles final reply if marker absent.
-      }, setAiUsage);
+      }, setAiUsage, 'chat', controller.signal);
       streamRecvRef.current = stripAIThinking(reply);
       streamDoneRef.current = true;
       await drainDone;
@@ -988,9 +993,23 @@ export default function CourseTutorPage() {
       await saveConv(activeCourseId, activeTopic, mode, final);
       const tok = await getToken();
       maybeUpdateProfile(final.filter(m => !m.isSummary), tok);
-    } catch (e) { setError((e as Error).message); setMessages(updated); }
+    } catch (e) {
+      // Whatever happens — a real error, a timeout, or the user hitting Stop
+      // — the "Generating response…" indicator must clear. Leaving it stuck
+      // on '' (instead of null) here was the bug behind replies that looked
+      // permanently frozen even after the request itself had already failed.
+      if (streamTimerRef.current) { clearInterval(streamTimerRef.current); streamTimerRef.current = null; }
+      setStreamingContent(null);
+      const aborted = (e as Error).name === 'AbortError';
+      if (!aborted) setError((e as Error).message);
+      setMessages(updated);
+    }
+    abortControllerRef.current = null;
     setLoading(false);
   };
+
+  // ── Stop an in-flight response ────────────────────────────────────────────
+  const stopGenerating = () => { abortControllerRef.current?.abort(); };
 
   // ── Generate quiz ────────────────────────────────────────────────────────────
   const generateQuiz = async () => {
@@ -1618,19 +1637,30 @@ export default function CourseTutorPage() {
                         t.style.height = `${Math.min(t.scrollHeight, 120)}px`;
                       }}
                       onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
-                      placeholder={mode === 'lab' ? 'Paste terminal output or ask about the lab…' : mode === 'scenario' ? 'Your analysis or decision…' : 'Ask a question or respond to the Logic Check…'}
-                      className="flex-1 bg-background border border-border rounded-xl px-4 py-3 text-sm resize-none min-h-[46px] max-h-[120px] focus:outline-none focus:border-primary/50 transition-colors"
+                      placeholder={loading ? 'Waiting for a reply…' : mode === 'lab' ? 'Paste terminal output or ask about the lab…' : mode === 'scenario' ? 'Your analysis or decision…' : 'Ask a question or respond to the Logic Check…'}
+                      disabled={loading}
+                      className="flex-1 bg-background border border-border rounded-xl px-4 py-3 text-sm resize-none min-h-[46px] max-h-[120px] focus:outline-none focus:border-primary/50 transition-colors disabled:opacity-60"
                     />
-                    <button
-                      onClick={() => send()}
-                      disabled={!input.trim() || loading}
-                      className="w-11 h-11 flex-shrink-0 bg-primary rounded-xl flex items-center justify-center hover:bg-primary/90 disabled:opacity-30"
-                    >
-                      <Send className="h-4 w-4 text-primary-foreground" />
-                    </button>
+                    {loading ? (
+                      <button
+                        onClick={stopGenerating}
+                        title="Stop generating"
+                        className="w-11 h-11 flex-shrink-0 bg-destructive/15 border border-destructive/40 rounded-xl flex items-center justify-center hover:bg-destructive/25 transition-colors"
+                      >
+                        <Square className="h-3.5 w-3.5 text-destructive fill-destructive" />
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => send()}
+                        disabled={!input.trim()}
+                        className="w-11 h-11 flex-shrink-0 bg-primary rounded-xl flex items-center justify-center hover:bg-primary/90 disabled:opacity-30"
+                      >
+                        <Send className="h-4 w-4 text-primary-foreground" />
+                      </button>
+                    )}
                   </div>
                   <AIMessageCounter usage={aiUsage} tier={user?.tier} subscriptionExpiresAt={(user as Record<string, unknown> | null)?.subscription_expires_at as string | null} />
-                  <p className="text-[11px] font-mono text-muted-foreground mt-1 px-1">ENTER = send &nbsp;·&nbsp; SHIFT+ENTER = new line</p>
+                  <p className="text-[11px] font-mono text-muted-foreground mt-1 px-1">{loading ? 'Tap ■ to stop the response' : <>ENTER = send &nbsp;·&nbsp; SHIFT+ENTER = new line</>}</p>
                 </div>
               </>
             )}

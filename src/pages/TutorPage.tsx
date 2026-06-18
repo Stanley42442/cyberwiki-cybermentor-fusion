@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import { Menu, X, Send, ChevronRight, ExternalLink, RotateCcw, AlertCircle, RefreshCw, WifiOff } from 'lucide-react';
+import { Menu, X, Send, Square, ChevronRight, ExternalLink, RotateCcw, AlertCircle, RefreshCw, WifiOff } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/integrations/supabase/client';
 import Header from '@/components/Header';
@@ -177,6 +177,7 @@ async function callAIStream(
   onChunk: (partial: string) => void,
   onUsage?: (u: AIUsage) => void,
   task: 'chat' | 'system' = 'chat',
+  signal?: AbortSignal,
 ): Promise<string> {
   const tok = await getToken();
   const safeHistory = history.length > HISTORY_LIMIT ? history.slice(history.length - HISTORY_LIMIT) : history;
@@ -187,6 +188,7 @@ async function callAIStream(
   const res = await fetch(PROXY, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${tok}` },
+    signal,
     body: JSON.stringify({
       ...(task === 'system' ? { task: 'system' } : {}),
       stream: true,
@@ -641,6 +643,7 @@ export default function TutorPage() {
   const streamDispRef  = useRef<string>('');
   const streamDoneRef  = useRef<boolean>(false);
   const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   // ── In-memory conversation cache — keyed by "topicId:mode" ──
   // Survives topic switches within a session; cleared on page reload.
   const convCache = useRef<Map<string, Msg[]>>(new Map());
@@ -867,6 +870,8 @@ export default function TutorPage() {
     let updated: Msg[] = [...messages, { role: 'user', content: txt }];
     setMessages(updated);
     setLoading(true); setError(null);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     try {
       const sys = buildPrompt(career, level, topic, weakAreas, mode, courseContext, profileContext);
       // ── Condense if history is growing too long ────────────
@@ -882,7 +887,7 @@ export default function TutorPage() {
         const midx = partial.indexOf('[RESPONSE_START]');
         if (midx !== -1) streamRecvRef.current = partial.slice(midx + 17).trimStart();
         // No else — thinking stays hidden. stripAIThinking handles final reply if marker absent.
-      }, setAiUsage);
+      }, setAiUsage, 'chat', controller.signal);
       streamRecvRef.current = stripAIThinking(reply);
       streamDoneRef.current = true;
       await drainDone;
@@ -896,9 +901,21 @@ export default function TutorPage() {
       // ── Silently update learner profile in background ──────
       const tok = await getToken();
       maybeUpdateProfile(final.filter(m => !m.isSummary), tok);
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) {
+      // A real error, a timeout, or the user hitting Stop — either way the
+      // "Generating response…" indicator must clear instead of staying
+      // stuck on '' forever (it was previously never reset on this path).
+      if (streamTimerRef.current) { clearInterval(streamTimerRef.current); streamTimerRef.current = null; }
+      setStreamingContent(null);
+      const aborted = (e as Error).name === 'AbortError';
+      if (!aborted) setError((e as Error).message);
+    }
+    abortControllerRef.current = null;
     setLoading(false);
   };
+
+  // ── Stop an in-flight response ────────────────────────────────────────────
+  const stopGenerating = () => { abortControllerRef.current?.abort(); };
 
   const switchMode = async (m: Mode) => {
     // Gate paid modes — redirect to subscribe page for free users
@@ -1326,14 +1343,21 @@ export default function TutorPage() {
                     )}
                     <div className="flex gap-2 items-end">
                       <textarea ref={taRef} rows={1} value={input}
-                        placeholder={mode === 'lab' ? 'Paste your terminal output...' : mode === 'scenario' ? 'Your analysis...' : 'Answer or ask anything...'}
-                        className="flex-1 min-w-0 bg-background border border-border rounded-xl px-3 py-3 text-sm text-foreground resize-none min-h-[46px] max-h-[120px] outline-none focus:border-primary/50 transition-colors"
+                        placeholder={loading ? 'Waiting for a reply…' : mode === 'lab' ? 'Paste your terminal output...' : mode === 'scenario' ? 'Your analysis...' : 'Answer or ask anything...'}
+                        disabled={loading}
+                        className="flex-1 min-w-0 bg-background border border-border rounded-xl px-3 py-3 text-sm text-foreground resize-none min-h-[46px] max-h-[120px] outline-none focus:border-primary/50 transition-colors disabled:opacity-60"
                         onChange={e => { setInput(e.target.value); if (taRef.current) { taRef.current.style.height = 'auto'; taRef.current.style.height = Math.min(taRef.current.scrollHeight, 120) + 'px'; } }}
                         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
-                      <button onClick={() => send()} disabled={loading || !input.trim()} className="w-11 h-11 flex-shrink-0 bg-primary rounded-xl flex items-center justify-center hover:bg-primary/90 disabled:opacity-30"><Send className="h-4 w-4 text-primary-foreground" /></button>
+                      {loading ? (
+                        <button onClick={stopGenerating} title="Stop generating" className="w-11 h-11 flex-shrink-0 bg-destructive/15 border border-destructive/40 rounded-xl flex items-center justify-center hover:bg-destructive/25 transition-colors">
+                          <Square className="h-3.5 w-3.5 text-destructive fill-destructive" />
+                        </button>
+                      ) : (
+                        <button onClick={() => send()} disabled={!input.trim()} className="w-11 h-11 flex-shrink-0 bg-primary rounded-xl flex items-center justify-center hover:bg-primary/90 disabled:opacity-30"><Send className="h-4 w-4 text-primary-foreground" /></button>
+                      )}
                     </div>
                     <AIMessageCounter usage={aiUsage} tier={user?.tier} subscriptionExpiresAt={(user as Record<string, unknown> | null)?.subscription_expires_at as string | null} />
-                    <p className="text-[11px] font-mono text-muted-foreground mt-1 px-1">ENTER = send &nbsp;·&nbsp; SHIFT+ENTER = new line</p>
+                    <p className="text-[11px] font-mono text-muted-foreground mt-1 px-1">{loading ? 'Tap ■ to stop the response' : <>ENTER = send &nbsp;·&nbsp; SHIFT+ENTER = new line</>}</p>
                   </div>
                 )}
               </>
