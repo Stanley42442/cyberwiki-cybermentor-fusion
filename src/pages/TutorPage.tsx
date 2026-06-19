@@ -702,6 +702,7 @@ export default function TutorPage() {
   const streamDoneRef  = useRef<boolean>(false);
   const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const lastSentTextRef    = useRef<string>('');
   // ── In-memory conversation cache — keyed by "topicId:mode" ──
   // Survives topic switches within a session; cleared on page reload.
   const convCache = useRef<Map<string, Msg[]>>(new Map());
@@ -917,6 +918,7 @@ export default function TutorPage() {
   const send = async (overrideText?: string) => {
     const txt = (overrideText ?? input).trim();
     if (!txt || !topic || loading) return;
+    lastSentTextRef.current = txt;
     setInput('');
     if (taRef.current) taRef.current.style.height = 'auto';
 
@@ -1380,7 +1382,7 @@ export default function TutorPage() {
                     </div>
                   )}
                   {streamingContent === null && (loading || summarising) && <div className="flex gap-3"><div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div><div className="text-sm leading-7 flex items-center gap-1.5 px-1"><span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" /></div></div>}
-                  {error && <ErrorCard raw={error} onRetry={() => setError(null)} onDismiss={() => setError(null)} />}
+                  {error && <ErrorCard raw={error} onRetry={() => { setError(null); send(lastSentTextRef.current); }} onDismiss={() => setError(null)} />}
                   <div ref={msgsEnd} />
                 </div>
                 {started && mode !== 'quiz' && mode !== 'exam' && (
