@@ -703,6 +703,8 @@ export default function TutorPage() {
   const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastSentTextRef    = useRef<string>('');
+  const streamingBubbleRef = useRef<HTMLDivElement>(null);
+  const wasStreamingRef    = useRef<boolean>(false);
   // ── In-memory conversation cache — keyed by "topicId:mode" ──
   // Survives topic switches within a session; cleared on page reload.
   const convCache = useRef<Map<string, Msg[]>>(new Map());
@@ -768,7 +770,17 @@ export default function TutorPage() {
   }, [timerOn]);
 
   useEffect(() => { return () => { if (streamTimerRef.current) clearInterval(streamTimerRef.current); }; }, []);
-  useEffect(() => { msgsEnd.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, loading]);
+  useEffect(() => {
+    const last = messages[messages.length - 1];
+    if (last?.role === 'user') msgsEnd.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+  useEffect(() => {
+    const isStreaming = streamingContent !== null;
+    if (isStreaming && !wasStreamingRef.current) {
+      streamingBubbleRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    wasStreamingRef.current = isStreaming;
+  }, [streamingContent]);
 
   // ── Scroll sidebar to active topic whenever it changes ───────────────────────
   useEffect(() => {
@@ -1371,7 +1383,7 @@ export default function TutorPage() {
                     </div>
                   ))}
                   {streamingContent !== null && (
-                    <div className="flex gap-3 flex-row min-w-0">
+                    <div ref={streamingBubbleRef} className="flex gap-3 flex-row min-w-0">
                       <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
                       <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
                         {streamingContent === ''
