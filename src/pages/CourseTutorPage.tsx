@@ -686,6 +686,7 @@ export default function CourseTutorPage() {
   const streamDoneRef  = useRef<boolean>(false);
   const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const lastSentTextRef    = useRef<string>('');
 
   // ── Auth guard ──────────────────────────────────────────────────────────────
   useEffect(() => { if (!authLoading && !user) navigate('/login'); }, [user, authLoading, navigate]);
@@ -1030,6 +1031,7 @@ export default function CourseTutorPage() {
   const send = async (overrideText?: string) => {
     const text = (overrideText ?? input).trim();
     if (!text || loading || !activeTopic || !activeCourseId) return;
+    lastSentTextRef.current = text;
     setInput(''); if (taRef.current) taRef.current.style.height = 'auto';
     setError(null);
     if (/quiz\s*me/i.test(text)) { await switchMode('quiz'); return; }
@@ -1677,7 +1679,7 @@ export default function CourseTutorPage() {
                       </div>
                     </div>
                   )}
-                  {error && <ErrorCard raw={error} onRetry={() => setError(null)} onDismiss={() => setError(null)} />}
+                  {error && <ErrorCard raw={error} onRetry={() => { setError(null); send(lastSentTextRef.current); }} onDismiss={() => setError(null)} />}
                   <div ref={msgsEnd} />
                 </div>
 
