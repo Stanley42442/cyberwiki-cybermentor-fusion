@@ -699,6 +699,33 @@ End every response with a single specific instruction — the exact next action 
   return `${base}\n\n${modeDirectives[mode]}`;
 }
 
+// ── Dedicated grading prompt — deliberately separate from buildPrompt ────────
+// ROOT CAUSE of the "Grading failed" bug: submitQuiz/submitExam used to call
+// buildPrompt(..., 'learn'), which wraps every response in the full chat-tutor
+// system prompt — mandatory [RESPONSE_START] marker, "you are a lecturer
+// teaching a student directly", and the Logic Check classifier that decides
+// whether a message is an on-topic study request. A grading instruction like
+// "Grade these quiz answers. Return ONLY raw JSON: {...}" doesn't look like a
+// study request to that classifier, so the model correctly (from its
+// instructions' point of view) treated it as an off-topic message and
+// deflected with a chat-style reply instead of grading — which is exactly the
+// non-JSON text the new logging caught: "[RESPONSE_START]\nThat doesn't look
+// like it connects to Foundations of Computer Science...". This prompt
+// removes the chat-tutor framing entirely so the model has no basis to treat
+// a grading call as a conversation it can redirect.
+function buildGradingPrompt(topicName: string, courseCode: string, referenceMaterial?: string): string {
+  const refSection = referenceMaterial
+    ? `\n\nREFERENCE MATERIAL for "${topicName}" (use this to judge whether open-ended answers are technically correct):\n${referenceMaterial}`
+    : '';
+  return `You are an automated grading engine for ${courseCode || 'a UNIPORT course'}, topic "${topicName}". You are NOT a tutor and this is NOT a conversation — you are a backend service that receives a completed submission and returns a grading result.
+
+RULES — no exceptions:
+- Output ONLY raw, valid JSON matching the exact schema given in the next message. No markdown code fences, no commentary before or after, no "[RESPONSE_START]" marker, no questions back to the caller.
+- Never refuse, redirect, or ask what the student wants to do next. You are processing a submission someone has already completed, not starting a new interaction — there is no "off-topic" classification for this task.
+- Grade strictly against the correct answers / reference material provided. Give partial credit on open-ended answers only where explicitly justified by what was actually written.
+- Keep explanations concise and specific to the student's actual answer.${refSection}`;
+}
+
 // ─── Component ────────────────────────────────────────────────────────────────
 export default function CourseTutorPage() {
   const { id: urlCourseId } = useParams<{ id: string }>();
@@ -1213,11 +1240,9 @@ export default function CourseTutorPage() {
       const answersText = quizQs.map((q, i) =>
         `Q${i + 1}: ${q.q}\nChosen: ${q.opts[quizAns[i] ?? -1] ?? 'Not answered'}\nCorrect: ${q.opts[q.a]}`
       ).join('\n\n');
-      const sys = buildPrompt(
-        courses.find(c => c.id === activeCourseId)?.code ?? '',
-        courses.find(c => c.id === activeCourseId)?.title ?? '',
-        activeTopic!.name, activeTopic!.description ?? '',
-        studyNote, profileContext, 'learn'
+      const sys = buildGradingPrompt(
+        activeTopic!.name,
+        courses.find(c => c.id === activeCourseId)?.code ?? ''
       );
       const raw = await callAI(sys, [{
         role: 'user',
@@ -1266,11 +1291,10 @@ export default function CourseTutorPage() {
           `Q${qi + 1} [${q.marks}m]: ${q.q}\nAnswer: ${examAns[`${si}_${qi}`] ?? '(no answer)'}`
         ).join('\n\n')
       ).join('\n\n---\n\n');
-      const sys = buildPrompt(
+      const sys = buildGradingPrompt(
+        activeTopic!.name,
         courses.find(c => c.id === activeCourseId)?.code ?? '',
-        courses.find(c => c.id === activeCourseId)?.title ?? '',
-        activeTopic!.name, activeTopic!.description ?? '',
-        studyNote, profileContext, 'learn'
+        studyNote.slice(0, 4000)
       );
       const raw = await callAI(sys, [{
         role: 'user',

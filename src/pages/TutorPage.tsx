@@ -610,6 +610,33 @@ JOB SCENARIO:
 No asterisk stage directions. Characters speak through words only.` : ''}`;
 }
 
+// ── Dedicated grading prompt — deliberately separate from buildPrompt ────────
+// ROOT CAUSE of the "Grading failed" bug: submitQuiz/submitExam used to call
+// buildPrompt(..., 'learn'), which wraps every response in the full
+// chat-mentor persona — mandatory [RESPONSE_START] marker, "you are a senior
+// colleague mentoring this student directly", and a tone built entirely
+// around responding to what the student says in conversation. A grading
+// instruction like "Grade these quiz answers. Return ONLY raw JSON: {...}"
+// doesn't read like a normal mentoring exchange, so the model applied its
+// persona's judgment and deflected with a chat-style reply instead of
+// grading — confirmed directly by the new logging, which caught the model
+// returning "[RESPONSE_START]\nThat doesn't look like it connects to
+// Foundations of Computer Science..." instead of JSON. This prompt removes
+// the mentor-persona framing entirely so there's nothing for the model to
+// "respond to" — it's just a grading task.
+function buildGradingPrompt(careerTitle: string, topicName: string, referenceMaterial?: string): string {
+  const refSection = referenceMaterial
+    ? `\n\nREFERENCE MATERIAL for "${topicName}" (use this to judge whether open-ended answers are technically correct):\n${referenceMaterial}`
+    : '';
+  return `You are an automated grading engine for a ${careerTitle || 'cybersecurity'} interview-prep assessment, topic "${topicName}". You are NOT a mentor and this is NOT a conversation — you are a backend service that receives a completed submission and returns a grading result.
+
+RULES — no exceptions:
+- Output ONLY raw, valid JSON matching the exact schema given in the next message. No markdown code fences, no commentary before or after, no "[RESPONSE_START]" marker, no questions back to the caller.
+- Never refuse, redirect, or ask what the student wants to do next. You are processing a submission someone has already completed, not starting a new interaction — there is no "off-topic" classification for this task.
+- Grade strictly against the correct answers / reference material provided. Give partial credit on open-ended answers only where explicitly justified by what was actually written.
+- Keep explanations concise and specific to the student's actual answer.${refSection}`;
+}
+
 function parseBlockGate(raw: string) {
   const blockMatch = raw.match(/<!--BLOCK_COMPLETE:(.+?)-->/);
   const allDone    = /<!--ALL_BLOCKS_COMPLETE-->/.test(raw);
@@ -1102,7 +1129,7 @@ export default function TutorPage() {
   const submitQuiz = async () => {
     setQuizPhase('grading'); setLoading(true);
     try {
-      const sys = buildPrompt(career, level, topic, weakAreas, 'learn', courseContext, profileContext);
+      const sys = buildGradingPrompt(career?.title ?? '', topic?.title ?? '');
       const answersText = quizQs.map((q, i) => `Q${i + 1}: ${q.q}\nChosen: ${q.opts[quizAns[i] ?? -1] ?? 'Not answered'}\nCorrect: ${q.opts[q.a]}`).join('\n\n');
       const raw = await callAI(sys, [{ role: 'user', content: `Grade these quiz answers. Return ONLY raw JSON: {"score":N,"results":[{"q":"...","chosen":"...","correct":"...","is_correct":true/false,"explanation":"..."}],"weak_areas":["..."],"overall_feedback":"..."}\n\nAnswers:\n${answersText}` }], setAiUsage);
       const parsed = parseAIJson(raw, 'Quiz grading');
@@ -1127,7 +1154,7 @@ export default function TutorPage() {
   const submitExam = async () => {
     setTimerOn(false); setExamPhase('grading'); setLoading(true);
     try {
-      const sys = buildPrompt(career, level, topic, weakAreas, 'learn', courseContext, profileContext);
+      const sys = buildGradingPrompt(career?.title ?? '', topic?.title ?? '');
       const answersText = examSecs.map((sec, si) =>
         `${sec.name}:\n` + sec.questions.map((q, qi) => `Q${qi + 1} [${q.marks}m]: ${q.q}\nAnswer: ${examAns[`${si}_${qi}`] ?? '(no answer)'}`).join('\n\n')
       ).join('\n\n---\n\n');
