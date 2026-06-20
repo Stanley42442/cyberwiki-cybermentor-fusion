@@ -1,4 +1,8 @@
 // supabase/functions/gemini-proxy/index.ts
+// EDGE_FN_VERSION: 2026-06-20-key-ladder-fix — bump this string on every future
+// edit so `grep EDGE_FN_VERSION` on the deployed/committed file always tells
+// you, in one second, whether the version you think you deployed is the one
+// that's actually there.
 // ─────────────────────────────────────────────────────────────────────────────
 // Two task types:
 //
