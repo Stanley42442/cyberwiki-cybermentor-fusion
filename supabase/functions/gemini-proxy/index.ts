@@ -148,64 +148,114 @@ function withTimeoutSignal(ms: number): { signal: AbortSignal; clear: () => void
 // Set this in Supabase Edge Function secrets — never in Vercel (frontend never calls Gemini directly).
 function parseGeminiKeys(): string[] {
   return (Deno.env.get('GEMINI_API_KEYS') ?? '')
-    .split(',').map(k => k.trim()).filter(Boolean);
-}
-
-function isRateLimit(status: number): boolean {
-  return status === 429;
+    .split(',').map((k: string) => k.trim()).filter(Boolean);
 }
 
 // ── Provider: Google Gemini REST ──────────────────────────────────────────────
-// Rotates through all available keys per model before giving up.
+// Rotates through every available key for THIS model on any failure — not
+// just rate-limit — before giving up and letting the outer chain fall
+// through to the next model (e.g. gemma exhausts all keys before flash-lite
+// is ever tried; flash-lite exhausts all keys before Groq is tried).
 async function callGoogle(modelId: string, req: GeminiRequest): Promise<string> {
   const keys = parseGeminiKeys();
   if (!keys.length) throw new Error('GEMINI_API_KEYS not set');
   const body: Record<string, unknown> = { contents: req.contents };
   if (req.system_instruction) body.system_instruction = req.system_instruction;
-  // Disable thinking budget — prevents planning text leaking into streaming output
-  body.generationConfig = { ...(req.generationConfig ?? {}), thinkingConfig: { thinkingBudget: 0 } };
+  // Disable thinking budget — prevents planning text leaking into streaming output.
+  // IMPORTANT: Gemma models (gemma-4-31b-it) have no "thinking" mode at all and
+  // reject this field outright with HTTP 400 "Thinking budget is not supported
+  // for this model" — which was silently killing every single call to our
+  // primary, best-quality model. Only attach it for genuine Gemini models.
+  const generationConfig: Record<string, unknown> = { ...(req.generationConfig ?? {}) };
+  if (!modelId.startsWith('gemma')) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+  body.generationConfig = generationConfig;
+  const errs: string[] = [];
   for (const key of keys) {
     try {
       const r = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${key}`,
         { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
       );
-      if (isRateLimit(r.status)) {
-        console.warn(`[proxy] ${modelId} rate-limited on key …${key.slice(-4)}, trying next key`);
+      if (!r.ok) {
+        const errText = await r.text();
+        console.warn(`[proxy] ${modelId} HTTP ${r.status} on key …${key.slice(-4)}, trying next key`);
+        errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
         continue;
       }
-      if (!r.ok) throw new Error(`Google/${modelId} HTTP ${r.status}: ${await r.text()}`);
       const d = await r.json();
       const parts = d.candidates?.[0]?.content?.parts;
-      if (!parts?.length) throw new Error(`Google/${modelId} returned no content`);
+      if (!parts?.length) {
+        console.warn(`[proxy] ${modelId} returned no content on key …${key.slice(-4)}, trying next key`);
+        errs.push(`…${key.slice(-4)}: no content`);
+        continue;
+      }
       // Skip reasoning/thought parts that gemma sometimes emits
       const target = parts.find((p: Record<string, unknown>) => p.text && !p.thought) ?? parts[parts.length - 1];
       const t = target?.text as string | undefined;
-      if (!t) throw new Error(`Google/${modelId} empty text`);
-      return t;
-    } catch (e) {
-      if (isRateLimit((e as { status?: number })?.status ?? 0)) {
-        console.warn(`[proxy] ${modelId} rate-limit exception on key …${key.slice(-4)}, trying next key`);
+      if (!t) {
+        console.warn(`[proxy] ${modelId} empty text on key …${key.slice(-4)}, trying next key`);
+        errs.push(`…${key.slice(-4)}: empty text`);
         continue;
       }
-      throw e;
+      return t;
+    } catch (e) {
+      console.warn(`[proxy] ${modelId} exception on key …${key.slice(-4)}: ${(e as Error).message}, trying next key`);
+      errs.push(`…${key.slice(-4)}: ${(e as Error).message}`);
+      continue;
     }
   }
-  throw new Error(`Google/${modelId}: all ${keys.length} keys rate-limited`);
+  throw new Error(`Google/${modelId}: all ${keys.length} keys failed — ${errs.join(' | ')}`);
 }
 
 // ── Provider: Groq (OpenAI-compatible) ───────────────────────────────────────
-async function callGroq(modelId: string, req: GeminiRequest): Promise<string> {
-  const key = Deno.env.get('GROQ_API_KEY');
-  if (!key) throw new Error('GROQ_API_KEY not set');
+// Groq's on-demand tier caps tokens-PER-MINUTE far below what a long tutoring
+// session accumulates (12,000 for the 70B model, 6,000 for 8B-instant) — and
+// in practice that's a per-request ceiling too, since a single oversized
+// request blows the whole minute's budget by itself regardless of how little
+// else has been sent. By message 6-7 of a session the full system prompt +
+// conversation history routinely hits 15,000-18,000+ tokens, which means
+// every Groq fallback call guaranteed-413s once a session runs long — these
+// were NOT random rate-limit hits, they were deterministic on any non-trivial
+// conversation. Trim the conversation history (never the system prompt,
+// never the most recent turn) to fit a safe budget before calling Groq.
+function estimateTokens(s: string): number {
+  // Rough but good enough for budgeting — actual tokenizer not needed here.
+  return Math.ceil(s.length / 4);
+}
+
+function buildGroqMessages(req: GeminiRequest, modelId: string): { role: string; content: string }[] {
   const sys = req.system_instruction?.parts?.map(p => p.text).join('\n') ?? '';
-  const msgs = [
+  const sysTokens = estimateTokens(sys);
+  // Leave headroom for the system prompt itself + the model's own reply.
+  const cap = modelId === 'llama-3.1-8b-instant' ? 6000 : 12000;
+  const budget = Math.max(500, cap - sysTokens - 1000);
+  const kept: typeof req.contents = [];
+  let used = 0;
+  // Walk backwards from the most recent turn, keeping whole turns until the
+  // budget runs out. Always keep at least the most recent turn even if it
+  // alone exceeds budget — an over-budget call that might still succeed
+  // beats silently dropping the student's actual question.
+  for (let i = req.contents.length - 1; i >= 0; i--) {
+    const t = estimateTokens(req.contents[i].parts.map(p => p.text).join(''));
+    if (used + t > budget && kept.length > 0) break;
+    kept.unshift(req.contents[i]);
+    used += t;
+  }
+  return [
     ...(sys ? [{ role: 'system', content: sys }] : []),
-    ...req.contents.map(c => ({
+    ...kept.map(c => ({
       role: c.role === 'model' ? 'assistant' : 'user',
       content: c.parts.map(p => p.text).join(''),
     })),
   ];
+}
+
+async function callGroq(modelId: string, req: GeminiRequest): Promise<string> {
+  const key = Deno.env.get('GROQ_API_KEY');
+  if (!key) throw new Error('GROQ_API_KEY not set');
+  const msgs = buildGroqMessages(req, modelId);
   const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
@@ -236,21 +286,30 @@ async function callGeminiStream(
   if (!keys.length) throw new Error('GEMINI_API_KEYS not set');
   const body: Record<string, unknown> = { contents: req.contents };
   if (req.system_instruction) body.system_instruction = req.system_instruction;
-  // Disable thinking budget — prevents planning text leaking into streaming output
-  body.generationConfig = { ...(req.generationConfig ?? {}), thinkingConfig: { thinkingBudget: 0 } };
-  
+  // Disable thinking budget — prevents planning text leaking into streaming output.
+  // Same gate as callGoogle: gemma-4-31b-it has no thinking mode and 400s on
+  // this field every single time if it's present.
+  const generationConfig: Record<string, unknown> = { ...(req.generationConfig ?? {}) };
+  if (!modelId.startsWith('gemma')) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+  body.generationConfig = generationConfig;
+
+  const errs: string[] = [];
   for (const key of keys) {
+    let forwardedAny = false;
     try {
       const r = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:streamGenerateContent?key=${key}&alt=sse`,
         { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal }
       );
-      if (isRateLimit(r.status)) {
-        console.warn(`[proxy] ${modelId} rate-limited on key …${key.slice(-4)}`);
+      if (!r.ok) {
+        const errText = await r.text();
+        console.warn(`[proxy] ${modelId} HTTP ${r.status} on key …${key.slice(-4)}, trying next key`);
+        errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
         continue;
       }
-      if (!r.ok) throw new Error(`Gemini/${modelId} HTTP ${r.status}: ${await r.text()}`);
-      
+
       const reader = r.body!.getReader();
       const dec    = new TextDecoder();
       let buf = '';
@@ -262,7 +321,6 @@ async function callGeminiStream(
       // the model forgets the marker entirely.
       const STREAM_MARKER = '[RESPONSE_START]';
       let markerFound = false;
-      let forwardedAny = false;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -297,21 +355,27 @@ async function callGeminiStream(
       // If the model never emitted the marker (or emitted it with nothing
       // after it), every chunk in this stream was dropped as "thinking" —
       // there is nothing for the frontend to recover, since we never sent
-      // it any bytes. Treat this the same as a backend failure so the
-      // existing fallback chain (flash-lite → Groq 70B → Groq 8B) retries
-      // with a model that's actually producing visible output, instead of
-      // silently returning an empty reply to the student.
-      if (!forwardedAny) throw new Error(`Gemini/${modelId}: stream completed without emitting [RESPONSE_START] — no visible content produced`);
-      return;
-    } catch (e) {
-      if (isRateLimit((e as { status?: number })?.status ?? 0)) {
-        console.warn(`[proxy] ${modelId} rate-limit on key …${key.slice(-4)}, trying next`);
+      // it any bytes. Try the next key for this same model before giving up
+      // on the model entirely.
+      if (!forwardedAny) {
+        console.warn(`[proxy] ${modelId} on key …${key.slice(-4)}: stream completed without emitting [RESPONSE_START], trying next key`);
+        errs.push(`…${key.slice(-4)}: no [RESPONSE_START] emitted`);
         continue;
       }
-      throw e;
+      return;
+    } catch (e) {
+      if (forwardedAny) {
+        // Content from this key's attempt has already reached the student —
+        // retrying a different key now would duplicate/garble what's already
+        // on screen. Fail the whole model rather than retry mid-stream.
+        throw e;
+      }
+      console.warn(`[proxy] ${modelId} exception on key …${key.slice(-4)}: ${(e as Error).message}, trying next key`);
+      errs.push(`…${key.slice(-4)}: ${(e as Error).message}`);
+      continue;
     }
   }
-  throw new Error(`Gemini/${modelId}: all ${keys.length} keys failed`);
+  throw new Error(`Gemini/${modelId}: all ${keys.length} keys failed — ${errs.join(' | ')}`);
 }
 
 // callGroqStream: Groq supports standard SSE streaming (OpenAI-compat format)
@@ -324,14 +388,7 @@ async function callGroqStream(
 ): Promise<void> {
   const key = Deno.env.get('GROQ_API_KEY');
   if (!key) throw new Error('GROQ_API_KEY not set');
-  const sys  = req.system_instruction?.parts?.map(p => p.text).join('\n') ?? '';
-  const msgs = [
-    ...(sys ? [{ role: 'system', content: sys }] : []),
-    ...req.contents.map(c => ({
-      role: c.role === 'model' ? 'assistant' : 'user',
-      content: c.parts.map(p => p.text).join(''),
-    })),
-  ];
+  const msgs = buildGroqMessages(req, modelId);
   const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
@@ -374,7 +431,7 @@ async function callGroqStream(
 }
 
 // ── Main handler ──────────────────────────────────────────────────────────────
-Deno.serve(async (req) => {
+Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
   try {
@@ -441,6 +498,11 @@ Deno.serve(async (req) => {
       const stream = new ReadableStream<Uint8Array>({
         async start(ctrl) {
           let streamed = false;
+          // Collect the real per-model failure reason at each step — previously
+          // these were only console.warn'd and discarded, so when all four
+          // backends failed the client only ever saw a generic "no response"
+          // message with zero clue which model(s) rejected what, or why.
+          const errs: string[] = [];
           // 1st — gemma-4-31b-it (Gemini, best quality, same model as non-streaming)
           // 40s cap matches the non-streaming primary timeout — generous for a
           // slow day, but never indefinite.
@@ -449,29 +511,38 @@ Deno.serve(async (req) => {
             await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, t1.signal);
             streamed = true;
           } catch (e1) {
-            console.warn('[proxy] streaming gemma-4-31b-it failed:', (e1 as Error).message);
+            const msg1 = (e1 as Error).message;
+            console.warn('[proxy] streaming gemma-4-31b-it failed:', msg1);
+            errs.push(`gemma-31b: ${msg1}`);
             // 2nd — gemini-3.1-flash-lite (Gemini, fast + reliable)
             const t2 = withTimeoutSignal(15_000);
             try {
               await callGeminiStream('gemini-3.1-flash-lite', body, ctrl, enc, t2.signal);
               streamed = true;
             } catch (e2) {
-              console.warn('[proxy] streaming gemini-flash-lite failed:', (e2 as Error).message);
+              const msg2 = (e2 as Error).message;
+              console.warn('[proxy] streaming gemini-flash-lite failed:', msg2);
+              errs.push(`flash-lite: ${msg2}`);
               // 3rd — Groq 70B (generous free tier, good quality)
               const t3 = withTimeoutSignal(15_000);
               try {
                 await callGroqStream('llama-3.3-70b-versatile', body, ctrl, enc, t3.signal);
                 streamed = true;
               } catch (e3) {
-                console.warn('[proxy] streaming groq-70b failed:', (e3 as Error).message);
+                const msg3 = (e3 as Error).message;
+                console.warn('[proxy] streaming groq-70b failed:', msg3);
+                errs.push(`groq-70b: ${msg3}`);
                 // 4th — Groq 8B (emergency, ~300ms)
                 const t4 = withTimeoutSignal(10_000);
                 try {
                   await callGroqStream('llama-3.1-8b-instant', body, ctrl, enc, t4.signal);
                   streamed = true;
                 } catch (e4) {
-                  console.warn('[proxy] streaming groq-instant failed:', (e4 as Error).message);
-                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ error: 'No response generated by any backend — please try rephrasing your message and try again.' })}\n\n`));
+                  const msg4 = (e4 as Error).message;
+                  console.warn('[proxy] streaming groq-instant failed:', msg4);
+                  errs.push(`groq-instant: ${msg4}`);
+                  console.error('[proxy] ALL streaming backends failed:', errs.join(' | '));
+                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ error: `All backends failed: ${errs.join(' | ')}` })}\n\n`));
                 } finally { t4.clear(); }
               } finally { t3.clear(); }
             } finally { t2.clear(); }

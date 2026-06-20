@@ -467,6 +467,7 @@ TEACHING STANDARD \u2014 every skill must hit all eight of these before you move
    - **Term three:** definition.
    Define terms the moment you first use them. If a Career Check will require a specific term, that term must appear in this list first.
 5. PREREQUISITE VOCABULARY: If this skill builds on a concept the student may not know yet, define the prerequisite first. Never use a term as a building block without laying its foundation. Before explaining mTLS, explain TLS. Before RBAC, establish what "role" and "permission" mean in a system context.
+   NO BARE JARGON — this has no silent exception: if a sentence anywhere in your reply contains a technical noun (kernel, socket, hash, register, RBAC, daemon — anything a non-specialist wouldn't already know), the student must either have already been taught that term in this session, or you define it in that same sentence or the one after it. If the full concept genuinely belongs to a later topic outside this session's scope, you may still name it, but only paired with an explicit forward-reference plus a one-clause working definition in the same breath. Never let a technical term pass through a sentence undefined and unflagged, even in a passing aside or example.
 6. NIGERIAN CONTEXT: Anchor the skill in a specific Nigerian employer scenario \u2014 a Lagos fintech, a Port Harcourt bank, a telco, a government agency. Make it concrete. "Flutterwave had to do X because CBN requires Y" is more useful than "a company once needed this."
 7. ROOKIE MISTAKE: use the Rookie Mistake: callout defined in COMMUNICATION RULES. Name the specific error that gets junior ${career?.title ?? 'candidates'} rejected or costs them in their first week. Follow with: (1) why it costs them the job or causes an incident, (2) the correct professional approach.
 8. INTERVIEW INTEL: use the Interview Intel: callout defined in COMMUNICATION RULES. Write the exact technical question a Nigerian bank, fintech, or international company asks in a screening call for this skill. Follow with Strong answer: (genuine depth, specific tools and workflow) and Weak answer: (what gets rejected and explicitly why).
@@ -927,20 +928,27 @@ export default function TutorPage() {
   // overrideText lets callers (e.g. the "Ready for X" gate button) pass the
   // text to send directly instead of relying on `input` state — see the
   // matching comment in CourseTutorPage.tsx for why this matters.
-  const send = async (overrideText?: string) => {
+  const send = async (overrideText?: string, isRetry = false) => {
     const txt = (overrideText ?? input).trim();
     if (!txt || !topic || loading) return;
     lastSentTextRef.current = txt;
-    setInput('');
-    if (taRef.current) taRef.current.style.height = 'auto';
+    if (!isRetry) {
+      setInput('');
+      if (taRef.current) taRef.current.style.height = 'auto';
+    }
 
-    if (/^quiz\s*me/i.test(txt)) { await switchMode('quiz'); return; }
-    if (/^lab$/i.test(txt)) { await switchMode('lab'); return; }
-    if (/^scenario$/i.test(txt)) { await switchMode('scenario'); return; }
-    if (/^exam$/i.test(txt)) { await switchMode('exam'); return; }
+    if (!isRetry) {
+      if (/^quiz\s*me/i.test(txt)) { await switchMode('quiz'); return; }
+      if (/^lab$/i.test(txt)) { await switchMode('lab'); return; }
+      if (/^scenario$/i.test(txt)) { await switchMode('scenario'); return; }
+      if (/^exam$/i.test(txt)) { await switchMode('exam'); return; }
+    }
 
-    let updated: Msg[] = [...messages, { role: 'user', content: txt }];
-    setMessages(updated);
+    // On retry, the user's message is already sitting in `messages` from the
+    // failed attempt — re-appending it here was duplicating it in the
+    // transcript every time "Try again" was clicked.
+    let updated: Msg[] = isRetry ? messages : [...messages, { role: 'user', content: txt }];
+    if (!isRetry) setMessages(updated);
     setLoading(true); setError(null);
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -980,7 +988,10 @@ export default function TutorPage() {
       if (streamTimerRef.current) { clearInterval(streamTimerRef.current); streamTimerRef.current = null; }
       setStreamingContent(null);
       const aborted = (e as Error).name === 'AbortError';
-      if (!aborted) setError((e as Error).message);
+      if (!aborted) {
+        console.error('[AI] request failed:', (e as Error).message);
+        setError((e as Error).message);
+      }
     }
     abortControllerRef.current = null;
     setLoading(false);
@@ -1394,7 +1405,7 @@ export default function TutorPage() {
                     </div>
                   )}
                   {streamingContent === null && (loading || summarising) && <div className="flex gap-3"><div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div><div className="text-sm leading-7 flex items-center gap-1.5 px-1"><span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" /></div></div>}
-                  {error && <ErrorCard raw={error} onRetry={() => { setError(null); send(lastSentTextRef.current); }} onDismiss={() => setError(null)} />}
+                  {error && <ErrorCard raw={error} onRetry={() => { setError(null); send(lastSentTextRef.current, true); }} onDismiss={() => setError(null)} />}
                   <div ref={msgsEnd} />
                 </div>
                 {started && mode !== 'quiz' && mode !== 'exam' && (
