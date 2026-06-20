@@ -90,6 +90,9 @@ const TAG_TYPE_MAP: Record<string, string> = {
   'logic-check':             'logic-check',
   'common-mistake':          'common-mistake',
   'professional-expression': 'professional-expression',
+  'professional-vocabulary': 'professional-vocabulary',
+  'real-world-example':      'real-world-example',
+  'nigerian-context':        'nigerian-context',
   'exam-tip':                'exam-tip',
   'hint':                    'hint',
   'correct':                 'correct',
@@ -110,6 +113,9 @@ const CALLOUT_STYLES: Record<string, CalloutStyle> = {
   'logic-check':             { border:'border-blue-500/60',    bg:'bg-blue-500/5',    label:'🧠 LOGIC CHECK',           labelColor:'text-blue-400'    },
   'common-mistake':          { border:'border-red-500/60',     bg:'bg-red-500/5',     label:'⚠ COMMON MISTAKE',        labelColor:'text-red-400'     },
   'professional-expression': { border:'border-yellow-500/50',  bg:'bg-yellow-500/5',  label:'💼 PROFESSIONAL EXPRESSION', labelColor:'text-yellow-400',  italic:true },
+  'professional-vocabulary': { border:'border-indigo-400/60',  bg:'bg-indigo-400/5',  label:'📚 PROFESSIONAL VOCABULARY', labelColor:'text-indigo-400'  },
+  'real-world-example':      { border:'border-teal-400/60',    bg:'bg-teal-400/5',    label:'🌍 REAL-WORLD EXAMPLE',      labelColor:'text-teal-400'    },
+  'nigerian-context':        { border:'border-pink-400/60',    bg:'bg-pink-400/5',    label:'🇳🇬 NIGERIAN CONTEXT',       labelColor:'text-pink-400'     },
   'exam-tip':                { border:'border-violet-400/60',  bg:'bg-violet-400/5',  label:'📝 EXAM TIP',              labelColor:'text-violet-400'  },
   'hint':                    { border:'border-sky-400/60',     bg:'bg-sky-400/5',     label:'💡 HINT',                  labelColor:'text-sky-400'     },
   'correct':                 { border:'border-emerald-400/60', bg:'bg-emerald-400/5', label:'✓ CORRECT',                labelColor:'text-emerald-400' },
@@ -180,11 +186,34 @@ function CalloutCard({ type, body }: { type: string; body: string }) {
       <span className={`text-[10px] font-mono font-bold tracking-widest ${style.labelColor} block mb-2`}>
         {style.label}
       </span>
-      {paragraphs.map((para, idx) => (
-        <p key={idx} className={`text-sm leading-relaxed text-foreground/90 ${style.italic ? 'italic' : ''} ${idx > 0 ? 'mt-2' : ''}`}>
-          {renderInline(para)}
-        </p>
-      ))}
+      {paragraphs.map((para, idx) => {
+        // If every line in this block is a bullet ("- "/"• "/"* ") or numbered
+        // ("1. ") item, render a real list so each term/point lands on its own
+        // line — a single-newline-separated run of "- Term — def" lines was
+        // previously collapsing into one run-on sentence, since browsers
+        // ignore bare \n inside a <p> with normal white-space handling.
+        const lines = para.split('\n').map(l => l.trim()).filter(Boolean);
+        const isBulleted = lines.length > 1 && lines.every(l => /^[-•*]\s+/.test(l));
+        const isNumbered = lines.length > 1 && lines.every(l => /^\d+[.)]\s+/.test(l));
+        if (isBulleted || isNumbered) {
+          const ListTag = isNumbered ? 'ol' : 'ul';
+          const listClass = isNumbered ? 'list-decimal' : 'list-disc';
+          return (
+            <ListTag key={idx} className={`${listClass} pl-5 space-y-1.5 ${idx > 0 ? 'mt-2' : ''}`}>
+              {lines.map((line, li) => (
+                <li key={li} className={`text-sm leading-relaxed text-foreground/90 ${style.italic ? 'italic' : ''}`}>
+                  {renderInline(line.replace(/^([-•*]|\d+[.)])\s+/, ''))}
+                </li>
+              ))}
+            </ListTag>
+          );
+        }
+        return (
+          <p key={idx} className={`text-sm leading-relaxed text-foreground/90 ${style.italic ? 'italic' : ''} ${idx > 0 ? 'mt-2' : ''}`}>
+            {renderInline(para)}
+          </p>
+        );
+      })}
     </div>
   );
 }
@@ -204,13 +233,19 @@ const CALLOUT_PATTERNS: PatternEntry[] = [
   { pattern: /^Hint\s*:/i,                                                                        type: 'hint'                   },
   { pattern: /^✅\s*Correct/i,                                                                    type: 'correct'                },
   { pattern: /^🔥/,                                                                                type: 'excellent'              },
-  { pattern: /^Professional\s*(expression|way)[:\s]/i,                                            type: 'professional-expression'},
+  { pattern: /^💼?\s*Professional\s*(expression|way)[:\s]/i,                                       type: 'professional-expression'},
   { pattern: /^The professional\s*(expression|way|statement)\s*(for|is|to)/i,                    type: 'professional-expression'},
   { pattern: /^In a professional\s*(context|setting|environment)/i,                               type: 'professional-expression'},
   { pattern: /^In a (technical meeting|board meeting|job interview|meeting)/i,                    type: 'professional-expression'},
   { pattern: /^Professionally[,\s]/i,                                                             type: 'professional-expression'},
   { pattern: /^You would (say|express|state)\s*this\s*(professionally|in)/i,                     type: 'professional-expression'},
   { pattern: /^In (your|a) (professional|technical|security)\s*(context|report|meeting|brief)/i, type: 'professional-expression'},
+  { pattern: /^📚?\s*Professional\s*Vocabulary\s*:/i,                                              type: 'professional-vocabulary'},
+  { pattern: /^Professional\s*Vocabulary\s*:/i,                                                   type: 'professional-vocabulary'},
+  { pattern: /^🌍?\s*Real-?World\s*Example\s*:/i,                                                  type: 'real-world-example'     },
+  { pattern: /^Real-?World\s*Example\s*:/i,                                                       type: 'real-world-example'     },
+  { pattern: /^🇳🇬?\s*Nigerian\s*Context\s*:/i,                                                    type: 'nigerian-context'        },
+  { pattern: /^Nigerian\s*Context\s*:/i,                                                          type: 'nigerian-context'        },
   // ── Career tutor patterns ─────────────────────────────────────────────────
   { pattern: /^Career\s*Check\s*:/i,                                                             type: 'career-check'     },
   { pattern: /^🎯?\s*Interview\s*Intel\s*:/i,                                                   type: 'interview-intel'  },
@@ -362,7 +397,7 @@ function segmentContent(text: string): Segment[] {
     if (patternEntry) {
       const blockLines: string[] = [raw];
       i++;
-      const isMultiPara = ['logic-check', 'scenario', 'career-check', 'interview-intel', 'common-mistake', 'rookie-mistake', 'hint', 'exam-tip', 'professional-expression'].includes(patternEntry.type);
+      const isMultiPara = ['logic-check', 'scenario', 'career-check', 'interview-intel', 'common-mistake', 'rookie-mistake', 'hint', 'exam-tip', 'professional-expression', 'professional-vocabulary', 'real-world-example', 'nigerian-context'].includes(patternEntry.type);
       let blankRun = 0;
       while (i < lines.length) {
         const nt = lines[i].trim();

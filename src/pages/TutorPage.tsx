@@ -31,7 +31,7 @@ function friendlyError(raw: string): { title: string; message: string; canRetry:
   // ── Auth & access ──────────────────────────────────────────────────────────
   if (m.includes('jwt expired') || m.includes('token expired') || m.includes('session expired'))
     return { title: 'Session expired', message: "You've been signed out. Refresh the page to sign back in.", canRetry: false };
-  if (m.includes('401') || m.includes('unauthorized') || m.includes('jwt') || m.includes('token'))
+  if (m.includes('401') || m.includes('unauthorized') || m.includes('jwt') || m.includes('bearer token') || m.includes('access_token'))
     return { title: 'Not signed in', message: "Sign in to use the AI tutor.", canRetry: false };
   if (m.includes('subscription') || m.includes('not subscribed') || m.includes('upgrade'))
     return { title: 'Subscription required', message: "This feature is for subscribers. Upgrade your plan to continue.", canRetry: false };
@@ -128,7 +128,18 @@ const SUMMARY_TRIGGER = 20;   // start summarising when history reaches this
 
 async function getToken(): Promise<string> {
   const { data } = await supabase.auth.getSession();
-  return data.session?.access_token ?? '';
+  let session = data.session;
+  // If there's no session, or the access token is already expired or about
+  // to expire in the next 30s, refresh proactively before using it. A long
+  // tutoring session can outlive the access token's lifetime — without this,
+  // a student who never signed out gets a confusing "Not signed in" error
+  // the moment the edge function correctly rejects a stale bearer token.
+  const expiringSoon = session?.expires_at != null && session.expires_at * 1000 - Date.now() < 30_000;
+  if (!session || expiringSoon) {
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    if (refreshed.session) session = refreshed.session;
+  }
+  return session?.access_token ?? '';
 }
 
 // Summarises the oldest half of a conversation into one compact block.
@@ -196,15 +207,23 @@ async function callAI(
     generationConfig: { maxOutputTokens: 8192, temperature: 0.9, topP: 0.95 },
   };
   if (task === 'system') body.task = 'system';
-  const res = await fetch(PROXY, {
+  const doFetch = (bearer: string) => fetch(PROXY, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       apikey: ANON_KEY,
-      Authorization: `Bearer ${tok}`,
+      Authorization: `Bearer ${bearer}`,
     },
     body: JSON.stringify(body),
   });
+  let res = await doFetch(tok);
+  if (res.status === 401) {
+    // Token may have gone stale between getToken() and this request landing
+    // — refresh once and retry before telling a signed-in student they're
+    // signed out.
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    if (refreshed.session?.access_token) res = await doFetch(refreshed.session.access_token);
+  }
   if (!res.ok) throw new Error(`Proxy error: ${res.status}`);
   const data = await res.json();
   if (data.error) throw new Error(data.error.message ?? 'AI error');
@@ -227,19 +246,25 @@ async function callAIStream(
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: m.content }],
   }));
-  const res = await fetch(PROXY, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${tok}` },
-    signal,
-    body: JSON.stringify({
-      ...(task === 'system' ? { task: 'system' } : {}),
-      stream: true,
-      model: 'gemma-4-31b-it',
-      system_instruction: { parts: [{ text: systemPrompt }] },
-      contents,
-      generationConfig: { maxOutputTokens: 8192, temperature: 0.9, topP: 0.95 },
-    }),
+  const payload = JSON.stringify({
+    ...(task === 'system' ? { task: 'system' } : {}),
+    stream: true,
+    model: 'gemma-4-31b-it',
+    system_instruction: { parts: [{ text: systemPrompt }] },
+    contents,
+    generationConfig: { maxOutputTokens: 8192, temperature: 0.9, topP: 0.95 },
   });
+  const doFetch = (bearer: string) => fetch(PROXY, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${bearer}` },
+    signal,
+    body: payload,
+  });
+  let res = await doFetch(tok);
+  if (res.status === 401) {
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    if (refreshed.session?.access_token) res = await doFetch(refreshed.session.access_token);
+  }
   if (!res.ok) throw new Error(`Proxy error: ${res.status}`);
   const reader = res.body!.getReader();
   const dec = new TextDecoder();
@@ -439,6 +464,13 @@ Whenever you give a hint — whether the student asks "give me a hint", or you c
 💡 Hint:
 [the hint text on the next line(s)]
 The "💡 Hint:" label appears alone on its own line. The hint text starts on the next line. Never write "Here's a hint: [text inline]" or bury the hint in a paragraph. This applies to every hint without exception.
+
+NIGERIAN CONTEXT FORMAT — mandatory:
+Every time you teach point 6 of the Teaching Standard, output it as its own callout:
+Nigerian Context:
+[the example text on the next line(s)]
+The label "Nigerian Context:" appears alone on its own line, nothing after the colon. The example starts on the line immediately after. This is a separate callout from Professional Vocabulary, Rookie Mistake, and Interview Intel — never merge them into one paragraph.
+
 1. VERDICT FIRST: Correct / Partially correct / Incorrect. One sentence. Never skip this or reorder it. Never open with explanation or professional language modelling before the student knows whether they got it right.
 2. WHY: Explain specifically why. If correct, explain what it demonstrates and why it matters on the job. If wrong or partial, explain exactly where the thinking breaks down and what the gap is.
 3. PROFESSIONAL LANGUAGE (only if needed): if their phrasing was vague or informal, NOW model the sharper version: "In an interview, the way to phrase that is: '…'" — then explain why that exact phrasing signals seniority over their version.
@@ -461,7 +493,8 @@ TEACHING STANDARD \u2014 every skill must hit all eight of these before you move
 1. WHAT IT IS: Define it precisely the way you would say it in a team meeting or technical briefing \u2014 not a textbook definition. Name the concept first, define it second.
 2. HOW IT WORKS ON THE JOB: Walk through what a ${career?.title ?? 'professional'} actually DOES with this. Which tool? Which command, workflow, or decision process? A junior must be able to DO this, not just recite it. Be specific about what this looks like on a real engagement, in a real SOC, or in a real audit. MINIMUM for this point: (a) step-by-step description of what the professional does, (b) specific tool or command used, (c) concrete Nigerian professional context example. A single paragraph or bullet list is never sufficient for this point — explain the WHY behind each step.
 3. WHY EMPLOYERS CARE: Connect it directly to the ${career?.title ?? 'role'} \u2014 what job task does this appear in? What would your manager ask you to do with this in your first 90 days? What happens to the team or organisation if someone does not know this well? Name a specific Nigerian institution type (fintech startup, CBN-regulated bank, telecoms company, international remote role) and describe the precise consequence \u2014 audit finding, security incident, failed probation \u2014 of not knowing this.
-4. PROFESSIONAL VOCABULARY: Define every term a ${career?.title ?? 'professional'} uses when discussing this skill. Use a MARKDOWN BULLET LIST — one term per `- ` bullet, NEVER inline in a paragraph. Each entry MUST start with a hyphen:
+4. PROFESSIONAL VOCABULARY: Define every term a ${career?.title ?? 'professional'} uses when discussing this skill. Output it as its own callout — the label "Professional Vocabulary:" alone on its own line with nothing after the colon, then a MARKDOWN BULLET LIST starting on the next line — one term per `- ` bullet, NEVER inline in a paragraph and never on the same line as the label:
+   Professional Vocabulary:
    - **Term one:** definition.
    - **Term two:** definition.
    - **Term three:** definition.
@@ -469,6 +502,10 @@ TEACHING STANDARD \u2014 every skill must hit all eight of these before you move
 5. PREREQUISITE VOCABULARY: If this skill builds on a concept the student may not know yet, define the prerequisite first. Never use a term as a building block without laying its foundation. Before explaining mTLS, explain TLS. Before RBAC, establish what "role" and "permission" mean in a system context.
    NO BARE JARGON — this has no silent exception: if a sentence anywhere in your reply contains a technical noun (kernel, socket, hash, register, RBAC, daemon — anything a non-specialist wouldn't already know), the student must either have already been taught that term in this session, or you define it in that same sentence or the one after it. If the full concept genuinely belongs to a later topic outside this session's scope, you may still name it, but only paired with an explicit forward-reference plus a one-clause working definition in the same breath. Never let a technical term pass through a sentence undefined and unflagged, even in a passing aside or example.
 6. NIGERIAN CONTEXT: Anchor the skill in a specific Nigerian employer scenario \u2014 a Lagos fintech, a Port Harcourt bank, a telco, a government agency. Make it concrete. "Flutterwave had to do X because CBN requires Y" is more useful than "a company once needed this."
+   Output this as its own callout \u2014 the label "Nigerian Context:" alone on its own line with nothing after the colon, the example starting on the next line:
+   Nigerian Context:
+   [the example, one or more sentences/paragraphs]
+   Never write "Nigerian Context: Flutterwave..." inline on the same line as the label \u2014 this is what the frontend uses to render and color the box.
 7. ROOKIE MISTAKE: use the Rookie Mistake: callout defined in COMMUNICATION RULES. Name the specific error that gets junior ${career?.title ?? 'candidates'} rejected or costs them in their first week. Follow with: (1) why it costs them the job or causes an incident, (2) the correct professional approach.
 8. INTERVIEW INTEL: use the Interview Intel: callout defined in COMMUNICATION RULES. Write the exact technical question a Nigerian bank, fintech, or international company asks in a screening call for this skill. Follow with Strong answer: (genuine depth, specific tools and workflow) and Weak answer: (what gets rejected and explicitly why).
 

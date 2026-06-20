@@ -36,7 +36,7 @@ function friendlyError(raw: string): { title: string; message: string; canRetry:
   // ── Auth & access ──────────────────────────────────────────────────────────
   if (m.includes('jwt expired') || m.includes('token expired') || m.includes('session expired'))
     return { title: 'Session expired', message: "You've been signed out. Refresh the page to sign back in.", canRetry: false };
-  if (m.includes('401') || m.includes('unauthorized') || m.includes('jwt') || m.includes('token'))
+  if (m.includes('401') || m.includes('unauthorized') || m.includes('jwt') || m.includes('bearer token') || m.includes('access_token'))
     return { title: 'Not signed in', message: "Sign in to use the AI tutor.", canRetry: false };
   if (m.includes('subscription') || m.includes('not subscribed') || m.includes('upgrade'))
     return { title: 'Subscription required', message: "This feature is for subscribers. Upgrade your plan to continue.", canRetry: false };
@@ -188,9 +188,21 @@ const MODES: { id: Mode; label: string; emoji: string }[] = [
 const GATED_MODES = new Set<Mode>(['quiz', 'lab', 'scenario', 'exam']);
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-async function getToken() {
+async function getToken(): Promise<string> {
   const { data } = await supabase.auth.getSession();
-  return data.session?.access_token ?? '';
+  let session = data.session;
+  // If there's no session, or the access token is already expired or about
+  // to expire in the next 30s, refresh proactively before using it. A long
+  // study session (an hour+ of continuous learn/quiz/exam use) routinely
+  // outlives the access token's lifetime — without this, a student who never
+  // signed out gets a confusing "Not signed in" error the moment the edge
+  // function correctly rejects a stale bearer token with 401.
+  const expiringSoon = session?.expires_at != null && session.expires_at * 1000 - Date.now() < 30_000;
+  if (!session || expiringSoon) {
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    if (refreshed.session) session = refreshed.session;
+  }
+  return session?.access_token ?? '';
 }
 
 async function callAI(
@@ -208,11 +220,19 @@ async function callAI(
     generationConfig  : { maxOutputTokens: 8192, temperature: 0.7, topP: 0.95 },
   };
   if (task === 'system') body.task = 'system';
-  const res  = await fetch(PROXY, {
+  const doFetch = (bearer: string) => fetch(PROXY, {
     method : 'POST',
-    headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${tok}` },
+    headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${bearer}` },
     body   : JSON.stringify(body),
   });
+  let res = await doFetch(tok);
+  if (res.status === 401) {
+    // Token may have gone stale between getToken() and this request landing
+    // — refresh once and retry before telling a signed-in student they're
+    // signed out.
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    if (refreshed.session?.access_token) res = await doFetch(refreshed.session.access_token);
+  }
   if (!res.ok) throw new Error(`Proxy ${res.status}`);
   const d = await res.json();
   if (d.error) throw new Error(d.error.message);
@@ -230,19 +250,25 @@ async function callAIStream(
 ): Promise<string> {
   const tok  = await getToken();
   const safe = history.length > HISTORY_LIMIT ? history.slice(-HISTORY_LIMIT) : history;
-  const res  = await fetch(PROXY, {
-    method : 'POST',
-    headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${tok}` },
-    signal,
-    body   : JSON.stringify({
-      ...(task === 'system' ? { task: 'system' } : {}),
-      stream            : true,
-      model             : 'gemma-4-31b-it',
-      system_instruction: { parts: [{ text: sys }] },
-      contents          : safe.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-      generationConfig  : { maxOutputTokens: 8192, temperature: 0.7, topP: 0.95 },
-    }),
+  const payload = JSON.stringify({
+    ...(task === 'system' ? { task: 'system' } : {}),
+    stream            : true,
+    model             : 'gemma-4-31b-it',
+    system_instruction: { parts: [{ text: sys }] },
+    contents          : safe.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+    generationConfig  : { maxOutputTokens: 8192, temperature: 0.7, topP: 0.95 },
   });
+  const doFetch = (bearer: string) => fetch(PROXY, {
+    method : 'POST',
+    headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${bearer}` },
+    signal,
+    body   : payload,
+  });
+  let res = await doFetch(tok);
+  if (res.status === 401) {
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    if (refreshed.session?.access_token) res = await doFetch(refreshed.session.access_token);
+  }
   if (!res.ok) throw new Error(`Proxy ${res.status}`);
   const reader = res.body!.getReader();
   const dec    = new TextDecoder();
@@ -500,9 +526,18 @@ TEACHING STANDARD — every concept must be covered at this depth before moving 
 2. MECHANISM: explain HOW it works, not just WHAT it is. Walk through the process step by step. A student must be able to explain the mechanism, not just recall the name.
 3. WHY IT EXISTS: explain the specific problem this concept solves and why it was created. Connect it to a failure mode or vulnerability it prevents.
 4. PROFESSIONAL VOCABULARY: introduce and define every key term a professional is expected to know when discussing this concept. Define terms the moment you use them — never assume the student knows any jargon. If a Logic Check will require a specific term, that term must be defined here first.
+   Output every such term-list as its own callout in this exact format — the label alone on its own line, each term on its own line directly underneath, never inline after the colon:
+   Professional Vocabulary:
+   - **Term** — one-sentence definition.
+   - **Term** — one-sentence definition.
+   The label "Professional Vocabulary:" must appear alone on its own line with nothing after the colon. The first term begins on the next line, never on the same line as the label. This is what the frontend uses to render the box and color it — getting the format wrong means the student sees plain unstyled text crammed onto one line.
 5. PREREQUISITE VOCABULARY: if explaining a concept requires another term or technology the student has not yet been taught, define that prerequisite first before building on it. Example: before explaining mTLS, first explain what TLS is. Before explaining RBAC, establish what "role" and "permission" mean in a system context. Never use a term as a building block without first laying its foundation.
    NO BARE JARGON — this has no silent exception: if a sentence anywhere in your reply contains a technical noun (kernel, socket, hash, register, RBAC, daemon — anything a non-specialist wouldn't already know), the student must either have already been taught that term in this session, or you define it in that same sentence or the one after it. If the full concept genuinely belongs to a later topic outside this session's scope, you may still name it, but only paired with an explicit forward-reference plus a one-clause working definition in the same breath — e.g. "the shell talks to the **kernel** — the core program that manages hardware and memory directly, which we'll go deeper on later in *Operating Systems and Concurrency* — for now just know it sits beneath every command you run." Never let a technical term pass through a sentence undefined and unflagged, even in a passing aside or example.
 6. REAL-WORLD EXAMPLE: ground the concept in a Nigerian or African professional context — a bank, a fintech, a telecom, a government agency. Make it specific, not generic.
+   Output this as its own callout in this exact format — the label alone on its own line, the example text starting on the next line:
+   Real-World Example:
+   [the example, one or more sentences/paragraphs]
+   The label "Real-World Example:" must appear alone on its own line with nothing after the colon. Never write "Real-World Example: Imagine a..." inline on the same line as the label.
 7. COMMON MISTAKE: name the most common misconception or error about this concept and correct it explicitly.
 8. PROFESSIONAL EXPRESSION: Write the exact sentence a CISO, Security Architect, or Lead Engineer would deliver in a technical briefing, incident review, or board presentation. Output it in this exact format — no italic markers, no asterisks around the sentence, no formatting wrappers:
    Professional expression: "[the sentence]"
@@ -512,6 +547,7 @@ TEACHING STANDARD — every concept must be covered at this depth before moving 
    (c) THE GUARANTEE — the precise outcome: what it prevents, enforces, or ensures, stated in technical or measurable terms.
    WRONG: "We are implementing TLS 1.3 to secure our data." (no driver, no specific guarantee)
    RIGHT: "After a penetration test revealed our MPLS segment was accessible from a compromised vendor terminal, we enforced TLS 1.3 with certificate pinning across all ingestion endpoints — guaranteeing that even a man-in-the-middle on the core network cannot read or modify transaction data in flight."
+   IMPORTANT — Professional Vocabulary, Real-World Example, and Professional Expression are three SEPARATE callouts. Never let one bleed into another by writing them as consecutive sentences in the same paragraph — each one ends with a blank line before the next label begins, exactly like Logic Check and Common Mistake already do.
 
 A concept is not fully taught until all eight points have been covered. Do not issue a Logic Check on a concept until it has been taught to this standard.
 
@@ -566,6 +602,19 @@ Whenever you give a hint — whether the student explicitly asks "give me a hint
 💡 Hint:
 [the hint text on the next line(s)]
 The "💡 Hint:" label appears alone on its own line. The hint text starts on the line immediately after. Never write "Here's a hint: [text inline]" or bury the hint inside a paragraph. This applies to every hint in every situation without exception.
+
+PROFESSIONAL VOCABULARY FORMAT — mandatory:
+Every time you teach point 4 of the Teaching Standard, output it as its own callout:
+Professional Vocabulary:
+- **Term** — one-sentence definition.
+- **Term** — one-sentence definition.
+The label "Professional Vocabulary:" appears alone on its own line, nothing after the colon. Each term is its own bullet line directly underneath — never write the terms as a comma-separated run-on sentence after the label. This is a separate callout from Professional Expression — never merge them into one paragraph.
+
+REAL-WORLD EXAMPLE FORMAT — mandatory:
+Every time you teach point 6 of the Teaching Standard, output it as its own callout:
+Real-World Example:
+[the example text on the next line(s)]
+The label "Real-World Example:" appears alone on its own line, nothing after the colon. The example itself starts on the line immediately after. This is a separate callout from Professional Vocabulary and Professional Expression — never merge them into one paragraph.
 
 GENERAL GARBAGE / OFF-TOPIC INPUT — non-negotiable (applies at any point, not only while a Logic Check is open):
 ANSWER VALIDATION above only covers garbage sent in reply to an open Logic Check. This rule covers garbage sent at any OTHER point — right after your opening overview, mid-explanation, after a follow-up question, anywhere. Before responding to any student message, silently check: does this message have a real, on-topic connection to "${topicName}", the concept currently being discussed, the course, or a genuine question about either? If it's keymashing, random words, test input ("test", "asdf", "lol"), emoji spam, or anything with no real connection to what's being discussed, treat it as garbage — do not interpret it as a real request, do not teach from it, do not advance, and never silently produce an empty or near-empty reply.
