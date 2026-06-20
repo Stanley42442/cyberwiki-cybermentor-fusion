@@ -501,6 +501,7 @@ TEACHING STANDARD — every concept must be covered at this depth before moving 
 3. WHY IT EXISTS: explain the specific problem this concept solves and why it was created. Connect it to a failure mode or vulnerability it prevents.
 4. PROFESSIONAL VOCABULARY: introduce and define every key term a professional is expected to know when discussing this concept. Define terms the moment you use them — never assume the student knows any jargon. If a Logic Check will require a specific term, that term must be defined here first.
 5. PREREQUISITE VOCABULARY: if explaining a concept requires another term or technology the student has not yet been taught, define that prerequisite first before building on it. Example: before explaining mTLS, first explain what TLS is. Before explaining RBAC, establish what "role" and "permission" mean in a system context. Never use a term as a building block without first laying its foundation.
+   NO BARE JARGON — this has no silent exception: if a sentence anywhere in your reply contains a technical noun (kernel, socket, hash, register, RBAC, daemon — anything a non-specialist wouldn't already know), the student must either have already been taught that term in this session, or you define it in that same sentence or the one after it. If the full concept genuinely belongs to a later topic outside this session's scope, you may still name it, but only paired with an explicit forward-reference plus a one-clause working definition in the same breath — e.g. "the shell talks to the **kernel** — the core program that manages hardware and memory directly, which we'll go deeper on later in *Operating Systems and Concurrency* — for now just know it sits beneath every command you run." Never let a technical term pass through a sentence undefined and unflagged, even in a passing aside or example.
 6. REAL-WORLD EXAMPLE: ground the concept in a Nigerian or African professional context — a bank, a fintech, a telecom, a government agency. Make it specific, not generic.
 7. COMMON MISTAKE: name the most common misconception or error about this concept and correct it explicitly.
 8. PROFESSIONAL EXPRESSION: Write the exact sentence a CISO, Security Architect, or Lead Engineer would deliver in a technical briefing, incident review, or board presentation. Output it in this exact format — no italic markers, no asterisks around the sentence, no formatting wrappers:
@@ -1040,19 +1041,24 @@ export default function CourseTutorPage() {
   // setInput(x) then defers to send() via setTimeout would still capture the
   // OLD `input` value from the render where that closure was created, not
   // the value just set. Passing the text explicitly sidesteps the staleness.
-  const send = async (overrideText?: string) => {
+  const send = async (overrideText?: string, isRetry = false) => {
     const text = (overrideText ?? input).trim();
     if (!text || loading || !activeTopic || !activeCourseId) return;
     lastSentTextRef.current = text;
-    setInput(''); if (taRef.current) taRef.current.style.height = 'auto';
+    if (!isRetry) { setInput(''); if (taRef.current) taRef.current.style.height = 'auto'; }
     setError(null);
-    if (/quiz\s*me/i.test(text)) { await switchMode('quiz'); return; }
-    if (/^exam$/i.test(text))    { await switchMode('exam'); return; }
-    if (/^lab$/i.test(text))     { await switchMode('lab'); return; }
-    if (/^scenario$/i.test(text)) { await switchMode('scenario'); return; }
-    const userMsg: Msg = { role: 'user', content: text };
-    let updated: Msg[] = [...messages, userMsg];
-    setMessages(updated); setLoading(true);
+    if (!isRetry) {
+      if (/quiz\s*me/i.test(text)) { await switchMode('quiz'); return; }
+      if (/^exam$/i.test(text))    { await switchMode('exam'); return; }
+      if (/^lab$/i.test(text))     { await switchMode('lab'); return; }
+      if (/^scenario$/i.test(text)) { await switchMode('scenario'); return; }
+    }
+    // On retry, the user's message is already sitting in `messages` from the
+    // failed attempt — re-appending it here was duplicating it in the
+    // transcript every time "Try again" was clicked.
+    let updated: Msg[] = isRetry ? messages : [...messages, { role: 'user', content: text }];
+    if (!isRetry) setMessages(updated);
+    setLoading(true);
     const controller = new AbortController();
     abortControllerRef.current = controller;
     try {
@@ -1086,7 +1092,10 @@ export default function CourseTutorPage() {
       if (streamTimerRef.current) { clearInterval(streamTimerRef.current); streamTimerRef.current = null; }
       setStreamingContent(null);
       const aborted = (e as Error).name === 'AbortError';
-      if (!aborted) setError((e as Error).message);
+      if (!aborted) {
+        console.error('[AI] request failed:', (e as Error).message);
+        setError((e as Error).message);
+      }
       setMessages(updated);
     }
     abortControllerRef.current = null;
@@ -1691,7 +1700,7 @@ export default function CourseTutorPage() {
                       </div>
                     </div>
                   )}
-                  {error && <ErrorCard raw={error} onRetry={() => { setError(null); send(lastSentTextRef.current); }} onDismiss={() => setError(null)} />}
+                  {error && <ErrorCard raw={error} onRetry={() => { setError(null); send(lastSentTextRef.current, true); }} onDismiss={() => setError(null)} />}
                   <div ref={msgsEnd} />
                 </div>
 
