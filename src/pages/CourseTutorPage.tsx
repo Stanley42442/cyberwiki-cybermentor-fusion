@@ -18,6 +18,7 @@ import AIMessageCounter, { type AIUsage } from '@/components/AIMessageCounter';
 import { useUsageEscalation } from '@/hooks/useUsageEscalation';
 import UsageLimitModal from '@/components/UsageLimitModal';
 import { useLearnerProfile } from '@/lib/learner-profile';
+import { log } from '@/lib/logger';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -66,10 +67,10 @@ function friendlyError(raw: string): { title: string; message: string; canRetry:
     return { title: 'Server error', message: "Something went wrong on our end. Try again — this is usually temporary.", canRetry: true };
   if (m.includes('context') || m.includes('too long') || m.includes('maximum') || m.includes('length'))
     return { title: 'Conversation too long', message: "This session is too long for the AI to process. Start a new session to continue.", canRetry: false };
-  if (m.includes('quiz generation') || m.includes('exam generation') || m.includes('json') || m.includes('parse') || m.includes('unexpected token'))
-    return { title: 'Generation failed', message: "Couldn't generate a response in the right format. Try again.", canRetry: true };
   if (m.includes('grading failed') || m.includes('marking failed'))
     return { title: 'Grading failed', message: "Couldn't grade your submission. Try submitting again.", canRetry: true };
+  if (m.includes('quiz generation') || m.includes('exam generation') || m.includes('json') || m.includes('parse') || m.includes('unexpected token'))
+    return { title: 'Generation failed', message: "Couldn't generate a response in the right format. Try again.", canRetry: true };
   if (m.includes('rag') || m.includes('embed') || m.includes('search'))
     return { title: 'Study notes unavailable', message: "Couldn't load the relevant study material. The AI will still respond from its training.", canRetry: true };
   if (m.includes('supabase') || m.includes('database') || m.includes('postgrest'))
@@ -297,6 +298,41 @@ async function callAIStream(
     }
   }
   return fullText;
+}
+
+// ── Resilient JSON parsing for quiz/exam/grading AI responses ────────────────
+// The model is instructed to "Return ONLY raw JSON", but in practice can:
+//   (a) wrap it in ```json fences (already stripped before this runs),
+//   (b) add a stray sentence of prose before/after the JSON despite the
+//       instruction, or
+//   (c) occasionally return truncated/malformed JSON if the response got cut
+//       short by a fallback model.
+// Before this fix, any of these silently surfaced as a generic "Generation
+// failed" card with zero information about what actually came back — making
+// it impossible to tell (a)/(b)/(c) apart from the Supabase dashboard alone.
+// This now (1) tries a second-pass extraction of just the outermost {...} or
+// [...] block to recover from stray prose, and (2) on genuine failure, logs
+// the raw response (truncated) to the existing structured logger so it shows
+// up in the Log Viewer / ingest-logs table instead of vanishing.
+function parseAIJson<T = any>(raw: string, context: string): T {
+  const stripped = raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+  try {
+    return JSON.parse(stripped) as T;
+  } catch (firstErr) {
+    const start = stripped.search(/[[{]/);
+    const end = Math.max(stripped.lastIndexOf('}'), stripped.lastIndexOf(']'));
+    if (start !== -1 && end > start) {
+      try {
+        return JSON.parse(stripped.slice(start, end + 1)) as T;
+      } catch { /* fall through to logging below */ }
+    }
+    log.error('ai-json', `${context}: failed to parse AI JSON response`, {
+      error: (firstErr as Error).message,
+      rawLength: raw.length,
+      rawPreview: raw.slice(0, 1500),
+    });
+    throw new Error(`${context} returned invalid JSON: ${(firstErr as Error).message}`);
+  }
 }
 
 async function summarise(msgs: Msg[], tok: string): Promise<Msg[]> {
@@ -1164,7 +1200,7 @@ export default function CourseTutorPage() {
         [{ role: 'user', content: `Generate 10 MCQs on "${activeTopic.name}" (UNIPORT exam style). Return ONLY the JSON array.` }],
         setAiUsage
       );
-      const parsed: QuizQ[] = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
+      const parsed = parseAIJson<QuizQ[]>(raw, 'Quiz generation');
       setQuizQs(parsed); setQuizAns({}); setQuizPhase('form'); setStarted(true);
     } catch (e) { setError('Quiz generation failed: ' + (e as Error).message); setQuizPhase('idle'); }
     setLoading(false);
@@ -1187,7 +1223,7 @@ export default function CourseTutorPage() {
         role: 'user',
         content: `Grade these quiz answers. Return ONLY raw JSON: {"score":N,"results":[{"q":"...","chosen":"...","correct":"...","is_correct":true,"explanation":"..."}],"weak_areas":["..."],"overall_feedback":"..."}\n\nAnswers:\n${answersText}`
       }], setAiUsage);
-      const parsed: QuizResult = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
+      const parsed = parseAIJson<QuizResult>(raw, 'Quiz grading');
       setQuizResult(parsed);
       if (user && activeTopic) {
         await supabase.from('quiz_results').insert({
@@ -1212,7 +1248,7 @@ export default function CourseTutorPage() {
         [{ role: 'user', content: 'Generate the exam JSON now.' }],
         setAiUsage
       );
-      const parsed = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
+      const parsed = parseAIJson<{ sections?: ExamSection[] }>(raw, 'Exam generation');
       setExamSecs(parsed.sections ?? []);
       setExamAns({}); setExamQIdx(0);
       setExamTimer(2700); setTimerOn(true);
@@ -1240,7 +1276,7 @@ export default function CourseTutorPage() {
         role: 'user',
         content: `Mark this exam. Return ONLY raw JSON: {"score":N,"grade":"A/B/C/D/F","overall_feedback":"...","sections":[{"name":"...","marks_awarded":N,"marks_total":N,"feedback":"..."}],"improvement":["..."]}\n\nExam answers:\n${answersText}`
       }], setAiUsage);
-      const parsed: ExamResult = JSON.parse(raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim());
+      const parsed = parseAIJson<ExamResult>(raw, 'Exam marking');
       setExamResult(parsed);
       if (user && activeTopic) {
         await supabase.from('exam_results').insert({
