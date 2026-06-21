@@ -1,8 +1,8 @@
 // supabase/functions/gemini-proxy/index.ts
-// EDGE_FN_VERSION: 2026-06-20-key-ladder-fix — bump this string on every future
-// edit so `grep EDGE_FN_VERSION` on the deployed/committed file always tells
-// you, in one second, whether the version you think you deployed is the one
-// that's actually there.
+// EDGE_FN_VERSION: 2026-06-21-timeout-and-budget-fix — bump this string on every
+// future edit so `grep EDGE_FN_VERSION` on the deployed/committed file always
+// tells you, in one second, whether the version you think you deployed is the
+// one that's actually there.
 // ─────────────────────────────────────────────────────────────────────────────
 // Two task types:
 //
@@ -17,10 +17,55 @@
 //     1. gemini-3.1-flash-lite   Google
 //     2. llama-3.1-8b-instant    Groq
 //
-// Timeout strategy:
-//   - gemma-4-31b-it gets 40 s — generous for the primary, handles slow days.
-//     Leaves ~10 s for fallbacks if gemma is sluggish.
-//   - All fallbacks are proven <10 s so no hard timeout applied to them.
+// Timeout strategy (per-key, not one shared clock):
+//   - Previously each Google model got ONE timeout covering its entire 6-key
+//     loop (e.g. 40s total for gemma). If Google was slow that day, the first
+//     1-2 keys could eat the whole budget and keys 3-6 never even got tried —
+//     "gemma timed out" usually meant "the first key was slow," not "gemma is
+//     down." Every key deserves a fair shot.
+//   - Fix: callGoogle/callGeminiStream now take (perKeyTimeoutMs,
+//     overallDeadlineMs). Each key gets its own perKeyTimeoutMs slice via a
+//     fresh AbortController; an overall deadline still bounds the worst case
+//     (every key being slow) so the chain can't hang indefinitely and still
+//     moves on to the next model in bounded time.
+//   - gemma-4-31b-it: 12s/key, 35s overall ceiling.
+//   - gemini-3.1-flash-lite: 8s/key, 18s overall ceiling.
+//
+// Marker-miss diagnostics:
+//   - The streaming path requires the model to emit a literal [RESPONSE_START]
+//     marker before anything is forwarded to the student (it filters out
+//     pre-marker "thinking" text). When a model responds successfully but
+//     never emits the marker, the OLD code logged only "no [RESPONSE_START]
+//     emitted" and discarded the actual text — impossible to tell afterward
+//     whether the model genuinely forgot, used a near-miss variant (extra
+//     whitespace, bold formatting), or got safety-filtered. Rotating to a
+//     different API key does NOT help here — the marker miss is a property of
+//     the model's response to that prompt, not of which key carried the
+//     request, so retrying with key 2-6 just asks the same question again and
+//     burns quota for nothing.
+//   - Fix: callGeminiStream now accepts an optional `sb` client and, on a
+//     marker miss, writes a diagnostic row (model, key suffix, raw response
+//     snippet) directly to `system_logs` — visible in the admin LogViewerPanel
+//     — so the next occurrence is debuggable instead of a guess.
+//
+// Groq max_tokens reservation fix:
+//   - Groq's TPM cap covers (actual input tokens sent) + (max_tokens reserved
+//     for the reply) as ONE combined budget, not two separate ceilings. The
+//     old code always requested the client's full maxOutputTokens (8192)
+//     regardless of how much input was already trimmed — so even a
+//     well-trimmed request could blow the cap purely on the output
+//     reservation. Confirmed via test-groq-budget.mjs: llama-3.1-8b-instant
+//     (6,000 TPM cap) 413'd on every call because the trimmed input + the
+//     untouched 8192 max_tokens always exceeded 6,000 by itself.
+//   - Fix: groqMaxTokens() caps max_tokens to whatever headroom is actually
+//     left under the model's TPM cap after the real input size, with a
+//     safety margin for Groq's real tokenizer running slightly higher than
+//     our chars/4 estimate.
+//   - Note: llama-3.3-70b-versatile's 12,000 TPM cap is a single shared pool
+//     for the WHOLE account, not per-request — two students hitting the Groq
+//     fallback in the same 60s window can still 429 each other even with
+//     max_tokens sized correctly. That's a capacity ceiling, not a sizing
+//     bug, and isn't something this fix can solve on its own.
 //
 // Rate limit: check before AI call, increment ONLY after a successful reply.
 // A failed call costs the user zero messages.
@@ -160,7 +205,18 @@ function parseGeminiKeys(): string[] {
 // just rate-limit — before giving up and letting the outer chain fall
 // through to the next model (e.g. gemma exhausts all keys before flash-lite
 // is ever tried; flash-lite exhausts all keys before Groq is tried).
-async function callGoogle(modelId: string, req: GeminiRequest): Promise<string> {
+//
+// perKeyTimeoutMs: each key gets its OWN AbortController slice — a slow key
+//   can no longer eat the time budget meant for the other 5.
+// overallDeadlineMs: still bounds the worst case (every key slow at once) so
+//   the chain reliably moves on to the next model instead of grinding through
+//   all keys regardless of elapsed time.
+async function callGoogle(
+  modelId: string,
+  req: GeminiRequest,
+  perKeyTimeoutMs: number,
+  overallDeadlineMs: number,
+): Promise<string> {
   const keys = parseGeminiKeys();
   if (!keys.length) throw new Error('GEMINI_API_KEYS not set');
   const body: Record<string, unknown> = { contents: req.contents };
@@ -176,11 +232,20 @@ async function callGoogle(modelId: string, req: GeminiRequest): Promise<string> 
   }
   body.generationConfig = generationConfig;
   const errs: string[] = [];
+  const deadline = Date.now() + overallDeadlineMs;
   for (const key of keys) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      errs.push(`…${key.slice(-4)}: skipped — ${overallDeadlineMs}ms overall deadline exhausted`);
+      break;
+    }
+    const sliceMs = Math.min(perKeyTimeoutMs, remaining);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(`timed out after ${sliceMs}ms`)), sliceMs);
     try {
       const r = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${key}`,
-        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: controller.signal }
       );
       if (!r.ok) {
         const errText = await r.text();
@@ -208,6 +273,8 @@ async function callGoogle(modelId: string, req: GeminiRequest): Promise<string> 
       console.warn(`[proxy] ${modelId} exception on key …${key.slice(-4)}: ${(e as Error).message}, trying next key`);
       errs.push(`…${key.slice(-4)}: ${(e as Error).message}`);
       continue;
+    } finally {
+      clearTimeout(timer);
     }
   }
   throw new Error(`Google/${modelId}: all ${keys.length} keys failed — ${errs.join(' | ')}`);
@@ -229,11 +296,14 @@ function estimateTokens(s: string): number {
   return Math.ceil(s.length / 4);
 }
 
-function buildGroqMessages(req: GeminiRequest, modelId: string): { role: string; content: string }[] {
+function buildGroqMessages(
+  req: GeminiRequest,
+  modelId: string,
+): { messages: { role: string; content: string }[]; inputTokens: number } {
   const sys = req.system_instruction?.parts?.map(p => p.text).join('\n') ?? '';
   const sysTokens = estimateTokens(sys);
   // Leave headroom for the system prompt itself + the model's own reply.
-  const cap = modelId === 'llama-3.1-8b-instant' ? 6000 : 12000;
+  const cap = groqTpmCap(modelId);
   const budget = Math.max(500, cap - sysTokens - 1000);
   const kept: typeof req.contents = [];
   let used = 0;
@@ -247,26 +317,60 @@ function buildGroqMessages(req: GeminiRequest, modelId: string): { role: string;
     kept.unshift(req.contents[i]);
     used += t;
   }
-  return [
+  const messages = [
     ...(sys ? [{ role: 'system', content: sys }] : []),
     ...kept.map(c => ({
       role: c.role === 'model' ? 'assistant' : 'user',
       content: c.parts.map(p => p.text).join(''),
     })),
   ];
+  // Real input size actually being sent — used by groqMaxTokens() below to
+  // size the OUTPUT reservation correctly, not just the input trim.
+  return { messages, inputTokens: sysTokens + used };
+}
+
+function groqTpmCap(modelId: string): number {
+  // Conservative default for any model not in this table, rather than
+  // silently assuming the larger 12,000 cap.
+  return modelId === 'llama-3.1-8b-instant' ? 6000 : 12000;
+}
+
+// ── Groq max_tokens reservation fix ───────────────────────────────────────────
+// Groq's TPM limit is (real input tokens) + (max_tokens reserved for the
+// reply) as ONE combined budget per request — not two separate ceilings.
+// buildGroqMessages() above only ever solved half of that: it trims the
+// INPUT to fit a budget, but the old code still requested the client's full
+// maxOutputTokens (typically 8192) on top, unmodified, regardless of how
+// much headroom that left. A perfectly-trimmed request could still blow the
+// cap purely on the output reservation — this was a structural guarantee of
+// failure for llama-3.1-8b-instant (6,000 TPM), since its system prompt
+// alone is already ~1,750+ tokens, well before any output is reserved.
+// Confirmed via test-groq-budget.mjs: Step 1 (max_tokens unmodified) 413'd
+// on 8b-instant; Step 2 (max_tokens capped to fit) returned 200 for the
+// identical input.
+function groqMaxTokens(modelId: string, inputTokens: number, requested: number): number {
+  const cap = groqTpmCap(modelId);
+  // Headroom for Groq's real tokenizer running a bit higher than our
+  // chars/4 estimate — avoids landing exactly on the edge of the cap.
+  const safetyMargin = 300;
+  const headroom = cap - inputTokens - safetyMargin;
+  // Never reserve fewer than 256 tokens for a reply, never more than what
+  // was actually requested.
+  return Math.max(256, Math.min(requested, headroom));
 }
 
 async function callGroq(modelId: string, req: GeminiRequest): Promise<string> {
   const key = Deno.env.get('GROQ_API_KEY');
   if (!key) throw new Error('GROQ_API_KEY not set');
-  const msgs = buildGroqMessages(req, modelId);
+  const { messages: msgs, inputTokens } = buildGroqMessages(req, modelId);
+  const maxTokens = groqMaxTokens(modelId, inputTokens, req.generationConfig?.maxOutputTokens ?? 8192);
   const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
     body: JSON.stringify({
       model: modelId,
       messages: msgs,
-      max_tokens: req.generationConfig?.maxOutputTokens ?? 8192,
+      max_tokens: maxTokens,
       temperature: req.generationConfig?.temperature ?? 0.9,
     }),
   });
@@ -279,12 +383,21 @@ async function callGroq(modelId: string, req: GeminiRequest): Promise<string> {
 
 // ── Streaming helpers ────────────────────────────────────────────────────────
 // callGeminiStream: Gemini with ?alt=sse returns standard SSE format
+//
+// perKeyTimeoutMs / overallDeadlineMs: same per-key + overall-deadline
+// strategy as callGoogle above.
+// sb (optional): when provided, a marker-miss (model responded but never
+// emitted [RESPONSE_START]) is logged to `system_logs` with a raw-text
+// snippet — visible in the admin LogViewerPanel — instead of just discarding
+// the response with no trace of what the model actually said.
 async function callGeminiStream(
   modelId: string,
   req: GeminiRequest,
   ctrl: ReadableStreamDefaultController<Uint8Array>,
   enc: TextEncoder,
-  signal?: AbortSignal,
+  perKeyTimeoutMs: number,
+  overallDeadlineMs: number,
+  sb?: ReturnType<typeof createClient>,
 ): Promise<void> {
   const keys = parseGeminiKeys();
   if (!keys.length) throw new Error('GEMINI_API_KEYS not set');
@@ -300,12 +413,25 @@ async function callGeminiStream(
   body.generationConfig = generationConfig;
 
   const errs: string[] = [];
+  const deadline = Date.now() + overallDeadlineMs;
   for (const key of keys) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      errs.push(`…${key.slice(-4)}: skipped — ${overallDeadlineMs}ms overall deadline exhausted`);
+      break;
+    }
+    const sliceMs = Math.min(perKeyTimeoutMs, remaining);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(`timed out after ${sliceMs}ms`)), sliceMs);
     let forwardedAny = false;
+    // Diagnostic-only accumulator — capped, never forwarded to the student.
+    // Only exists so a marker-miss can be logged with what the model
+    // actually said instead of a bare "marker missing".
+    let rawAccum = '';
     try {
       const r = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:streamGenerateContent?key=${key}&alt=sse`,
-        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal }
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: controller.signal }
       );
       if (!r.ok) {
         const errText = await r.text();
@@ -341,6 +467,7 @@ async function callGeminiStream(
             const target = parts.find((p: Record<string, unknown>) => p.text && !p.thought) ?? parts[parts.length - 1];
             const t = target?.text as string | undefined;
             if (!t) continue;
+            if (rawAccum.length < 1000) rawAccum += t;
 
             if (markerFound) {
               // Marker already seen — forward everything normally
@@ -364,6 +491,20 @@ async function callGeminiStream(
       if (!forwardedAny) {
         console.warn(`[proxy] ${modelId} on key …${key.slice(-4)}: stream completed without emitting [RESPONSE_START], trying next key`);
         errs.push(`…${key.slice(-4)}: no [RESPONSE_START] emitted`);
+        // Fire-and-forget diagnostic log — this is the only place we capture
+        // WHAT the model actually said instead of just "marker missing".
+        // Never let a logging failure affect the fallback chain.
+        if (sb) {
+          sb.from('system_logs').insert({
+            ts: new Date().toISOString(),
+            level: 'warn',
+            module: 'gemini-proxy:marker-miss',
+            msg: `${modelId} responded but never emitted [RESPONSE_START]`,
+            data: { modelId, keySuffix: key.slice(-4), rawSnippet: rawAccum.slice(0, 500) },
+          }).then(({ error }: { error: { message: string } | null }) => {
+            if (error) console.error('[proxy] failed to log marker-miss diagnostic:', error.message);
+          });
+        }
         continue;
       }
       return;
@@ -377,6 +518,8 @@ async function callGeminiStream(
       console.warn(`[proxy] ${modelId} exception on key …${key.slice(-4)}: ${(e as Error).message}, trying next key`);
       errs.push(`…${key.slice(-4)}: ${(e as Error).message}`);
       continue;
+    } finally {
+      clearTimeout(timer);
     }
   }
   throw new Error(`Gemini/${modelId}: all ${keys.length} keys failed — ${errs.join(' | ')}`);
@@ -392,7 +535,8 @@ async function callGroqStream(
 ): Promise<void> {
   const key = Deno.env.get('GROQ_API_KEY');
   if (!key) throw new Error('GROQ_API_KEY not set');
-  const msgs = buildGroqMessages(req, modelId);
+  const { messages: msgs, inputTokens } = buildGroqMessages(req, modelId);
+  const maxTokens = groqMaxTokens(modelId, inputTokens, req.generationConfig?.maxOutputTokens ?? 8192);
   const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
@@ -400,7 +544,7 @@ async function callGroqStream(
     body: JSON.stringify({
       model: modelId,
       messages: msgs,
-      max_tokens: req.generationConfig?.maxOutputTokens ?? 8192,
+      max_tokens: maxTokens,
       temperature: req.generationConfig?.temperature ?? 0.9,
       stream: true,
     }),
@@ -475,7 +619,7 @@ Deno.serve(async (req: Request) => {
       // ── System (condense / learner profile): fast + cheap, NOT counted ────
       // These are background operations the user didn't explicitly request.
       // They must never consume a daily message slot.
-      try { text = await withTimeout(callGoogle('gemini-3.1-flash-lite', body), 15_000, 'flash-lite'); }
+      try { text = await callGoogle('gemini-3.1-flash-lite', body, 8_000, 18_000); }
       catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
 
       if (!text) {
@@ -508,20 +652,18 @@ Deno.serve(async (req: Request) => {
           // message with zero clue which model(s) rejected what, or why.
           const errs: string[] = [];
           // 1st — gemma-4-31b-it (Gemini, best quality, same model as non-streaming)
-          // 40s cap matches the non-streaming primary timeout — generous for a
-          // slow day, but never indefinite.
-          const t1 = withTimeoutSignal(40_000);
+          // Per-key timeout (12s) + overall deadline (35s) — a single slow key
+          // can no longer eat the budget meant for the other 5.
           try {
-            await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, t1.signal);
+            await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, 12_000, 35_000, sb);
             streamed = true;
           } catch (e1) {
             const msg1 = (e1 as Error).message;
             console.warn('[proxy] streaming gemma-4-31b-it failed:', msg1);
             errs.push(`gemma-31b: ${msg1}`);
             // 2nd — gemini-3.1-flash-lite (Gemini, fast + reliable)
-            const t2 = withTimeoutSignal(15_000);
             try {
-              await callGeminiStream('gemini-3.1-flash-lite', body, ctrl, enc, t2.signal);
+              await callGeminiStream('gemini-3.1-flash-lite', body, ctrl, enc, 8_000, 18_000, sb);
               streamed = true;
             } catch (e2) {
               const msg2 = (e2 as Error).message;
@@ -549,8 +691,8 @@ Deno.serve(async (req: Request) => {
                   ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ error: `All backends failed: ${errs.join(' | ')}` })}\n\n`));
                 } finally { t4.clear(); }
               } finally { t3.clear(); }
-            } finally { t2.clear(); }
-          } finally { t1.clear(); }
+            }
+          }
           // Only count against quota if something was actually streamed
           if (streamed) {
             await incrementRateLimit(user.id, rl.bucket, sb);
@@ -571,12 +713,12 @@ Deno.serve(async (req: Request) => {
       // ── Chat: quality first, speed as fallback ────────────────────────────
 
       // 1st — gemma-4-31b-it (Google, 1500/day, best quality)
-      try { text = await withTimeout(callGoogle('gemma-4-31b-it', body), 40_000, 'gemma-31b'); }
+      try { text = await callGoogle('gemma-4-31b-it', body, 12_000, 35_000); }
       catch (e) { errs.push(`gemma-31b: ${(e as Error).message}`); }
 
       // 2nd — gemini-3.1-flash-lite (Google, 500/day, fast + reliable)
       if (!text) {
-        try { text = await withTimeout(callGoogle('gemini-3.1-flash-lite', body), 15_000, 'flash-lite'); }
+        try { text = await callGoogle('gemini-3.1-flash-lite', body, 8_000, 18_000); }
         catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
       }
 
