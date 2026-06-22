@@ -1354,7 +1354,7 @@ export default function CourseTutorPage() {
         )}
 
         {/* ── Sidebar ── */}
-        <aside className={`fixed md:relative top-0 left-0 bottom-0 w-72 z-30 md:z-auto bg-sidebar border-r border-border flex flex-col overflow-hidden transition-transform duration-250 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
+        <aside className={`fixed md:relative top-14 md:top-auto left-0 bottom-0 w-72 z-30 md:z-auto bg-sidebar border-r border-border flex flex-col overflow-hidden transition-transform duration-250 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-border flex-shrink-0">
             <div className="min-w-0 flex-1 pr-2">
               <div className="font-mono text-[0.625rem] text-primary tracking-widest uppercase">CyberWiki · UNIPORT</div>
