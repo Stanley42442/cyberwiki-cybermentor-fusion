@@ -612,15 +612,89 @@ async function extractTopics(keys: string[], courseId: string, note: string, gen
     if (!match) return false;
     const topics = JSON.parse(match[0]) as { name: string; slug: string; description: string; order: number; source_section: string }[];
     if (!Array.isArray(topics) || !topics.length) return false;
-    const { error } = await sb.from('course_topics').upsert(
-      topics.map(t => ({ course_id: courseId, name: t.name?.trim() || 'Topic', slug: t.slug?.trim() || slugify(t.name || 'topic'), description: t.description?.trim() || null, topic_order: t.order || 0, source_section: t.source_section?.trim() || null, extracted_at: generatedAt })),
-      { onConflict: 'course_id,slug' }
+    // Delete-then-insert (not upsert) so stale topics from prior runs are fully
+    // replaced. Upsert only fires onConflict when the slug matches exactly —
+    // if the model rephrases a topic name across runs the slug changes, the old
+    // row stays, and duplicates accumulate. This mirrors extract-topics/index.ts.
+    const PLACEHOLDER_NAMES = new Set(['topic name', 'topic', 'untitled', '<real topic title>']);
+    const PLACEHOLDER_SLUGS = new Set(['topic-name', 'topic', 'untitled', 'real-topic-slug']);
+    const validTopics = topics.filter(t => {
+      const n = (t.name ?? '').trim().toLowerCase();
+      const s = (t.slug ?? '').trim().toLowerCase();
+      return n.length > 2 && !PLACEHOLDER_NAMES.has(n) && !PLACEHOLDER_SLUGS.has(s);
+    });
+    if (!validTopics.length) {
+      console.warn('[gen-note] extractTopics: all parsed topics were placeholder values, skipping write');
+      return false;
+    }
+    await sb.from('course_topics').delete().eq('course_id', courseId);
+    const { error } = await sb.from('course_topics').insert(
+      validTopics.map(t => ({ course_id: courseId, name: t.name?.trim() || 'Topic', slug: t.slug?.trim() || slugify(t.name || 'topic'), description: t.description?.trim() || null, topic_order: t.order || 0, source_section: t.source_section?.trim() || null, extracted_at: generatedAt }))
     );
-    if (error) console.error('[gen-note] extractTopics upsert error:', error.message);
+    if (error) console.error('[gen-note] extractTopics insert error:', error.message);
     return !error;
   } catch (e) {
     console.error('[gen-note] extractTopics failed:', (e as Error).message);
     return false;
+  }
+}
+
+// ── Embed-and-chunk trigger ─────────────────────────────────────────────────
+// Replaces the old fire-and-forget pattern (fetch().catch(console.error)) which
+// silently swallowed failures with no trace anywhere a human would see it.
+// This version: retries once on failure, and ALWAYS persists the outcome onto
+// study_notes so a failed/never-completed embedding is visible via a normal
+// query (or, eventually, an Admin Dashboard indicator) instead of only living
+// in edge function logs that expire and that nobody is paged on.
+async function triggerEmbedAndChunk(courseId: string, sb: ReturnType<typeof createClient>): Promise<void> {
+  const callOnce = async (): Promise<{ ok: true; chunksEmbedded: number } | { ok: false; error: string }> => {
+    try {
+      const r = await fetch(
+        `${Deno.env.get('SUPABASE_URL')}/functions/v1/embed-and-chunk`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
+          },
+          body: JSON.stringify({ courseId }),
+        }
+      );
+      if (!r.ok) {
+        const text = await r.text();
+        return { ok: false, error: `HTTP ${r.status}: ${text.slice(0, 500)}` };
+      }
+      const json = await r.json() as { chunksEmbedded?: number };
+      return { ok: true, chunksEmbedded: json.chunksEmbedded ?? 0 };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  };
+
+  let result = await callOnce();
+  if (!result.ok) {
+    console.warn('[gen-note] embed-and-chunk first attempt failed, retrying once:', result.error);
+    await new Promise(res => setTimeout(res, 3000));
+    result = await callOnce();
+  }
+
+  if (result.ok) {
+    console.log('[gen-note] embed-and-chunk succeeded for', courseId, '—', result.chunksEmbedded, 'chunks');
+    const { error } = await sb.from('study_notes').update({
+      embedding_status: 'success',
+      embedding_error: null,
+      embedding_chunk_count: result.chunksEmbedded,
+      embedding_updated_at: new Date().toISOString(),
+    }).eq('course_id', courseId);
+    if (error) console.error('[gen-note] failed to persist embedding success status:', error.message);
+  } else {
+    console.error('[gen-note] embed-and-chunk failed after retry for', courseId, '—', result.error);
+    const { error } = await sb.from('study_notes').update({
+      embedding_status: 'failed',
+      embedding_error: result.error.slice(0, 1000),
+      embedding_updated_at: new Date().toISOString(),
+    }).eq('course_id', courseId);
+    if (error) console.error('[gen-note] failed to persist embedding failure status:', error.message);
   }
 }
 
@@ -735,20 +809,10 @@ Deno.serve(async (req) => {
         try { (EdgeRuntime as unknown as { waitUntil: (p: Promise<unknown>) => void }).waitUntil(extractPromise); } catch { /* not available in all runtimes */ }
 
         // ── Trigger embed-and-chunk in background after every note save ────────
-        const embedPromise = fetch(
-          `${Deno.env.get('SUPABASE_URL')}/functions/v1/embed-and-chunk`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
-            },
-            body: JSON.stringify({ courseId }),
-          }
-        ).then(r => r.ok
-          ? console.log('[gen-note] embed-and-chunk triggered for', courseId)
-          : r.text().then(t => console.warn('[gen-note] embed-and-chunk error:', t))
-        ).catch(e => console.error('[gen-note] embed-and-chunk fetch failed:', (e as Error).message));
+        // Marks pending immediately so a query mid-flight reads 'pending', not a stale
+        // prior status, then resolves to success/failed once triggerEmbedAndChunk finishes.
+        await sb.from('study_notes').update({ embedding_status: 'pending', embedding_error: null }).eq('course_id', courseId);
+        const embedPromise = triggerEmbedAndChunk(courseId, sb);
         try { (EdgeRuntime as unknown as { waitUntil: (p: Promise<unknown>) => void }).waitUntil(embedPromise); } catch { /* not all runtimes support waitUntil */ }
 
         const stream = new ReadableStream({
@@ -832,21 +896,9 @@ Deno.serve(async (req) => {
             ? await extractTopics(ALL_KEYS, courseId, finalNote, generatedAt, sb)
             : false;
 
-          // Trigger chunk embedding in background (non-blocking)
-          const embedP = fetch(
-            `${Deno.env.get('SUPABASE_URL')}/functions/v1/embed-and-chunk`,
-            {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`,
-              },
-              body: JSON.stringify({ courseId }),
-            }
-          ).then(r => r.ok
-            ? console.log('[gen-note] embed-and-chunk triggered for', courseId)
-            : r.text().then(t => console.warn('[gen-note] embed-and-chunk error:', t))
-          ).catch(e => console.error('[gen-note] embed-and-chunk failed:', (e as Error).message));
+          // Trigger chunk embedding in background (non-blocking), now with persisted status
+          await sb.from('study_notes').update({ embedding_status: 'pending', embedding_error: null }).eq('course_id', courseId);
+          const embedP = triggerEmbedAndChunk(courseId, sb);
           try { (EdgeRuntime as unknown as { waitUntil: (p: Promise<unknown>) => void }).waitUntil(embedP); } catch { /* ok */ }
 
           controller.enqueue(sse({
