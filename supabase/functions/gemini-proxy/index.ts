@@ -1,5 +1,5 @@
 // supabase/functions/gemini-proxy/index.ts
-// EDGE_FN_VERSION: 2026-06-21-timeout-and-budget-fix — bump this string on every
+// EDGE_FN_VERSION: 2026-06-27-nvidia-nim-fallback — bump this string on every
 // future edit so `grep EDGE_FN_VERSION` on the deployed/committed file always
 // tells you, in one second, whether the version you think you deployed is the
 // one that's actually there.
@@ -7,10 +7,11 @@
 // Two task types:
 //
 //   task: 'chat' (default) — student-facing AI reply, counts against daily limit.
-//     1. gemma-4-31b-it          Google   ~7-15s   1,500/day
-//     2. gemini-3.1-flash-lite   Google   ~4-5s      500/day
-//     3. llama-3.3-70b-versatile Groq     ~5-6s    generous free tier
-//     4. llama-3.1-8b-instant    Groq     ~0.3s    emergency last resort
+//     1. gemma-4-31b-it                    Google        ~7-15s  1,500/day
+//     2. gemini-3.1-flash-lite             Google        ~4-5s     500/day
+//     3. nvidia/nemotron-3-ultra-550b-a55b NVIDIA NIM    ~?s     40 RPM, no daily cap
+//     4. llama-3.3-70b-versatile           Groq          ~5-6s   generous free tier
+//     5. llama-3.1-8b-instant              Groq          ~0.3s   emergency last resort
 //
 //   task: 'system' — background operations (conversation condense, learner
 //     profile update). Fast + cheap model, NOT counted against daily limit.
@@ -292,8 +293,11 @@ async function callGoogle(
 // conversation. Trim the conversation history (never the system prompt,
 // never the most recent turn) to fit a safe budget before calling Groq.
 function estimateTokens(s: string): number {
-  // Rough but good enough for budgeting — actual tokenizer not needed here.
-  return Math.ceil(s.length / 4);
+  // Conservative estimate — real tokenizers on structured English text with
+  // code/markdown run at ~3 chars/token, not 4. Using 4 caused systematic
+  // under-counting that left Groq's TPM cap math optimistic by ~30%, allowing
+  // requests through that the actual tokenizer then rejected with HTTP 413.
+  return Math.ceil(s.length / 3);
 }
 
 function buildGroqMessages(
@@ -414,6 +418,7 @@ async function callGeminiStream(
 
   const errs: string[] = [];
   const deadline = Date.now() + overallDeadlineMs;
+  let consecutiveServerErrors = 0;
   for (const key of keys) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
@@ -424,9 +429,12 @@ async function callGeminiStream(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error(`timed out after ${sliceMs}ms`)), sliceMs);
     let forwardedAny = false;
-    // Diagnostic-only accumulator — capped, never forwarded to the student.
-    // Only exists so a marker-miss can be logged with what the model
-    // actually said instead of a bare "marker missing".
+    // Full-response accumulator — no length cap, unlike the old 1000-char diagnostic
+    // buffer. We now use this as a FALLBACK: if the model responds but never emits
+    // [RESPONSE_START], we forward the raw accumulated text rather than discarding
+    // the entire response. The frontend's stripAIThinking already handles cleaning
+    // up any thinking-text preamble. Discarding = "AI unavailable"; raw forward =
+    // student gets an answer, maybe with a few thinking lines the frontend strips.
     let rawAccum = '';
     try {
       const r = await fetch(
@@ -437,8 +445,18 @@ async function callGeminiStream(
         const errText = await r.text();
         console.warn(`[proxy] ${modelId} HTTP ${r.status} on key …${key.slice(-4)}, trying next key`);
         errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
+        consecutiveServerErrors++;
+        // HTTP 503 = Google server overloaded — ALL keys will get the same response
+        // because this is a server-side condition, not a per-key issue. Retrying
+        // keys 2-6 just wastes 40+ more seconds before the inevitable failure.
+        // Bail out to the next model after 2 consecutive 503s.
+        if (r.status === 503 && consecutiveServerErrors >= 2) {
+          errs.push(`(bailed after ${consecutiveServerErrors} consecutive 503s — server-side issue, not key-specific)`);
+          break;
+        }
         continue;
       }
+      consecutiveServerErrors = 0;
 
       const reader = r.body!.getReader();
       const dec    = new TextDecoder();
@@ -467,7 +485,7 @@ async function callGeminiStream(
             const target = parts.find((p: Record<string, unknown>) => p.text && !p.thought) ?? parts[parts.length - 1];
             const t = target?.text as string | undefined;
             if (!t) continue;
-            if (rawAccum.length < 1000) rawAccum += t;
+            if (rawAccum.length < 50_000) rawAccum += t; // cap only against pathological responses
 
             if (markerFound) {
               // Marker already seen — forward everything normally
@@ -483,28 +501,46 @@ async function callGeminiStream(
           } catch { /* skip malformed SSE lines */ }
         }
       }
-      // If the model never emitted the marker (or emitted it with nothing
-      // after it), every chunk in this stream was dropped as "thinking" —
-      // there is nothing for the frontend to recover, since we never sent
-      // it any bytes. Try the next key for this same model before giving up
-      // on the model entirely.
+      // ── Marker-miss handling ─────────────────────────────────────────────
+      // The model responded (HTTP 200, stream complete) but never emitted
+      // [RESPONSE_START]. Two cases:
+      //
+      // Case A — rawAccum has content: the model gave a real answer but
+      //   ignored the marker instruction. Forward the raw text; the frontend's
+      //   stripAIThinking already handles cleaning up any thinking preamble.
+      //   "Student sees answer with possible thinking lines stripped" is far
+      //   better than "AI unavailable". Don't try the next key — the marker
+      //   miss is a model-level compliance issue, not a key-specific one.
+      //   Key 2 of the same model will make the same choice on the same prompt.
+      //
+      // Case B — rawAccum is empty: the model returned an empty stream.
+      //   That's a genuine key/quota issue; trying the next key is correct.
       if (!forwardedAny) {
-        console.warn(`[proxy] ${modelId} on key …${key.slice(-4)}: stream completed without emitting [RESPONSE_START], trying next key`);
-        errs.push(`…${key.slice(-4)}: no [RESPONSE_START] emitted`);
-        // Fire-and-forget diagnostic log — this is the only place we capture
-        // WHAT the model actually said instead of just "marker missing".
-        // Never let a logging failure affect the fallback chain.
-        if (sb) {
-          sb.from('system_logs').insert({
-            ts: new Date().toISOString(),
-            level: 'warn',
-            module: 'gemini-proxy:marker-miss',
-            msg: `${modelId} responded but never emitted [RESPONSE_START]`,
-            data: { modelId, keySuffix: key.slice(-4), rawSnippet: rawAccum.slice(0, 500) },
-          }).then(({ error }: { error: { message: string } | null }) => {
-            if (error) console.error('[proxy] failed to log marker-miss diagnostic:', error.message);
-          });
+        if (rawAccum) {
+          console.warn(`[proxy] ${modelId} key …${key.slice(-4)}: no [RESPONSE_START] marker, injecting marker and forwarding ${rawAccum.length}-char raw response as fallback`);
+          if (sb) {
+            sb.from('system_logs').insert({
+              ts: new Date().toISOString(),
+              level: 'warn',
+              module: 'gemini-proxy:marker-miss',
+              msg: `${modelId} responded without marker — marker injected, raw-forwarded to student`,
+              data: { modelId, keySuffix: key.slice(-4), rawLength: rawAccum.length, rawSnippet: rawAccum.slice(0, 300) },
+            }).then(({ error }: { error: { message: string } | null }) => {
+              if (error) console.error('[proxy] failed to log marker-miss diagnostic:', error.message);
+            });
+          }
+          // Prepend the marker so the frontend's streaming display, stripAIThinking,
+          // and parseBlockGate all work exactly as normal. Without the marker:
+          //   • onChunk callback never sets streamRecvRef → student sees nothing live
+          //   • stripAIThinking Layer 1 falls through to heuristic layers (less reliable)
+          // With it, the frontend treats this identically to a model that complied.
+          const markedContent = `[RESPONSE_START]\n${rawAccum}`;
+          ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: markedContent })}\n\n`));
+          return; // treated as success — student gets an answer
         }
+        // Case B: empty stream — try next key
+        console.warn(`[proxy] ${modelId} on key …${key.slice(-4)}: empty stream (no content, no marker), trying next key`);
+        errs.push(`…${key.slice(-4)}: empty stream`);
         continue;
       }
       return;
@@ -578,6 +614,102 @@ async function callGroqStream(
   if (!forwardedAny) throw new Error(`Groq/${modelId}: stream completed without emitting any content`);
 }
 
+// callNvidiaStream: NVIDIA NIM via build.nvidia.com — OpenAI-compatible SSE.
+// Model: nemotron-3-ultra-550b-a55b (550B MoE, 55B active, 1M context, no daily cap).
+// Rate limit: 40 RPM per key. Single key is sufficient for a fallback; add more
+// keys to NVIDIA_API_KEYS (comma-separated) only if 429s appear in logs.
+// enable_thinking is set to false — we want fast tutor answers, not chain-of-thought.
+// The stream emits delta.reasoning_content (thinking) and delta.content (answer);
+// we only forward delta.content and discard any reasoning chunks.
+async function callNvidiaStream(
+  req: GeminiRequest,
+  ctrl: ReadableStreamDefaultController<Uint8Array>,
+  enc: TextEncoder,
+  signal?: AbortSignal,
+): Promise<void> {
+  const keysRaw = Deno.env.get('NVIDIA_API_KEYS') ?? '';
+  const keys = keysRaw.split(',').map(k => k.trim()).filter(Boolean);
+  if (!keys.length) throw new Error('NVIDIA_API_KEYS not set');
+
+  const modelId = 'nvidia/nemotron-3-ultra-550b-a55b';
+  // Reuse buildGroqMessages — converts Gemini-format contents → OpenAI messages.
+  // No TPM cap here so max_tokens is uncapped.
+  const { messages: msgs } = buildGroqMessages(req, modelId);
+  const maxTokens = req.generationConfig?.maxOutputTokens ?? 4096;
+  const errs: string[] = [];
+
+  for (const key of keys) {
+    try {
+      const r = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${key}`,
+        },
+        signal,
+        body: JSON.stringify({
+          model: modelId,
+          messages: msgs,
+          max_tokens: maxTokens,
+          temperature: req.generationConfig?.temperature ?? 0.9,
+          stream: true,
+          // Disable chain-of-thought — fast tutor responses, not reasoner mode
+          chat_template_kwargs: { enable_thinking: false },
+        }),
+      });
+
+      if (!r.ok) {
+        const errText = await r.text();
+        console.warn(`[proxy] NVIDIA NIM HTTP ${r.status} on key …${key.slice(-4)}, trying next key`);
+        errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
+        continue;
+      }
+
+      const reader = r.body!.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      let forwardedAny = false;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          const payload = line.slice(6).trim();
+          if (payload === '[DONE]') {
+            if (!forwardedAny) throw new Error(`NVIDIA/${modelId}: stream completed without emitting any content`);
+            return;
+          }
+          try {
+            const j = JSON.parse(payload);
+            // Skip reasoning_content (chain-of-thought) — only forward answer content
+            const chunk = j.choices?.[0]?.delta?.content;
+            if (chunk) {
+              ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: chunk })}\n\n`));
+              forwardedAny = true;
+            }
+          } catch { /* skip malformed SSE lines */ }
+        }
+      }
+      if (!forwardedAny) {
+        errs.push(`…${key.slice(-4)}: empty stream`);
+        continue;
+      }
+      return; // success
+
+    } catch (e) {
+      const msg = (e as Error).message;
+      if ((e as Error).name === 'AbortError') throw e;
+      console.warn(`[proxy] NVIDIA NIM key …${key.slice(-4)} threw:`, msg);
+      errs.push(`…${key.slice(-4)}: ${msg}`);
+    }
+  }
+  throw new Error(`NVIDIA NIM all keys failed: ${errs.join(' | ')}`);
+}
+
 // ── Main handler ──────────────────────────────────────────────────────────────
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
@@ -639,8 +771,8 @@ Deno.serve(async (req: Request) => {
       );
 
     } else if (body.stream) {
-      // ── Streaming chat: Gemini SSE first, Groq as fallback ───────────────
-      // Priority: gemma-4-31b-it → gemini-3.1-flash-lite → llama-3.3-70b → llama-3.1-8b
+      // ── Streaming chat: Gemini SSE first, NVIDIA NIM, then Groq ─────────
+      // Priority: gemma-4-31b-it → gemini-3.1-flash-lite → nemotron-3-ultra → llama-3.3-70b → llama-3.1-8b
       // Rate limit already checked. Increment only after successful stream.
       const enc = new TextEncoder();
       const stream = new ReadableStream<Uint8Array>({
@@ -669,26 +801,36 @@ Deno.serve(async (req: Request) => {
               const msg2 = (e2 as Error).message;
               console.warn('[proxy] streaming gemini-flash-lite failed:', msg2);
               errs.push(`flash-lite: ${msg2}`);
-              // 3rd — Groq 70B (generous free tier, good quality)
-              const t3 = withTimeoutSignal(15_000);
+              // 3rd — NVIDIA NIM Nemotron 3 Ultra (1M ctx, no daily cap, 40 RPM)
+              const t3 = withTimeoutSignal(30_000);
               try {
-                await callGroqStream('llama-3.3-70b-versatile', body, ctrl, enc, t3.signal);
+                await callNvidiaStream(body, ctrl, enc, t3.signal);
                 streamed = true;
               } catch (e3) {
                 const msg3 = (e3 as Error).message;
-                console.warn('[proxy] streaming groq-70b failed:', msg3);
-                errs.push(`groq-70b: ${msg3}`);
-                // 4th — Groq 8B (emergency, ~300ms)
-                const t4 = withTimeoutSignal(10_000);
+                console.warn('[proxy] streaming NVIDIA NIM failed:', msg3);
+                errs.push(`nvidia-nim: ${msg3}`);
+                // 4th — Groq 70B (fast but 12K TPM cap — may fail on long prompts)
+                const t4 = withTimeoutSignal(15_000);
                 try {
-                  await callGroqStream('llama-3.1-8b-instant', body, ctrl, enc, t4.signal);
+                  await callGroqStream('llama-3.3-70b-versatile', body, ctrl, enc, t4.signal);
                   streamed = true;
                 } catch (e4) {
                   const msg4 = (e4 as Error).message;
-                  console.warn('[proxy] streaming groq-instant failed:', msg4);
-                  errs.push(`groq-instant: ${msg4}`);
-                  console.error('[proxy] ALL streaming backends failed:', errs.join(' | '));
-                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ error: `All backends failed: ${errs.join(' | ')}` })}\n\n`));
+                  console.warn('[proxy] streaming groq-70b failed:', msg4);
+                  errs.push(`groq-70b: ${msg4}`);
+                  // 5th — Groq 8B (emergency, smallest context cap)
+                  const t5 = withTimeoutSignal(10_000);
+                  try {
+                    await callGroqStream('llama-3.1-8b-instant', body, ctrl, enc, t5.signal);
+                    streamed = true;
+                  } catch (e5) {
+                    const msg5 = (e5 as Error).message;
+                    console.warn('[proxy] streaming groq-instant failed:', msg5);
+                    errs.push(`groq-instant: ${msg5}`);
+                    console.error('[proxy] ALL streaming backends failed:', errs.join(' | '));
+                    ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ error: `All backends failed: ${errs.join(' | ')}` })}\n\n`));
+                  } finally { t5.clear(); }
                 } finally { t4.clear(); }
               } finally { t3.clear(); }
             }
