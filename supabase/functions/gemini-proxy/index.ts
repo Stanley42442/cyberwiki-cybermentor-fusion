@@ -1,5 +1,5 @@
 // supabase/functions/gemini-proxy/index.ts
-// EDGE_FN_VERSION: 2026-06-27-nvidia-nim-fallback — bump this string on every
+// EDGE_FN_VERSION: 2026-06-22-marker-miss-fix — bump this string on every
 // future edit so `grep EDGE_FN_VERSION` on the deployed/committed file always
 // tells you, in one second, whether the version you think you deployed is the
 // one that's actually there.
@@ -7,11 +7,10 @@
 // Two task types:
 //
 //   task: 'chat' (default) — student-facing AI reply, counts against daily limit.
-//     1. gemma-4-31b-it                    Google        ~7-15s  1,500/day
-//     2. gemini-3.1-flash-lite             Google        ~4-5s     500/day
-//     3. nvidia/nemotron-3-ultra-550b-a55b NVIDIA NIM    ~?s     40 RPM, no daily cap
-//     4. llama-3.3-70b-versatile           Groq          ~5-6s   generous free tier
-//     5. llama-3.1-8b-instant              Groq          ~0.3s   emergency last resort
+//     1. gemma-4-31b-it          Google   ~7-15s   1,500/day
+//     2. gemini-3.1-flash-lite   Google   ~4-5s      500/day
+//     3. llama-3.3-70b-versatile Groq     ~5-6s    generous free tier
+//     4. llama-3.1-8b-instant    Groq     ~0.3s    emergency last resort
 //
 //   task: 'system' — background operations (conversation condense, learner
 //     profile update). Fast + cheap model, NOT counted against daily limit.
@@ -614,37 +613,41 @@ async function callGroqStream(
   if (!forwardedAny) throw new Error(`Groq/${modelId}: stream completed without emitting any content`);
 }
 
-// callNvidiaStream: NVIDIA NIM via build.nvidia.com — OpenAI-compatible SSE.
-// Model: nemotron-3-ultra-550b-a55b (550B MoE, 55B active, 1M context, no daily cap).
-// Rate limit: 40 RPM per key. Single key is sufficient for a fallback; add more
-// keys to NVIDIA_API_KEYS (comma-separated) only if 429s appear in logs.
-// enable_thinking is set to false — we want fast tutor answers, not chain-of-thought.
-// The stream emits delta.reasoning_content (thinking) and delta.content (answer);
-// we only forward delta.content and discard any reasoning chunks.
-async function callNvidiaStream(
+// callOpenRouterStream: OpenRouter uses same OpenAI-compat SSE format as Groq.
+// Key rotation mirrors the Gemini key approach — one key per free-tier account,
+// 200 req/day each. Store as OPENROUTER_API_KEYS comma-separated in Supabase
+// Edge Function secrets. Required header HTTP-Referer identifies the platform.
+// Note: nvidia/nemotron-3-super-120b-a12b:free logs prompts/outputs per NVIDIA's
+// free-tier terms — disclosed to students in the platform's Privacy Policy.
+async function callOpenRouterStream(
   req: GeminiRequest,
   ctrl: ReadableStreamDefaultController<Uint8Array>,
   enc: TextEncoder,
   signal?: AbortSignal,
 ): Promise<void> {
-  const keysRaw = Deno.env.get('NVIDIA_API_KEYS') ?? '';
+  const keysRaw = Deno.env.get('OPENROUTER_API_KEYS') ?? '';
   const keys = keysRaw.split(',').map(k => k.trim()).filter(Boolean);
-  if (!keys.length) throw new Error('NVIDIA_API_KEYS not set');
+  if (!keys.length) throw new Error('OPENROUTER_API_KEYS not set');
 
-  const modelId = 'nvidia/nemotron-3-ultra-550b-a55b';
-  // Reuse buildGroqMessages — converts Gemini-format contents → OpenAI messages.
-  // No TPM cap here so max_tokens is uncapped.
+  // Use a stable model ID — Nemotron 3 Super: 1M context, 53 tps, free via NVIDIA
+  const modelId = 'nvidia/nemotron-3-super-120b-a12b:free';
+  // Reuse buildGroqMessages — it already converts Gemini-format contents →
+  // OpenAI-format messages, trims history, and returns the real input token count.
+  // max_tokens is uncapped here since OpenRouter has no TPM limit on free tier.
   const { messages: msgs } = buildGroqMessages(req, modelId);
   const maxTokens = req.generationConfig?.maxOutputTokens ?? 4096;
   const errs: string[] = [];
 
   for (const key of keys) {
     try {
-      const r = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+      const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${key}`,
+          // Required by OpenRouter to identify the platform
+          'HTTP-Referer': 'https://uniportcyber.vercel.app',
+          'X-Title': 'CyberWiki CyberMentor',
         },
         signal,
         body: JSON.stringify({
@@ -653,14 +656,12 @@ async function callNvidiaStream(
           max_tokens: maxTokens,
           temperature: req.generationConfig?.temperature ?? 0.9,
           stream: true,
-          // Disable chain-of-thought — fast tutor responses, not reasoner mode
-          chat_template_kwargs: { enable_thinking: false },
         }),
       });
 
       if (!r.ok) {
         const errText = await r.text();
-        console.warn(`[proxy] NVIDIA NIM HTTP ${r.status} on key …${key.slice(-4)}, trying next key`);
+        console.warn(`[proxy] OpenRouter HTTP ${r.status} on key …${key.slice(-4)}, trying next key`);
         errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
         continue;
       }
@@ -680,12 +681,11 @@ async function callNvidiaStream(
           if (!line.startsWith('data: ')) continue;
           const payload = line.slice(6).trim();
           if (payload === '[DONE]') {
-            if (!forwardedAny) throw new Error(`NVIDIA/${modelId}: stream completed without emitting any content`);
+            if (!forwardedAny) throw new Error(`OpenRouter/${modelId}: stream completed without emitting any content`);
             return;
           }
           try {
             const j = JSON.parse(payload);
-            // Skip reasoning_content (chain-of-thought) — only forward answer content
             const chunk = j.choices?.[0]?.delta?.content;
             if (chunk) {
               ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: chunk })}\n\n`));
@@ -696,18 +696,31 @@ async function callNvidiaStream(
       }
       if (!forwardedAny) {
         errs.push(`…${key.slice(-4)}: empty stream`);
-        continue;
+        continue; // try next key
       }
       return; // success
 
     } catch (e) {
       const msg = (e as Error).message;
+      // Don't retry on abort — the caller's signal fired, propagate immediately
       if ((e as Error).name === 'AbortError') throw e;
-      console.warn(`[proxy] NVIDIA NIM key …${key.slice(-4)} threw:`, msg);
+      console.warn(`[proxy] OpenRouter key …${key.slice(-4)} threw:`, msg);
       errs.push(`…${key.slice(-4)}: ${msg}`);
     }
   }
-  throw new Error(`NVIDIA NIM all keys failed: ${errs.join(' | ')}`);
+  throw new Error(`OpenRouter all keys failed: ${errs.join(' | ')}`);
+}
+
+// ── Model test helper (used by task: 'modeltest') ─────────────────────────────
+// Each model is tested with a non-streaming call. Returns { ok, ms, preview, error }.
+async function testModel(label: string, fn: () => Promise<string>) {
+  const t0 = Date.now();
+  try {
+    const text = await fn();
+    return { model: label, ok: true, ms: Date.now() - t0, preview: text.trim().slice(0, 250) };
+  } catch (e) {
+    return { model: label, ok: false, ms: Date.now() - t0, error: (e as Error).message.slice(0, 250) };
+  }
 }
 
 // ── Main handler ──────────────────────────────────────────────────────────────
@@ -715,6 +728,60 @@ Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
   try {
+    // Parse body early — needed for modeltest gate before auth
+    let rawBody: Record<string, unknown>;
+    try { rawBody = await req.json(); }
+    catch { return errRes('Invalid JSON', 400); }
+
+    // ── Model test mode ───────────────────────────────────────────────────────
+    // Protected by service role key so only the project admin can trigger it.
+    // Run with: node test-models.mjs (script auto-fetches the service role key)
+    if (rawBody.task === 'modeltest') {
+      const srKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+      const bearer = req.headers.get('Authorization')?.replace('Bearer ', '');
+      if (bearer !== srKey) return errRes('Unauthorised', 401);
+
+      const PROBE: GeminiRequest = {
+        contents: [{ role: 'user', parts: [{ text: 'In one sentence, what is a firewall?' }] }],
+        generationConfig: { maxOutputTokens: 200, temperature: 0.7 },
+      };
+
+      // Test NVIDIA and Groq via direct non-streaming fetch (same creds the proxy uses)
+      const testOpenAI = async (baseURL: string, key: string, model: string, extra = {}) => {
+        const r = await fetch(`${baseURL}/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
+          body: JSON.stringify({ model, messages: [{ role: 'user', content: 'In one sentence, what is a firewall?' }], max_tokens: 200, temperature: 0.7, ...extra }),
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
+        const j = await r.json();
+        return j.choices?.[0]?.message?.content ?? '';
+      };
+
+      const nvidiaKey = (Deno.env.get('NVIDIA_API_KEYS') ?? '').split(',')[0].trim();
+      const groqKey   = Deno.env.get('GROQ_API_KEY') ?? '';
+
+      const results = await Promise.all([
+        testModel('1 — gemma-4-31b-it (Google)',
+          () => callGoogle('gemma-4-31b-it', PROBE, 12_000, 35_000)),
+        testModel('2 — gemini-3.1-flash-lite (Google)',
+          () => callGoogle('gemini-3.1-flash-lite', PROBE, 8_000, 18_000)),
+        testModel('3 — nvidia/nemotron-3-ultra-550b-a55b (NVIDIA NIM)',
+          () => testOpenAI('https://integrate.api.nvidia.com/v1', nvidiaKey,
+            'nvidia/nemotron-3-ultra-550b-a55b',
+            { chat_template_kwargs: { enable_thinking: false } })),
+        testModel('4 — llama-3.3-70b-versatile (Groq)',
+          () => testOpenAI('https://api.groq.com/openai/v1', groqKey, 'llama-3.3-70b-versatile')),
+        testModel('5 — llama-3.1-8b-instant (Groq)',
+          () => testOpenAI('https://api.groq.com/openai/v1', groqKey, 'llama-3.1-8b-instant')),
+      ]);
+
+      return new Response(JSON.stringify({ results }, null, 2), {
+        headers: { ...cors, 'Content-Type': 'application/json' },
+      });
+    }
+
     // 1. Auth
     const auth = req.headers.get('Authorization');
     if (!auth?.startsWith('Bearer ')) return errRes('Unauthorised', 401);
@@ -738,8 +805,8 @@ Deno.serve(async (req: Request) => {
     const rl = await checkRateLimit(user.id, dayLimit, sb);
     if (!rl.ok) return errRes(rl.reason ?? 'Rate limit exceeded', 429);
 
-    // 4. Parse + validate body
-    const body: GeminiRequest = await req.json();
+    // 4. Parse + validate body (rawBody already parsed above)
+    const body = rawBody as unknown as GeminiRequest;
     if (!body.contents?.length) return errRes('contents array required', 400);
     if (JSON.stringify(body).length > 200_000) return errRes('Payload too large', 413);
 
@@ -771,8 +838,8 @@ Deno.serve(async (req: Request) => {
       );
 
     } else if (body.stream) {
-      // ── Streaming chat: Gemini SSE first, NVIDIA NIM, then Groq ─────────
-      // Priority: gemma-4-31b-it → gemini-3.1-flash-lite → nemotron-3-ultra → llama-3.3-70b → llama-3.1-8b
+      // ── Streaming chat: Gemini SSE first, Groq as fallback ───────────────
+      // Priority: gemma-4-31b-it → gemini-3.1-flash-lite → llama-3.3-70b → llama-3.1-8b
       // Rate limit already checked. Increment only after successful stream.
       const enc = new TextEncoder();
       const stream = new ReadableStream<Uint8Array>({
@@ -801,15 +868,15 @@ Deno.serve(async (req: Request) => {
               const msg2 = (e2 as Error).message;
               console.warn('[proxy] streaming gemini-flash-lite failed:', msg2);
               errs.push(`flash-lite: ${msg2}`);
-              // 3rd — NVIDIA NIM Nemotron 3 Ultra (1M ctx, no daily cap, 40 RPM)
+              // 3rd — OpenRouter Nemotron 3 Super (1M ctx, 53 tps, key-rotated)
               const t3 = withTimeoutSignal(30_000);
               try {
-                await callNvidiaStream(body, ctrl, enc, t3.signal);
+                await callOpenRouterStream(body, ctrl, enc, t3.signal);
                 streamed = true;
               } catch (e3) {
                 const msg3 = (e3 as Error).message;
-                console.warn('[proxy] streaming NVIDIA NIM failed:', msg3);
-                errs.push(`nvidia-nim: ${msg3}`);
+                console.warn('[proxy] streaming OpenRouter failed:', msg3);
+                errs.push(`openrouter: ${msg3}`);
                 // 4th — Groq 70B (fast but 12K TPM cap — may fail on long prompts)
                 const t4 = withTimeoutSignal(15_000);
                 try {
