@@ -20,7 +20,7 @@ export default function PrivacyPolicy() {
         <Section title="1. Data We Collect">
           <p><span className="text-foreground font-medium">Account data:</span> your UNIPORT matric number, name, year level, and personal email address (optional, required for payment).</p>
           <p><span className="text-foreground font-medium">Uploaded content:</span> documents, PDFs, and notes you submit as contributions or for AI study note generation.</p>
-          <p><span className="text-foreground font-medium">AI interaction data:</span> messages you send to the Course Tutor and Career Tutor. These are used to generate responses in-session and are not stored long-term beyond what Supabase logs for debugging.</p>
+          <p><span className="text-foreground font-medium">AI interaction data:</span> messages you send to the Course Tutor and Career Tutor. These are processed by third-party AI providers to generate responses. CyberWiki does not store tutor messages beyond your active browser session. Third-party providers process your messages in accordance with their own privacy policies.</p>
           <p><span className="text-foreground font-medium">Payment data:</span> your personal email and subscription plan. Card details are handled exclusively by Paystack and are never stored by CyberWiki.</p>
           <p><span className="text-foreground font-medium">Usage analytics:</span> page views, feature interactions, and session events collected through PostHog (anonymised where possible).</p>
           <p><span className="text-foreground font-medium">Technical data:</span> IP address, browser type, and request logs retained briefly by Supabase infrastructure for error diagnosis.</p>
@@ -49,8 +49,7 @@ export default function PrivacyPolicy() {
           <p>We do not sell your personal data. We share data only with:</p>
           <ul className="list-disc pl-5 space-y-1 mt-2">
             <li><span className="text-foreground font-medium">Supabase</span> — database and authentication infrastructure (data hosted in EU-West region).</li>
-            <li><span className="text-foreground font-medium">Google (Gemini API)</span> — AI responses are generated using your tutor prompts. Google's data processing terms apply.</li>
-            <li><span className="text-foreground font-medium">Groq</span> — fallback AI provider. Same principle applies.</li>
+            <li><span className="text-foreground font-medium">AI providers</span> — your tutor messages are sent to third-party AI services to generate responses. These providers process your messages in accordance with their own data processing terms and privacy policies. You can find a list of our current AI providers by contacting the admin.</li>
             <li><span className="text-foreground font-medium">Paystack</span> — payment processing. Your email and plan are shared to initiate and verify transactions.</li>
             <li><span className="text-foreground font-medium">PostHog</span> — anonymised usage analytics (US Cloud).</li>
             <li><span className="text-foreground font-medium">Vercel</span> — frontend hosting. Vercel may log request metadata.</li>
@@ -65,7 +64,7 @@ export default function PrivacyPolicy() {
           <ul className="list-disc pl-5 space-y-1">
             <li>Account and contribution data is retained for as long as your account is active.</li>
             <li>If you request account deletion, your personal data will be removed within 30 days, except where retention is required by law or for fraud prevention.</li>
-            <li>AI tutor session messages are not stored beyond the active browser session unless you explicitly save a session.</li>
+            <li>AI tutor session messages are not stored by CyberWiki beyond the active browser session. However, third-party AI providers that process your messages may retain them in accordance with their own data retention policies.</li>
             <li>Payment records are retained for 7 years for tax and legal compliance.</li>
           </ul>
         </Section>

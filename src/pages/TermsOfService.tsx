@@ -91,10 +91,14 @@ export default function TermsOfService() {
 
         <Section title="6. AI Services">
           <p>
-            AI tutoring is powered by third-party models (Google Gemini, Groq). Responses are generated
-            automatically and may contain errors, outdated information, or hallucinations. AI output is a
-            study aid — it does not replace your lecturers, textbooks, or your own judgment. CyberWiki
-            accepts no liability for decisions made based on AI-generated content.
+            AI tutoring is powered by third-party AI providers. Responses are generated automatically
+            and may contain errors, outdated information, or hallucinations. AI output is a study aid —
+            it does not replace your lecturers, textbooks, or your own judgment. CyberWiki accepts no
+            liability for decisions made based on AI-generated content.
+          </p>
+          <p>
+            Do not include sensitive personal information (such as passwords, ID numbers, or financial
+            details) in your tutor conversations.
           </p>
         </Section>
 
