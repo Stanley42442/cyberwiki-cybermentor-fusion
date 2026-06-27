@@ -791,6 +791,7 @@ export default function CourseTutorPage() {
   const [summarising, setSummarising] = useState(false);
   const [error,       setError]       = useState<string | null>(null);
   const [started,     setStarted]     = useState(false);
+  const [historyLoadFailed, setHistoryLoadFailed] = useState(false); // true = DB query failed, don't start fresh
   const [aiUsage,     setAiUsage]     = useState<AIUsage | null>(null);
   const { limitReached, dismissLimitReached } = useUsageEscalation(aiUsage);
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
@@ -955,13 +956,20 @@ export default function CourseTutorPage() {
     setTopicsLoading(p => ({ ...p, [cid]: false }));
   }, [topicsByCourse, topicsLoading]);
 
-  const loadConversation = useCallback(async (cid: string, topic: CourseTopic, m: Mode): Promise<Msg[]> => {
+  const loadConversation = useCallback(async (cid: string, topic: CourseTopic, m: Mode): Promise<Msg[] | null> => {
+    // Returns Msg[] (possibly empty) on success, or null if the query itself failed.
+    // null means "unknown state" — callers MUST NOT start a fresh session when null is returned,
+    // because doing so would overwrite real history that exists in the DB but couldn't be fetched.
     if (!user) return [];
     const key = modeKey(cid, topic.slug, m);
     if (convCache.current.has(key)) return convCache.current.get(key)!;
     // Try mode-specific key first
-    const { data } = await supabase.from('conversations').select('messages')
+    const { data, error } = await supabase.from('conversations').select('messages')
       .eq('user_id', user.id).eq('topic_id', key).eq('mode', `course-${m}`).maybeSingle();
+    if (error) {
+      console.warn('[loadConversation] query failed — not treating as empty:', error.message);
+      return null;
+    }
     if (data?.messages) {
       const msgs = data.messages as unknown as Msg[];
       convCache.current.set(key, msgs);
@@ -969,15 +977,19 @@ export default function CourseTutorPage() {
     }
     // Backward compat: legacy 'course' mode for learn
     if (m === 'learn') {
-      const { data: leg } = await supabase.from('conversations').select('messages')
+      const { data: leg, error: legErr } = await supabase.from('conversations').select('messages')
         .eq('user_id', user.id).eq('topic_id', legacyKey(cid, topic.slug)).eq('mode', 'course').maybeSingle();
+      if (legErr) {
+        console.warn('[loadConversation] legacy query failed — not treating as empty:', legErr.message);
+        return null;
+      }
       if (leg?.messages) {
         const msgs = leg.messages as unknown as Msg[];
         convCache.current.set(key, msgs);
         return msgs;
       }
     }
-    return [];
+    return []; // genuinely no prior conversation
   }, [user]);
 
   const saveConv = useCallback(async (cid: string, topic: CourseTopic, m: Mode, msgs: Msg[]) => {
@@ -1091,8 +1103,15 @@ export default function CourseTutorPage() {
     setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null);
     setTimerOn(false); setExamTimer(2700);
     // Load existing learn conversation
+    // null = query failed (network/timeout) — show a retry prompt, never start fresh
+    setHistoryLoadFailed(false);
     const saved = await loadConversation(cid, topic, 'learn');
-    if (saved.length) { setMessages(saved); setStarted(true); }
+    if (saved === null) {
+      setHistoryLoadFailed(true);
+    } else if (saved.length) {
+      setMessages(saved);
+      setStarted(true);
+    }
   }, [user, loadConversation]);
 
   // ── Switch mode ──────────────────────────────────────────────────────────────
@@ -1111,8 +1130,14 @@ export default function CourseTutorPage() {
     setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null);
     setTimerOn(false); setExamTimer(2700); setExamQIdx(0);
     setError(null);
+    setHistoryLoadFailed(false);
     const saved = await loadConversation(activeCourseId, activeTopic, m);
-    if (saved.length) { setMessages(saved); setStarted(true); }
+    if (saved === null) {
+      setHistoryLoadFailed(true);
+    } else if (saved.length) {
+      setMessages(saved);
+      setStarted(true);
+    }
   }, [activeCourseId, activeTopic, loadConversation]);
 
   // ── Smooth character-drain ───────────────────────────────────────────────────
@@ -1566,20 +1591,51 @@ export default function CourseTutorPage() {
             {activeTopic && !started && mode !== 'quiz' && mode !== 'exam' && (
               <div className="flex-1 flex flex-col items-center justify-center py-16 gap-5 text-center">
                 <div className="text-4xl">
-                  {mode === 'learn' ? '📖' : mode === 'lab' ? '🧪' : '🏢'}
+                  {historyLoadFailed ? '⚠️' : mode === 'learn' ? '📖' : mode === 'lab' ? '🧪' : '🏢'}
                 </div>
                 <div>
                   <div className="font-mono text-xs text-gold font-semibold mb-1">{activeCourse?.code}</div>
                   <h2 className="font-bold text-xl text-foreground mb-1">{activeTopic.name}</h2>
-                  <p className="text-sm text-muted-foreground max-w-sm mx-auto">
-                    {mode === 'learn'    && 'Guided teaching with depth, analogies, and real-world examples.'}
-                    {mode === 'lab'      && 'Hands-on practicals. Run real commands and paste output here.'}
-                    {mode === 'scenario' && 'Real client brief. Reason through decisions and get expert debrief.'}
-                  </p>
+                  {historyLoadFailed ? (
+                    <p className="text-sm text-destructive max-w-sm mx-auto">
+                      Couldn't load your conversation history — check your connection and try again.
+                      Starting a new session without retrying may overwrite your existing progress.
+                    </p>
+                  ) : (
+                    <p className="text-sm text-muted-foreground max-w-sm mx-auto">
+                      {mode === 'learn'    && 'Guided teaching with depth, analogies, and real-world examples.'}
+                      {mode === 'lab'      && 'Hands-on practicals. Run real commands and paste output here.'}
+                      {mode === 'scenario' && 'Real client brief. Reason through decisions and get expert debrief.'}
+                    </p>
+                  )}
                 </div>
-                <button onClick={startSession} disabled={loading} className="px-8 py-3.5 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 min-h-[48px] disabled:opacity-40">
-                  {loading ? 'Loading…' : 'Start →'}
-                </button>
+                {historyLoadFailed ? (
+                  <div className="flex gap-3">
+                    <button
+                      onClick={async () => {
+                        setHistoryLoadFailed(false);
+                        const saved = await loadConversation(activeCourseId!, activeTopic, mode);
+                        if (saved === null) { setHistoryLoadFailed(true); }
+                        else if (saved.length) { setMessages(saved); setStarted(true); }
+                      }}
+                      disabled={loading}
+                      className="px-6 py-3 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 min-h-[48px] disabled:opacity-40"
+                    >
+                      Retry
+                    </button>
+                    <button
+                      onClick={startSession}
+                      disabled={loading}
+                      className="px-6 py-3 rounded-xl border border-destructive text-destructive font-semibold text-sm hover:bg-destructive/10 min-h-[48px] disabled:opacity-40"
+                    >
+                      Start fresh anyway
+                    </button>
+                  </div>
+                ) : (
+                  <button onClick={startSession} disabled={loading} className="px-8 py-3.5 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 min-h-[48px] disabled:opacity-40">
+                    {loading ? 'Loading…' : 'Start →'}
+                  </button>
+                )}
               </div>
             )}
 
