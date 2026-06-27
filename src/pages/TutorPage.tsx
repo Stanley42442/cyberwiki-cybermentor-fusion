@@ -773,6 +773,7 @@ export default function TutorPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [started, setStarted] = useState(false);
+  const [historyLoadFailed, setHistoryLoadFailed] = useState(false); // true = DB query failed, don't start fresh
   const [courseContext, setCourseContext] = useState<string | undefined>();
   const [dbTopics, setDbTopics] = useState<{ id: string; name: string; slug: string; description: string | null; source_section: string | null; topic_order: number }[]>([]);
   const [summarising, setSummarising] = useState(false);
@@ -915,15 +916,20 @@ export default function TutorPage() {
     return condensed;
   }, []);
 
-  const loadConversation = useCallback(async (topicId: string, m: Mode): Promise<Msg[]> => {
+  const loadConversation = useCallback(async (topicId: string, m: Mode): Promise<Msg[] | null> => {
+    // Returns Msg[] (possibly empty) on success, null if the query itself failed.
+    // null = unknown state — callers must NOT start a fresh session, it would overwrite real DB history.
     if (!user) return [];
     const key = `${topicId}:${m}`;
-    // Return from cache instantly if available
     if (convCache.current.has(key)) return convCache.current.get(key)!;
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('conversations').select('messages')
       .eq('user_id', user.id).eq('topic_id', topicId).eq('mode', m)
       .maybeSingle();
+    if (error) {
+      console.warn('[loadConversation] query failed — not treating as empty:', error.message);
+      return null;
+    }
     const msgs = (data?.messages as unknown as Msg[]) ?? [];
     convCache.current.set(key, msgs);
     return msgs;
@@ -953,11 +959,17 @@ export default function TutorPage() {
     setStarted(false);
     setAwaitingConfirmation(false); setNextBlockName(null);
 
+    setHistoryLoadFailed(false);
     const saved = await loadConversation(t.id, mode);
     // Only apply if the user hasn't switched to another topic while we were loading
     setTopic(prev => {
       if (prev?.id === t.id) {
-        if (saved.length) { setMessages(saved); setStarted(true); }
+        if (saved === null) {
+          setHistoryLoadFailed(true);
+        } else if (saved.length) {
+          setMessages(saved);
+          setStarted(true);
+        }
       }
       return prev;
     });
@@ -1122,8 +1134,14 @@ export default function TutorPage() {
     }
     // Not cached yet — show empty UI instantly, load in background
     setMessages([]); setStarted(false);
+    setHistoryLoadFailed(false);
     const saved = await loadConversation(topic.id, m);
-    if (saved.length) { setMessages(saved); setStarted(true); }
+    if (saved === null) {
+      setHistoryLoadFailed(true);
+    } else if (saved.length) {
+      setMessages(saved);
+      setStarted(true);
+    }
   };
 
   const submitQuiz = async () => {
@@ -1461,20 +1479,52 @@ export default function TutorPage() {
                   )}
                   {topic && !started && (
                     <div className="flex flex-col items-center justify-center py-12 gap-5 text-center">
-                      <div className="text-4xl">{mode === 'learn' ? '📖' : mode === 'quiz' ? '🎯' : mode === 'lab' ? '🧪' : mode === 'exam' ? '📋' : '🎭'}</div>
+                      <div className="text-4xl">{historyLoadFailed ? '⚠️' : mode === 'learn' ? '📖' : mode === 'quiz' ? '🎯' : mode === 'lab' ? '🧪' : mode === 'exam' ? '📋' : '🎭'}</div>
                       <div>
                         <h2 className="font-bold text-xl text-foreground mb-1">{topic.title}</h2>
-                        <p className="text-sm text-muted-foreground max-w-xs">
-                          {mode === 'learn' && 'Career skills in depth — mechanisms, real-world tools, and interview intel.'}
-                          {mode === 'quiz' && '10 real interview questions — technical, scenario, behavioral, and a trap question.'}
-                          {mode === 'exam' && 'Assessment — structured interview questions, scored and graded.'}
-                          {mode === 'lab' && 'Hands-on with real tools. Run commands, paste output, build your portfolio.'}
-                          {mode === 'scenario' && 'Mock interview or day-1 job scenario. Think like a working professional.'}
-                        </p>
+                        {historyLoadFailed ? (
+                          <p className="text-sm text-destructive max-w-xs">
+                            Couldn't load your conversation history — check your connection and try again.
+                            Starting a new session without retrying may overwrite your existing progress.
+                          </p>
+                        ) : (
+                          <p className="text-sm text-muted-foreground max-w-xs">
+                            {mode === 'learn' && 'Career skills in depth — mechanisms, real-world tools, and interview intel.'}
+                            {mode === 'quiz' && '10 real interview questions — technical, scenario, behavioral, and a trap question.'}
+                            {mode === 'exam' && 'Assessment — structured interview questions, scored and graded.'}
+                            {mode === 'lab' && 'Hands-on with real tools. Run commands, paste output, build your portfolio.'}
+                            {mode === 'scenario' && 'Mock interview or day-1 job scenario. Think like a working professional.'}
+                          </p>
+                        )}
                       </div>
-                      <button onClick={startSession} className="px-8 py-3.5 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 min-h-[48px]">
-                        {mode === 'exam' ? 'Generate Assessment' : mode === 'quiz' ? 'Start Interview Prep' : 'Start →'}
-                      </button>
+                      {historyLoadFailed ? (
+                        <div className="flex gap-3">
+                          <button
+                            onClick={async () => {
+                              setHistoryLoadFailed(false);
+                              if (!topic) return;
+                              const saved = await loadConversation(topic.id, mode);
+                              if (saved === null) { setHistoryLoadFailed(true); }
+                              else if (saved.length) { setMessages(saved); setStarted(true); }
+                            }}
+                            disabled={loading}
+                            className="px-6 py-3 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 min-h-[48px] disabled:opacity-40"
+                          >
+                            Retry
+                          </button>
+                          <button
+                            onClick={startSession}
+                            disabled={loading}
+                            className="px-6 py-3 rounded-xl border border-destructive text-destructive font-semibold text-sm hover:bg-destructive/10 min-h-[48px] disabled:opacity-40"
+                          >
+                            Start fresh anyway
+                          </button>
+                        </div>
+                      ) : (
+                        <button onClick={startSession} className="px-8 py-3.5 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 min-h-[48px]">
+                          {mode === 'exam' ? 'Generate Assessment' : mode === 'quiz' ? 'Start Interview Prep' : 'Start →'}
+                        </button>
+                      )}
                     </div>
                   )}
                   {messages.filter(m => !m.isSummary).map((m, i) => (
