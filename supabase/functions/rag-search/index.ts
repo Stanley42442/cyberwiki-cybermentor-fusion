@@ -45,7 +45,7 @@ Deno.serve(async (req) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
     );
 
-    // ── Auth: accept service-role JWT (internal/curl) OR regular user JWT ─────
+    // ── Auth: accept service-role key (internal/curl) OR regular user JWT ─────
     const authHeader = req.headers.get('Authorization') ?? '';
     const token = authHeader.replace(/^Bearer\s+/i, '').trim();
 
@@ -53,12 +53,24 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({ error: 'Unauthorised' }), { status: 401, headers: cors });
     }
 
-    // Decode JWT payload to check role — avoids a network call for service role
+    // Compare directly against the env var first — this is correct regardless
+    // of whether SUPABASE_SERVICE_ROLE_KEY holds a legacy JWT or a new opaque
+    // sb_secret_ key (the latter has no dot-segments, so the old JWT-decode-only
+    // check below would throw, swallow the error, and silently treat a valid
+    // service-role caller as unauthenticated — same bug fixed in embed-and-chunk).
     let isServiceRole = false;
-    try {
-      const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-      if (payload.role === 'service_role') isServiceRole = true;
-    } catch { /* malformed token — fall through to user check */ }
+    const serviceRoleEnvKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (serviceRoleEnvKey && token === serviceRoleEnvKey) {
+      isServiceRole = true;
+    } else {
+      try {
+        const payloadBase64 = token.split('.')[1]?.replace(/-/g, '+').replace(/_/g, '/');
+        if (payloadBase64) {
+          const payload = JSON.parse(atob(payloadBase64));
+          if (payload.role === 'service_role') isServiceRole = true;
+        }
+      } catch { /* not a JWT — fall through to user check */ }
+    }
 
     if (!isServiceRole) {
       const { data: { user }, error: authErr } = await sb.auth.getUser(token);
