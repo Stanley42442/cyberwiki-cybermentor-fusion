@@ -386,14 +386,31 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
       } : c);
       setContributions(updated);
       if (isFastTrack && isValid) {
-        // Trusted contributor / admin — auto-approved, run extraction immediately
-        toast.success(`"${newContrib.title}" auto-approved and queued for extraction.`);
+        // Trusted contributor / admin — auto-approved.
+        // Study guides (contribution_type === 'study_note') are used directly
+        // by generate-study-note's content path — they never need extraction
+        // at all. Routing one through extract-concepts anyway re-introduces
+        // the exact lossy AI extract-and-resynthesize pipeline a "Study Guide"
+        // tag exists to bypass: this is what silently cost CYB305.1 its entire
+        // heading structure and ~20% of its content the moment it was
+        // fast-tracked (every other extraction-trigger path in this file
+        // already excludes contribution_type === 'study_note' — this one
+        // didn't, and was the one actually firing on submission).
+        const isStudyGuide = newContrib.contributionType === 'study_note';
+        toast.success(
+          isStudyGuide
+            ? `"${newContrib.title}" auto-approved — used directly, no extraction needed.`
+            : `"${newContrib.title}" auto-approved and queued for extraction.`
+        );
         addNotification({
           userId: newContrib.authorMatNumber,
           type: 'admin_approved',
           message: `Your contribution "${newContrib.title}" was automatically approved.`,
           contributionId: newContrib.id, read: false,
         });
+        if (isStudyGuide) {
+          incrementUpdateStudyNote(newContrib.courseId);
+        } else {
         const runExtraction = async () => {
           const course = courses.find(c => c.id === newContrib.courseId);
           let offset = 0, done = false, lowQuality = false;
@@ -428,6 +445,7 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
           }
         };
         runExtraction().catch(e => console.error('[contributions] Fast-track extraction threw:', e));
+        }
       } else {
         addNotification({
           userId: newContrib.authorMatNumber,
