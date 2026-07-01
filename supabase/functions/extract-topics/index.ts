@@ -5,8 +5,8 @@
 // Fallback chain (mirrors gemini-proxy):
 //   1. Google  gemma-4-31b-it          — 1,500/day, best quality
 //   2. Google  gemini-3.1-flash-lite   — 500/day,   fast + reliable
-//   3. Groq    llama-3.3-70b-versatile — generous free tier
-//   4. Groq    llama-3.1-8b-instant    — emergency, ~300ms
+//   3. Groq    openai/gpt-oss-120b — 8K TPM free tier (post Groq deprecation 2026-06-17)
+//   4. Groq    openai/gpt-oss-20b      — emergency, 8K TPM
 //
 // Each provider runs for its full allowed time with no artificial timeout.
 // If a provider throws or returns empty, the next one is tried automatically.
@@ -137,12 +137,12 @@ const PROVIDERS: Array<{
     call: (s, u, m) => callGoogle('gemini-3.1-flash-lite', s, u, m),
   },
   {
-    name: 'Groq llama-3.3-70b-versatile',
-    call: (s, u, m) => callGroq('llama-3.3-70b-versatile', s, u, m),
+    name: 'Groq openai/gpt-oss-120b',
+    call: (s, u, m) => callGroq('openai/gpt-oss-120b', s, u, m),
   },
   {
-    name: 'Groq llama-3.1-8b-instant',
-    call: (s, u, m) => callGroq('llama-3.1-8b-instant', s, u, m),
+    name: 'Groq openai/gpt-oss-20b',
+    call: (s, u, m) => callGroq('openai/gpt-oss-20b', s, u, m),
   },
 ];
 
