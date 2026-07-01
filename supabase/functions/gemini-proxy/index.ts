@@ -1,21 +1,45 @@
 // supabase/functions/gemini-proxy/index.ts
-// EDGE_FN_VERSION: 2026-06-22-marker-miss-fix — bump this string on every
-// future edit so `grep EDGE_FN_VERSION` on the deployed/committed file always
-// tells you, in one second, whether the version you think you deployed is the
-// one that's actually there.
+// EDGE_FN_VERSION: 2026-07-01-nvidia-nim-swap-gemma-timeout-bump — bump this
+// string on every future edit so `grep EDGE_FN_VERSION` on the deployed/
+// committed file always tells you, in one second, whether the version you
+// think you deployed is the one that's actually there.
 // ─────────────────────────────────────────────────────────────────────────────
+// 2026-07-01 changes:
+//   - gemma-4-31b-it per-key timeout raised 12s→20s, overall ceiling 35s→45s.
+//     12s was clipping legitimate responses — gemma's real latency is 7-15s
+//     per this file's own header notes, so 12s had near-zero margin. Worst-
+//     case total streaming chain latency is now ~20+8+30+15+10=83s, still
+//     comfortably under Supabase's 150s request-idle-timeout ceiling.
+//   - Tier 3 swapped from OpenRouter (nemotron-3-super-120b-a12b:free) to
+//     NVIDIA NIM direct (nemotron-3-ultra-550b-a55b via integrate.api.nvidia.com).
+//     This finishes a migration that was previously only wired into the
+//     diagnostic test function, not the real streaming/chat paths — see
+//     callNvidiaStream() below. Kept at tier 3, NOT promoted ahead of
+//     flash-lite: NVIDIA NIM's free tier has a 40 RPM cap shared across the
+//     WHOLE platform, which is thin for a position that receives all
+//     overflow traffic after just one failed model rather than two. Revisit
+//     promotion once the new `[proxy] served by` logs give real latency/
+//     success-rate data for this tier.
+//
+// GROQ MODEL SWAP (2026-06-30): Groq announced deprecation of
+// llama-3.3-70b-versatile and llama-3.1-8b-instant on 2026-06-17. Both
+// replaced below with Groq's recommended successors — openai/gpt-oss-120b
+// and openai/gpt-oss-20b respectively. Tested working, but note the TPM caps
+// changed too: both new models are 8,000 TPM on the free tier (the old
+// models were 12,000/6,000 — see groqTpmCap() below, already updated).
+//
 // Two task types:
 //
 //   task: 'chat' (default) — student-facing AI reply, counts against daily limit.
 //     1. gemma-4-31b-it          Google   ~7-15s   1,500/day
 //     2. gemini-3.1-flash-lite   Google   ~4-5s      500/day
-//     3. llama-3.3-70b-versatile Groq     ~5-6s    generous free tier
-//     4. llama-3.1-8b-instant    Groq     ~0.3s    emergency last resort
+//     3. openai/gpt-oss-120b     Groq     ~5-6s    8K TPM free tier
+//     4. openai/gpt-oss-20b      Groq     ~0.3s    emergency last resort, 8K TPM
 //
 //   task: 'system' — background operations (conversation condense, learner
 //     profile update). Fast + cheap model, NOT counted against daily limit.
 //     1. gemini-3.1-flash-lite   Google
-//     2. llama-3.1-8b-instant    Groq
+//     2. openai/gpt-oss-20b      Groq
 //
 // Timeout strategy (per-key, not one shared clock):
 //   - Previously each Google model got ONE timeout covering its entire 6-key
@@ -28,7 +52,7 @@
 //     fresh AbortController; an overall deadline still bounds the worst case
 //     (every key being slow) so the chain can't hang indefinitely and still
 //     moves on to the next model in bounded time.
-//   - gemma-4-31b-it: 12s/key, 35s overall ceiling.
+//   - gemma-4-31b-it: 20s/key, 45s overall ceiling (raised 2026-07-01 — 12s was clipping legitimate 7-15s responses).
 //   - gemini-3.1-flash-lite: 8s/key, 18s overall ceiling.
 //
 // Marker-miss diagnostics:
@@ -54,14 +78,16 @@
 //     old code always requested the client's full maxOutputTokens (8192)
 //     regardless of how much input was already trimmed — so even a
 //     well-trimmed request could blow the cap purely on the output
-//     reservation. Confirmed via test-groq-budget.mjs: llama-3.1-8b-instant
-//     (6,000 TPM cap) 413'd on every call because the trimmed input + the
-//     untouched 8192 max_tokens always exceeded 6,000 by itself.
+//     reservation. Confirmed via test-groq-budget.mjs against the original
+//     llama models: the smaller model (6,000 TPM cap at the time) 413'd on
+//     every call because the trimmed input + the untouched 8192 max_tokens
+//     always exceeded the cap by itself. Same structural risk applies to
+//     openai/gpt-oss-20b and openai/gpt-oss-120b now (both 8,000 TPM).
 //   - Fix: groqMaxTokens() caps max_tokens to whatever headroom is actually
 //     left under the model's TPM cap after the real input size, with a
 //     safety margin for Groq's real tokenizer running slightly higher than
 //     our chars/4 estimate.
-//   - Note: llama-3.3-70b-versatile's 12,000 TPM cap is a single shared pool
+//   - Note: openai/gpt-oss-120b's 8,000 TPM cap is a single shared pool
 //     for the WHOLE account, not per-request — two students hitting the Groq
 //     fallback in the same 60s window can still 429 each other even with
 //     max_tokens sized correctly. That's a capacity ceiling, not a sizing
@@ -333,9 +359,13 @@ function buildGroqMessages(
 }
 
 function groqTpmCap(modelId: string): number {
-  // Conservative default for any model not in this table, rather than
-  // silently assuming the larger 12,000 cap.
-  return modelId === 'llama-3.1-8b-instant' ? 6000 : 12000;
+  // openai/gpt-oss-120b and openai/gpt-oss-20b are both 8,000 TPM on Groq's
+  // free tier as of 2026-06-30 (replacing llama-3.3-70b-versatile's 12,000
+  // and llama-3.1-8b-instant's 6,000 — those models are deprecated). Conservative
+  // 8,000 default for anything else not in this table, rather than silently
+  // assuming a higher cap that no longer applies to either active model.
+  if (modelId === 'openai/gpt-oss-120b' || modelId === 'openai/gpt-oss-20b') return 8000;
+  return 8000;
 }
 
 // ── Groq max_tokens reservation fix ───────────────────────────────────────────
@@ -613,41 +643,43 @@ async function callGroqStream(
   if (!forwardedAny) throw new Error(`Groq/${modelId}: stream completed without emitting any content`);
 }
 
-// callOpenRouterStream: OpenRouter uses same OpenAI-compat SSE format as Groq.
-// Key rotation mirrors the Gemini key approach — one key per free-tier account,
-// 200 req/day each. Store as OPENROUTER_API_KEYS comma-separated in Supabase
-// Edge Function secrets. Required header HTTP-Referer identifies the platform.
-// Note: nvidia/nemotron-3-super-120b-a12b:free logs prompts/outputs per NVIDIA's
-// free-tier terms — disclosed to students in the platform's Privacy Policy.
-async function callOpenRouterStream(
+// callNvidiaStream: NVIDIA NIM direct (integrate.api.nvidia.com), replacing
+// the OpenRouter/Nemotron-3-Super fallback as of 2026-07-01. Same OpenAI-compat
+// SSE format as Groq/OpenRouter. NVIDIA NIM's free tier has no daily cap but a
+// 40 RPM limit shared across the whole platform — fine as tier 3 (only overflow
+// from gemma + flash-lite failures reaches it), NOT recommended as tier 1/2
+// until real latency/success-rate data is gathered from the [proxy] served by
+// logs, since this is a much larger model (550B vs gemma's 31B) and per-request
+// latency on a community NIM endpoint hasn't been benchmarked here yet.
+// Key rotation mirrors the OpenRouter/Gemini approach — comma-separated
+// NVIDIA_API_KEYS in Supabase Edge Function secrets.
+// Model uses nemotron's thinking mode — disabled via chat_template_kwargs to
+// keep streaming output free of <think> blocks reaching the student.
+async function callNvidiaStream(
   req: GeminiRequest,
   ctrl: ReadableStreamDefaultController<Uint8Array>,
   enc: TextEncoder,
   signal?: AbortSignal,
 ): Promise<void> {
-  const keysRaw = Deno.env.get('OPENROUTER_API_KEYS') ?? '';
+  const keysRaw = Deno.env.get('NVIDIA_API_KEYS') ?? '';
   const keys = keysRaw.split(',').map(k => k.trim()).filter(Boolean);
-  if (!keys.length) throw new Error('OPENROUTER_API_KEYS not set');
+  if (!keys.length) throw new Error('NVIDIA_API_KEYS not set');
 
-  // Use a stable model ID — Nemotron 3 Super: 1M context, 53 tps, free via NVIDIA
-  const modelId = 'nvidia/nemotron-3-super-120b-a12b:free';
+  const modelId = 'nvidia/nemotron-3-ultra-550b-a55b';
   // Reuse buildGroqMessages — it already converts Gemini-format contents →
-  // OpenAI-format messages, trims history, and returns the real input token count.
-  // max_tokens is uncapped here since OpenRouter has no TPM limit on free tier.
+  // OpenAI-format messages. max_tokens uncapped here; NVIDIA NIM has no TPM
+  // cap comparable to Groq's, only the 40 RPM request-rate limit above.
   const { messages: msgs } = buildGroqMessages(req, modelId);
   const maxTokens = req.generationConfig?.maxOutputTokens ?? 4096;
   const errs: string[] = [];
 
   for (const key of keys) {
     try {
-      const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      const r = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${key}`,
-          // Required by OpenRouter to identify the platform
-          'HTTP-Referer': 'https://uniportcyber.vercel.app',
-          'X-Title': 'CyberWiki CyberMentor',
         },
         signal,
         body: JSON.stringify({
@@ -656,12 +688,13 @@ async function callOpenRouterStream(
           max_tokens: maxTokens,
           temperature: req.generationConfig?.temperature ?? 0.9,
           stream: true,
+          chat_template_kwargs: { enable_thinking: false },
         }),
       });
 
       if (!r.ok) {
         const errText = await r.text();
-        console.warn(`[proxy] OpenRouter HTTP ${r.status} on key …${key.slice(-4)}, trying next key`);
+        console.warn(`[proxy] NVIDIA NIM HTTP ${r.status} on key …${key.slice(-4)}, trying next key`);
         errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
         continue;
       }
@@ -681,7 +714,7 @@ async function callOpenRouterStream(
           if (!line.startsWith('data: ')) continue;
           const payload = line.slice(6).trim();
           if (payload === '[DONE]') {
-            if (!forwardedAny) throw new Error(`OpenRouter/${modelId}: stream completed without emitting any content`);
+            if (!forwardedAny) throw new Error(`NVIDIA/${modelId}: stream completed without emitting any content`);
             return;
           }
           try {
@@ -704,11 +737,11 @@ async function callOpenRouterStream(
       const msg = (e as Error).message;
       // Don't retry on abort — the caller's signal fired, propagate immediately
       if ((e as Error).name === 'AbortError') throw e;
-      console.warn(`[proxy] OpenRouter key …${key.slice(-4)} threw:`, msg);
+      console.warn(`[proxy] NVIDIA NIM key …${key.slice(-4)} threw:`, msg);
       errs.push(`…${key.slice(-4)}: ${msg}`);
     }
   }
-  throw new Error(`OpenRouter all keys failed: ${errs.join(' | ')}`);
+  throw new Error(`NVIDIA NIM all keys failed: ${errs.join(' | ')}`);
 }
 
 // ── Model test helper (used by task: 'modeltest') ─────────────────────────────
@@ -764,17 +797,17 @@ Deno.serve(async (req: Request) => {
 
       const results = await Promise.all([
         testModel('1 — gemma-4-31b-it (Google)',
-          () => callGoogle('gemma-4-31b-it', PROBE, 12_000, 35_000)),
+          () => callGoogle('gemma-4-31b-it', PROBE, 20_000, 45_000)),
         testModel('2 — gemini-3.1-flash-lite (Google)',
           () => callGoogle('gemini-3.1-flash-lite', PROBE, 8_000, 18_000)),
         testModel('3 — nvidia/nemotron-3-ultra-550b-a55b (NVIDIA NIM)',
           () => testOpenAI('https://integrate.api.nvidia.com/v1', nvidiaKey,
             'nvidia/nemotron-3-ultra-550b-a55b',
             { chat_template_kwargs: { enable_thinking: false } })),
-        testModel('4 — llama-3.3-70b-versatile (Groq)',
-          () => testOpenAI('https://api.groq.com/openai/v1', groqKey, 'llama-3.3-70b-versatile')),
-        testModel('5 — llama-3.1-8b-instant (Groq)',
-          () => testOpenAI('https://api.groq.com/openai/v1', groqKey, 'llama-3.1-8b-instant')),
+        testModel('4 — openai/gpt-oss-120b (Groq)',
+          () => testOpenAI('https://api.groq.com/openai/v1', groqKey, 'openai/gpt-oss-120b')),
+        testModel('5 — openai/gpt-oss-20b (Groq)',
+          () => testOpenAI('https://api.groq.com/openai/v1', groqKey, 'openai/gpt-oss-20b')),
       ]);
 
       return new Response(JSON.stringify({ results }, null, 2), {
@@ -822,7 +855,7 @@ Deno.serve(async (req: Request) => {
       catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
 
       if (!text) {
-        try { text = await withTimeout(callGroq('llama-3.1-8b-instant', body), 10_000, 'groq-instant'); }
+        try { text = await withTimeout(callGroq('openai/gpt-oss-20b', body), 10_000, 'groq-instant'); }
         catch (e) { errs.push(`groq-instant: ${(e as Error).message}`); }
       }
 
@@ -854,8 +887,9 @@ Deno.serve(async (req: Request) => {
           // Per-key timeout (12s) + overall deadline (35s) — a single slow key
           // can no longer eat the budget meant for the other 5.
           try {
-            await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, 12_000, 35_000, sb);
+            await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, 20_000, 45_000, sb);
             streamed = true;
+            console.log('[proxy] served by gemma-4-31b-it (tier 1/5)');
           } catch (e1) {
             const msg1 = (e1 as Error).message;
             console.warn('[proxy] streaming gemma-4-31b-it failed:', msg1);
@@ -864,33 +898,37 @@ Deno.serve(async (req: Request) => {
             try {
               await callGeminiStream('gemini-3.1-flash-lite', body, ctrl, enc, 8_000, 18_000, sb);
               streamed = true;
+              console.log('[proxy] served by gemini-3.1-flash-lite (tier 2/5)');
             } catch (e2) {
               const msg2 = (e2 as Error).message;
               console.warn('[proxy] streaming gemini-flash-lite failed:', msg2);
               errs.push(`flash-lite: ${msg2}`);
-              // 3rd — OpenRouter Nemotron 3 Super (1M ctx, 53 tps, key-rotated)
+              // 3rd — NVIDIA NIM direct, Nemotron 3 Ultra 550B (1M ctx, 40 RPM shared)
               const t3 = withTimeoutSignal(30_000);
               try {
-                await callOpenRouterStream(body, ctrl, enc, t3.signal);
+                await callNvidiaStream(body, ctrl, enc, t3.signal);
                 streamed = true;
+                console.log('[proxy] served by NVIDIA NIM/Nemotron (tier 3/5)');
               } catch (e3) {
                 const msg3 = (e3 as Error).message;
-                console.warn('[proxy] streaming OpenRouter failed:', msg3);
-                errs.push(`openrouter: ${msg3}`);
-                // 4th — Groq 70B (fast but 12K TPM cap — may fail on long prompts)
+                console.warn('[proxy] streaming NVIDIA NIM failed:', msg3);
+                errs.push(`nvidia-nim: ${msg3}`);
+                // 4th — Groq gpt-oss-120b (8K TPM cap — may fail on long prompts)
                 const t4 = withTimeoutSignal(15_000);
                 try {
-                  await callGroqStream('llama-3.3-70b-versatile', body, ctrl, enc, t4.signal);
+                  await callGroqStream('openai/gpt-oss-120b', body, ctrl, enc, t4.signal);
                   streamed = true;
+                  console.log('[proxy] served by groq-70b (tier 4/5)');
                 } catch (e4) {
                   const msg4 = (e4 as Error).message;
                   console.warn('[proxy] streaming groq-70b failed:', msg4);
                   errs.push(`groq-70b: ${msg4}`);
-                  // 5th — Groq 8B (emergency, smallest context cap)
+                  // 5th — Groq gpt-oss-20b (emergency, same 8K TPM cap)
                   const t5 = withTimeoutSignal(10_000);
                   try {
-                    await callGroqStream('llama-3.1-8b-instant', body, ctrl, enc, t5.signal);
+                    await callGroqStream('openai/gpt-oss-20b', body, ctrl, enc, t5.signal);
                     streamed = true;
+                    console.warn('[proxy] served by groq-instant (tier 5/5 — emergency fallback, depth degraded)');
                   } catch (e5) {
                     const msg5 = (e5 as Error).message;
                     console.warn('[proxy] streaming groq-instant failed:', msg5);
@@ -922,7 +960,7 @@ Deno.serve(async (req: Request) => {
       // ── Chat: quality first, speed as fallback ────────────────────────────
 
       // 1st — gemma-4-31b-it (Google, 1500/day, best quality)
-      try { text = await callGoogle('gemma-4-31b-it', body, 12_000, 35_000); }
+      try { text = await callGoogle('gemma-4-31b-it', body, 20_000, 45_000); }
       catch (e) { errs.push(`gemma-31b: ${(e as Error).message}`); }
 
       // 2nd — gemini-3.1-flash-lite (Google, 500/day, fast + reliable)
@@ -931,15 +969,15 @@ Deno.serve(async (req: Request) => {
         catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
       }
 
-      // 3rd — llama-3.3-70b-versatile (Groq, best Groq quality)
+      // 3rd — openai/gpt-oss-120b (Groq, best Groq quality)
       if (!text) {
-        try { text = await withTimeout(callGroq('llama-3.3-70b-versatile', body), 15_000, 'groq-70b'); }
+        try { text = await withTimeout(callGroq('openai/gpt-oss-120b', body), 15_000, 'groq-70b'); }
         catch (e) { errs.push(`groq-70b: ${(e as Error).message}`); }
       }
 
-      // 4th — llama-3.1-8b-instant (Groq, emergency ~257ms)
+      // 4th — openai/gpt-oss-20b (Groq, emergency ~257ms)
       if (!text) {
-        try { text = await withTimeout(callGroq('llama-3.1-8b-instant', body), 10_000, 'groq-instant'); }
+        try { text = await withTimeout(callGroq('openai/gpt-oss-20b', body), 10_000, 'groq-instant'); }
         catch (e) { errs.push(`groq-instant: ${(e as Error).message}`); }
       }
     }
