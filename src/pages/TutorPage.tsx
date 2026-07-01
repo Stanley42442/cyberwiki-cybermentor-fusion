@@ -321,6 +321,7 @@ async function callAIStream(
         continue; // malformed SSE line — skip just this one
       }
       if (j.error) throw new Error(j.error as string);
+      if (j.reset) { fullText = ''; onChunk(''); continue; }  // model failed mid-stream — wipe partial display before next model
       if (j.usage && onUsage) onUsage(j.usage as AIUsage);
       if (j.text) { fullText += j.text as string; onChunk(fullText); }
     }
@@ -1086,6 +1087,11 @@ export default function TutorPage() {
       setStreamingContent('');
       const drainDone = startDrain();
       const reply = await callAIStream(sys, condensed, (partial) => {
+        if (partial === '') {
+          streamRecvRef.current = '';
+          streamDispRef.current = '';
+          return;
+        }
         const midx = partial.indexOf('[RESPONSE_START]');
         if (midx !== -1) streamRecvRef.current = partial.slice(midx + 17).trimStart();
         // No else — thinking stays hidden. stripAIThinking handles final reply if marker absent.

@@ -293,6 +293,7 @@ async function callAIStream(
       // by the parse-failure handler above, or it silently vanishes and the
       // student sees no reply at all while still being charged for the turn.
       if (j.error) throw new Error(j.error as string);
+      if (j.reset) { fullText = ''; onChunk(''); continue; }  // model failed mid-stream — wipe partial display before next model
       if (j.usage && onUsage) onUsage(j.usage as AIUsage);
       if (j.text) { fullText += j.text as string; onChunk(fullText); }
     }
@@ -1230,6 +1231,14 @@ export default function CourseTutorPage() {
       setStreamingContent('');
       const drainDone = startDrain();
       const reply = await callAIStream(getPrompt(mode), condensed, (partial) => {
+        if (partial === '') {
+          // Reset signal from server — model failed after already streaming content.
+          // Wipe both refs so the drain timer clears the display before the next
+          // model's response starts arriving into a blank slate.
+          streamRecvRef.current = '';
+          streamDispRef.current = '';
+          return;
+        }
         const midx = partial.indexOf('[RESPONSE_START]');
         if (midx !== -1) streamRecvRef.current = partial.slice(midx + 17).trimStart();
         // No else — thinking stays hidden. stripAIThinking handles final reply if marker absent.
