@@ -383,9 +383,12 @@ function groqTpmCap(modelId: string): number {
 // identical input.
 function groqMaxTokens(modelId: string, inputTokens: number, requested: number): number {
   const cap = groqTpmCap(modelId);
-  // Headroom for Groq's real tokenizer running a bit higher than our
-  // chars/4 estimate — avoids landing exactly on the edge of the cap.
-  const safetyMargin = 300;
+  // Headroom for Groq's real tokenizer counting more tokens than our
+  // chars/3 estimate (actual ratio closer to 2.5 chars/token on structured
+  // English + code). 1500 keeps us safely under the cap even when the
+  // system prompt is 7-8K tokens (tutor prompt is ~8500 chars ≈ 2800 tokens
+  // but Groq counts higher). Prevents guaranteed 413s on the tutor endpoint.
+  const safetyMargin = 1500;
   const headroom = cap - inputTokens - safetyMargin;
   // Never reserve fewer than 256 tokens for a reply, never more than what
   // was actually requested.
@@ -396,6 +399,13 @@ async function callGroq(modelId: string, req: GeminiRequest): Promise<string> {
   const key = Deno.env.get('GROQ_API_KEY');
   if (!key) throw new Error('GROQ_API_KEY not set');
   const { messages: msgs, inputTokens } = buildGroqMessages(req, modelId);
+  // Pre-flight: same check as callGroqStream — skip guaranteed 413s early.
+  const groqCapNS = groqTpmCap(modelId);
+  if (inputTokens >= groqCapNS - 500) {
+    throw new Error(
+      `${modelId}: prompt too large — est. ${inputTokens} tokens, cap ${groqCapNS} (skip to avoid guaranteed 413)`
+    );
+  }
   const maxTokens = groqMaxTokens(modelId, inputTokens, req.generationConfig?.maxOutputTokens ?? 8192);
   const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
@@ -456,7 +466,38 @@ async function callGeminiStream(
     }
     const sliceMs = Math.min(perKeyTimeoutMs, remaining);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new Error(`timed out after ${sliceMs}ms`)), sliceMs);
+
+    // Two-phase timer:
+    //   Phase 1 — time-to-first-token: abort if the model doesn't emit any
+    //             forwarded content within sliceMs (handles stuck connections,
+    //             quota exhaustion, models that never start responding).
+    //   Phase 2 — inactivity: once the first token is forwarded, cancel Phase 1
+    //             and arm a 15s silence detector that resets on every chunk.
+    //             This lets gemma stream for several minutes as long as tokens
+    //             keep flowing — the abort only fires on genuine mid-stream hangs.
+    // IMPORTANT: both variables are declared here (outer block), not inside try{},
+    // so switchToInactivityMode() and the finally{} can always access them.
+    let phaseOneTimer: ReturnType<typeof setTimeout> | null = setTimeout(
+      () => controller.abort(new Error(`no first token after ${sliceMs}ms`)), sliceMs
+    );
+    let inactivityTimer: ReturnType<typeof setTimeout> | null = null;
+    const INACTIVITY_MS = 15_000;
+
+    const switchToInactivityMode = () => {
+      if (phaseOneTimer !== null) { clearTimeout(phaseOneTimer); phaseOneTimer = null; }
+      inactivityTimer = setTimeout(
+        () => controller.abort(new Error('15s inactivity mid-stream — model went silent')), INACTIVITY_MS
+      );
+    };
+    const resetInactivity = () => {
+      if (inactivityTimer !== null) {
+        clearTimeout(inactivityTimer);
+        inactivityTimer = setTimeout(
+          () => controller.abort(new Error('15s inactivity mid-stream — model went silent')), INACTIVITY_MS
+        );
+      }
+    };
+
     let forwardedAny = false;
     // Full-response accumulator — no length cap, unlike the old 1000-char diagnostic
     // buffer. We now use this as a FALLBACK: if the model responds but never emits
@@ -518,13 +559,18 @@ async function callGeminiStream(
 
             if (markerFound) {
               // Marker already seen — forward everything normally
+              resetInactivity();
               ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: t })}\n\n`));
               forwardedAny = true;
             } else if (t.includes(STREAM_MARKER)) {
               // Marker found in this chunk — forward only the part after it
               markerFound = true;
               const afterMarker = t.split(STREAM_MARKER).slice(1).join(STREAM_MARKER).trimStart();
-              if (afterMarker) { ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: afterMarker })}\n\n`)); forwardedAny = true; }
+              if (afterMarker) {
+                switchToInactivityMode();  // first real token — switch to inactivity phase
+                ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: afterMarker })}\n\n`));
+                forwardedAny = true;
+              }
             }
             // else: marker not yet found — drop this chunk (it's pre-marker thinking)
           } catch { /* skip malformed SSE lines */ }
@@ -584,7 +630,8 @@ async function callGeminiStream(
       errs.push(`…${key.slice(-4)}: ${(e as Error).message}`);
       continue;
     } finally {
-      clearTimeout(timer);
+      if (phaseOneTimer !== null) clearTimeout(phaseOneTimer);
+      if (inactivityTimer !== null) clearTimeout(inactivityTimer);
     }
   }
   throw new Error(`Gemini/${modelId}: all ${keys.length} keys failed — ${errs.join(' | ')}`);
@@ -601,6 +648,17 @@ async function callGroqStream(
   const key = Deno.env.get('GROQ_API_KEY');
   if (!key) throw new Error('GROQ_API_KEY not set');
   const { messages: msgs, inputTokens } = buildGroqMessages(req, modelId);
+  // Pre-flight: skip this model entirely if the prompt is already too large.
+  // If estimated input ≥ cap − 500 there's no headroom for any output at all,
+  // and Groq will 413 regardless of what max_tokens we send. Throwing here
+  // lets the tier fall through to the next model without burning 5-15s on a
+  // guaranteed HTTP 413 round-trip.
+  const groqCap = groqTpmCap(modelId);
+  if (inputTokens >= groqCap - 500) {
+    throw new Error(
+      `${modelId}: prompt too large — est. ${inputTokens} tokens, cap ${groqCap} (skip to avoid guaranteed 413)`
+    );
+  }
   const maxTokens = groqMaxTokens(modelId, inputTokens, req.generationConfig?.maxOutputTokens ?? 8192);
   const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
@@ -871,84 +929,115 @@ Deno.serve(async (req: Request) => {
       );
 
     } else if (body.stream) {
-      // ── Streaming chat: Gemini SSE first, Groq as fallback ───────────────
-      // Priority: gemma-4-31b-it → gemini-3.1-flash-lite → llama-3.3-70b → llama-3.1-8b
-      // Rate limit already checked. Increment only after successful stream.
+      // ── Streaming chat: per-tier architecture ─────────────────────────────
+      // Each invocation handles exactly ONE tier. If that tier fails, it emits
+      // { nextTier: N } and closes the stream — the client opens a FRESH
+      // connection with startTier: N, giving that tier a full new 150s clock.
+      // This replaces the old nested try-catch where all 5 tiers raced against
+      // a single shared Supabase function wall-clock.
+      //
+      // Tier map:
+      //   1 → gemma-4-31b-it        (Gemini, 70s/80s — slow start, best quality)
+      //   2 → gemini-3.1-flash-lite  (Gemini, 8s/18s — fast + reliable)
+      //   3 → NVIDIA NIM/Nemotron   (NVIDIA, 30s — large model, 40 RPM shared)
+      //   4 → openai/gpt-oss-120b   (Groq, 15s — 8K TPM, may skip if prompt large)
+      //   5 → openai/gpt-oss-20b    (Groq, 10s — emergency, same 8K TPM cap)
+      const startTier: number = ((body as Record<string, unknown>).startTier as number) ?? 1;
       const enc = new TextEncoder();
       const stream = new ReadableStream<Uint8Array>({
         async start(ctrl) {
           let streamed = false;
-          // Collect the real per-model failure reason at each step — previously
-          // these were only console.warn'd and discarded, so when all four
-          // backends failed the client only ever saw a generic "no response"
-          // message with zero clue which model(s) rejected what, or why.
-          const errs: string[] = [];
-          // 1st — gemma-4-31b-it (Gemini, best quality, same model as non-streaming)
-          // Per-key timeout (12s) + overall deadline (35s) — a single slow key
-          // can no longer eat the budget meant for the other 5.
+          let emittedNextTier = false;
+
+          const emitNextTier = (n: number, failReason: string) => {
+            console.warn(`[proxy] tier ${startTier} failed (${failReason}) — emitting nextTier: ${n}`);
+            // If this tier partially streamed before failing, wipe the partial
+            // content on the client before the next tier starts fresh.
+            if (streamed) ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ reset: true })}\n\n`));
+            ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ nextTier: n })}\n\n`));
+            emittedNextTier = true;
+          };
+
           try {
-            await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, 20_000, 45_000, sb);
-            streamed = true;
-            console.log('[proxy] served by gemma-4-31b-it (tier 1/5)');
-          } catch (e1) {
-            const msg1 = (e1 as Error).message;
-            console.warn('[proxy] streaming gemma-4-31b-it failed:', msg1);
-            errs.push(`gemma-31b: ${msg1}`);
-            // 2nd — gemini-3.1-flash-lite (Gemini, fast + reliable)
-            try {
-              await callGeminiStream('gemini-3.1-flash-lite', body, ctrl, enc, 8_000, 18_000, sb);
-              streamed = true;
-              console.log('[proxy] served by gemini-3.1-flash-lite (tier 2/5)');
-            } catch (e2) {
-              const msg2 = (e2 as Error).message;
-              console.warn('[proxy] streaming gemini-flash-lite failed:', msg2);
-              errs.push(`flash-lite: ${msg2}`);
-              // 3rd — NVIDIA NIM direct, Nemotron 3 Ultra 550B (1M ctx, 40 RPM shared)
-              const t3 = withTimeoutSignal(30_000);
-              try {
-                await callNvidiaStream(body, ctrl, enc, t3.signal);
-                streamed = true;
-                console.log('[proxy] served by NVIDIA NIM/Nemotron (tier 3/5)');
-              } catch (e3) {
-                const msg3 = (e3 as Error).message;
-                console.warn('[proxy] streaming NVIDIA NIM failed:', msg3);
-                errs.push(`nvidia-nim: ${msg3}`);
-                // 4th — Groq gpt-oss-120b (8K TPM cap — may fail on long prompts)
+            switch (startTier) {
+              case 1: {
+                // gemma-4-31b-it: 70s/80s — slow to start (~55s observed), best depth
+                try {
+                  await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, 70_000, 80_000, sb);
+                  streamed = true;
+                  console.log('[proxy] served by gemma-4-31b-it (tier 1)');
+                } catch (e) {
+                  emitNextTier(2, (e as Error).message);
+                }
+                break;
+              }
+              case 2: {
+                // gemini-3.1-flash-lite: 8s/18s — fast + reliable
+                try {
+                  await callGeminiStream('gemini-3.1-flash-lite', body, ctrl, enc, 8_000, 18_000, sb);
+                  streamed = true;
+                  console.log('[proxy] served by gemini-3.1-flash-lite (tier 2)');
+                } catch (e) {
+                  emitNextTier(3, (e as Error).message);
+                }
+                break;
+              }
+              case 3: {
+                // NVIDIA NIM Nemotron 550B: 30s timeout, 40 RPM shared cap
+                const t3 = withTimeoutSignal(30_000);
+                try {
+                  await callNvidiaStream(body, ctrl, enc, t3.signal);
+                  streamed = true;
+                  console.log('[proxy] served by NVIDIA NIM/Nemotron (tier 3)');
+                } catch (e) {
+                  emitNextTier(4, (e as Error).message);
+                } finally { t3.clear(); }
+                break;
+              }
+              case 4: {
+                // Groq gpt-oss-120b: 15s timeout, 8K TPM (pre-flight will skip if prompt too large)
                 const t4 = withTimeoutSignal(15_000);
                 try {
                   await callGroqStream('openai/gpt-oss-120b', body, ctrl, enc, t4.signal);
                   streamed = true;
-                  console.log('[proxy] served by groq-70b (tier 4/5)');
-                } catch (e4) {
-                  const msg4 = (e4 as Error).message;
-                  console.warn('[proxy] streaming groq-70b failed:', msg4);
-                  errs.push(`groq-70b: ${msg4}`);
-                  // 5th — Groq gpt-oss-20b (emergency, same 8K TPM cap)
-                  const t5 = withTimeoutSignal(10_000);
-                  try {
-                    await callGroqStream('openai/gpt-oss-20b', body, ctrl, enc, t5.signal);
-                    streamed = true;
-                    console.warn('[proxy] served by groq-instant (tier 5/5 — emergency fallback, depth degraded)');
-                  } catch (e5) {
-                    const msg5 = (e5 as Error).message;
-                    console.warn('[proxy] streaming groq-instant failed:', msg5);
-                    errs.push(`groq-instant: ${msg5}`);
-                    console.error('[proxy] ALL streaming backends failed:', errs.join(' | '));
-                    ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ error: `All backends failed: ${errs.join(' | ')}` })}\n\n`));
-                  } finally { t5.clear(); }
+                  console.log('[proxy] served by groq-120b (tier 4)');
+                } catch (e) {
+                  emitNextTier(5, (e as Error).message);
                 } finally { t4.clear(); }
-              } finally { t3.clear(); }
+                break;
+              }
+              case 5:
+              default: {
+                // Groq gpt-oss-20b: 10s timeout, 8K TPM emergency fallback
+                const t5 = withTimeoutSignal(10_000);
+                try {
+                  await callGroqStream('openai/gpt-oss-20b', body, ctrl, enc, t5.signal);
+                  streamed = true;
+                  console.warn('[proxy] served by groq-20b (tier 5 — emergency, depth degraded)');
+                } catch (e) {
+                  // Tier 5 is the last resort — no nextTier, just emit the error
+                  const msg = (e as Error).message;
+                  console.error('[proxy] ALL tiers failed — tier 5 error:', msg);
+                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ error: `All AI backends failed (started at tier ${startTier}): ${msg}` })}\n\n`));
+                } finally { t5.clear(); }
+                break;
+              }
             }
+          } catch (unexpected) {
+            // Catch any unexpected throw that escaped the switch (should not happen,
+            // but prevents Supabase from returning a blank 500 with no SSE body)
+            ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ error: `Proxy unexpected error: ${(unexpected as Error).message}` })}\n\n`));
           }
-          // Only count against quota if something was actually streamed
-          if (streamed) {
+
+          // Increment usage only when a tier actually served a response
+          // (not when we're just handing off to the next tier).
+          if (streamed && !emittedNextTier) {
             await incrementRateLimit(user.id, rl.bucket, sb);
+            // Send the updated usage count so the frontend reflects the charge.
+            ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ usage: { today: rl.today + 1, limit: rl.limit } })}\n\n`));
           }
-          // Report the usage the frontend will actually see reflected in the
-          // DB — if nothing streamed, the count must NOT appear to go up,
-          // or the student sees their daily limit tick down for a turn they
-          // were never actually charged for.
-          ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ usage: { today: rl.today + (streamed ? 1 : 0), limit: rl.limit } })}\n\n`));
+          // If we emitted nextTier, skip the usage event — the successful tier's
+          // invocation will send it once it actually serves a response.
           ctrl.close();
         },
       });
