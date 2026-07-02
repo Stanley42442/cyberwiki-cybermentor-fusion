@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { Menu, X, Send, Square, ChevronRight, ExternalLink, RotateCcw, AlertCircle, RefreshCw, WifiOff } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
+import TutorTypingIndicator from '@/components/TutorTypingIndicator';
 import { supabase } from '@/integrations/supabase/client';
 import Header from '@/components/Header';
 import { useLearnerProfile } from '@/lib/learner-profile';
@@ -275,6 +276,7 @@ async function callAIStream(
   onUsage?: (u: AIUsage) => void,
   task: 'chat' | 'system' = 'chat',
   signal?: AbortSignal,
+  startTier: number = 1,  // which proxy tier to start from (1–5); >1 on client-side reconnect
 ): Promise<string> {
   const tok = await getToken();
   const safeHistory = history.length > HISTORY_LIMIT ? history.slice(history.length - HISTORY_LIMIT) : history;
@@ -285,6 +287,7 @@ async function callAIStream(
   const payload = JSON.stringify({
     ...(task === 'system' ? { task: 'system' } : {}),
     stream: true,
+    startTier,
     model: 'gemma-4-31b-it',
     system_instruction: { parts: [{ text: systemPrompt }] },
     contents,
@@ -321,7 +324,13 @@ async function callAIStream(
         continue; // malformed SSE line — skip just this one
       }
       if (j.error) throw new Error(j.error as string);
-      if (j.reset) { fullText = ''; onChunk(''); continue; }  // model failed mid-stream — wipe partial display before next model
+      if (j.reset) { fullText = ''; onChunk(''); continue; }  // model failed mid-stream — wipe partial, next tier starts clean
+      if (j.nextTier) {
+        // Proxy exhausted this tier's keys — reconnect with the next tier so it
+        // gets a fresh 150s Supabase clock instead of sharing our depleted budget.
+        if (signal?.aborted) return fullText;
+        return callAIStream(systemPrompt, history, onChunk, onUsage, task, signal, j.nextTier as number);
+      }
       if (j.usage && onUsage) onUsage(j.usage as AIUsage);
       if (j.text) { fullText += j.text as string; onChunk(fullText); }
     }
@@ -1564,13 +1573,13 @@ export default function TutorPage() {
                       <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
                       <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
                         {streamingContent === ''
-                          ? <span className="text-muted-foreground text-xs italic animate-pulse">Preparing response...</span>
+                          ? <TutorTypingIndicator variant="generating" />
                           : <SafeMarkdown content={(streamingContent ?? '') + '\u258c'} />
                         }
                       </div>
                     </div>
                   )}
-                  {streamingContent === null && (loading || summarising) && <div className="flex gap-3"><div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div><div className="text-sm leading-7 flex items-center gap-1.5 px-1"><span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" /></div></div>}
+                  {streamingContent === null && (loading || summarising) && <div className="flex gap-3"><div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[10px] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div><div className="text-sm leading-7 flex items-center gap-1.5 px-1"><TutorTypingIndicator variant="grading" /></div></div>}
                   {error && <ErrorCard raw={error} onRetry={() => { setError(null); send(lastSentTextRef.current, true); }} onDismiss={() => setError(null)} />}
                   <div ref={msgsEnd} />
                 </div>
