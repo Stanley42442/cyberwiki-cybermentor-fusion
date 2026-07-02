@@ -10,6 +10,7 @@ import {
   ChevronRight, Brain, Loader2, AlertCircle, RefreshCw, WifiOff,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
+import TutorTypingIndicator from '@/components/TutorTypingIndicator';
 import { useCourses } from '@/lib/courses-context';
 import { supabase } from '@/integrations/supabase/client';
 import Header from '@/components/Header';
@@ -248,12 +249,14 @@ async function callAIStream(
   onUsage?: (u: AIUsage) => void,
   task: 'chat' | 'system' = 'chat',
   signal?: AbortSignal,
+  startTier: number = 1,  // which proxy tier to start from (1–5); >1 on client-side reconnect
 ): Promise<string> {
   const tok  = await getToken();
   const safe = history.length > HISTORY_LIMIT ? history.slice(-HISTORY_LIMIT) : history;
   const payload = JSON.stringify({
     ...(task === 'system' ? { task: 'system' } : {}),
     stream            : true,
+    startTier,
     model             : 'gemma-4-31b-it',
     system_instruction: { parts: [{ text: sys }] },
     contents          : safe.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
@@ -288,12 +291,15 @@ async function callAIStream(
       } catch {
         continue; // malformed SSE line — skip just this one
       }
-      // A deliberate error payload from the backend must propagate to the
-      // caller (which shows a friendly ErrorCard) — it must NOT be caught
-      // by the parse-failure handler above, or it silently vanishes and the
-      // student sees no reply at all while still being charged for the turn.
       if (j.error) throw new Error(j.error as string);
-      if (j.reset) { fullText = ''; onChunk(''); continue; }  // model failed mid-stream — wipe partial display before next model
+      if (j.reset) { fullText = ''; onChunk(''); continue; }  // model failed mid-stream — wipe partial, next tier starts clean
+      if (j.nextTier) {
+        // Proxy exhausted this tier's keys — reconnect with the next tier so it
+        // gets a fresh 150s Supabase clock instead of sharing our depleted budget.
+        // The abort signal carries over so user cancellation still works.
+        if (signal?.aborted) return fullText;
+        return callAIStream(sys, history, onChunk, onUsage, task, signal, j.nextTier as number);
+      }
       if (j.usage && onUsage) onUsage(j.usage as AIUsage);
       if (j.text) { fullText += j.text as string; onChunk(fullText); }
     }
@@ -553,7 +559,7 @@ BLOCK GRANULARITY — critical, this is the single most important rule in this p
   · WRONG block list for a topic called "Fundamentals of Computing": "Hardware", "Software", "Data" — these are categories, each one secretly containing several teachable concepts.
   · ALSO WRONG, even though it looks atomic: "The CPU" as a single block. The CPU's operation is itself a named multi-step process — fetch, decode, execute — and each step has its own mechanism, deserving its own full Teaching Standard pass and its own Logic Check.
   · RIGHT block list for the same topic: "What a CPU Does" (a short orienting block — what problem it solves, no mechanism yet), "The Fetch Step", "The Decode Step", "The Execute Step", "Memory", "Input/Output Devices", "The Operating System" — each is a single, indivisible mechanism or fact.
-  · PIPELINE / SEQUENCE RULE — the most commonly violated case: if a topic is itself a named pipeline, workflow, or sequence (e.g. "The Compilation Pipeline", "The TCP Handshake", "The Boot Process"), the stages of that pipeline are NOT sub-bullets within one block — each stage is its own separate block, receiving its own full Teaching Standard pass and its own Logic Check. WRONG: teaching "Preprocessing", "Compilation", "Assembly", and "Linking" as four numbered items inside one block called "The Compilation Pipeline". RIGHT: four separate blocks — "Preprocessing", "Compilation", "Assembly", "Linking" — each taught fully and gated by a Logic Check before advancing. A numbered list of pipeline stages inside a single response is a block-decomposition failure, not a valid block.
+  · PIPELINE / SEQUENCE RULE — the most commonly violated case: if a topic is itself a named pipeline, workflow, or sequence (e.g. "The Compilation Pipeline", "The TCP Handshake", "The Boot Process"), the stages of that pipeline are NOT sub-bullets within one block — each stage is its own separate block, receiving its own full Teaching Standard pass and its own Logic Check. WRONG: teaching "Preprocessing", "Compilation", "Assembly", and "Linking" as four numbered items inside one block called "The Compilation Pipeline". RIGHT: four separate blocks — "Preprocessing", "Compilation", "Assembly", "Linking" — each taught fully and gated by a Logic Check before advancing. A numbered list of pipeline stages inside a single response is a block-decomposition failure, not a valid block. Before teaching the first stage block, open with a brief 2-3 sentence orientation: name the pipeline, state what problem it solves, and list its stage names in order — so the student has a map of what is coming before diving into stage 1. This orientation is not a full Teaching Standard block; it has no Logic Check. It is just a named-stages overview, then immediately begin the first stage as its own full block.
   · Recursive test before finalising your block list: for every candidate block, ask "does this contain two or more sub-things that each have their own name and their own mechanism?" If yes, split it again and re-run the test on each half. Only stop splitting when a block contains exactly one mechanism, one definition, or one fact — nothing inside it that a professional would call by a different name.
   · This produces more blocks than before, and that is correct, not a problem. The purpose of this platform is to teach every individual step in full, gated depth — slower, deliberate progress through each sub-step is the entire point, not a side effect to minimise. A student who didn't follow a lecturer's fast in-class explanation of "decode" specifically should get a full Teaching Standard pass on decode alone, not have it folded into a CPU overview.
   · Most topics now decompose into 6-12+ blocks once multi-step mechanisms are split into their individual steps. Resist the instinct to consolidate for a shorter, tidier-looking list — more, smaller blocks is the correct outcome of this rule, not a failure of it.
@@ -1886,7 +1892,7 @@ export default function CourseTutorPage() {
                       <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[0.625rem] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
                       <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
                         {streamingContent === ''
-                          ? <span className="text-muted-foreground text-xs italic animate-pulse">Preparing response...</span>
+                          ? <TutorTypingIndicator variant="generating" />
                           : <SafeMarkdown content={(streamingContent ?? '') + '\u258c'} />
                         }
                       </div>
@@ -1896,7 +1902,7 @@ export default function CourseTutorPage() {
                     <div className="flex gap-3 flex-row min-w-0">
                       <div className="w-7 h-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-[0.625rem] font-mono font-bold text-primary flex-shrink-0 mt-0.5">AI</div>
                       <div className="flex items-center gap-1 py-1">
-                        <span className="dot-pulse" /><span className="dot-pulse" /><span className="dot-pulse" />
+                        <TutorTypingIndicator variant="grading" />
                       </div>
                     </div>
                   )}
