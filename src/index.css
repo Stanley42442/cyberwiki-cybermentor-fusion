@@ -252,10 +252,24 @@
     40% { transform: translateY(-5px); opacity: 1; }
   }
 
+  /* Tutor typing indicator — text glows dim→bright→dim continuously */
+  .tutor-typing-indicator {
+    font-size: 0.75rem;
+    font-style: italic;
+    color: hsl(var(--muted-foreground));
+    animation: tutor-glow 2s ease-in-out infinite;
+  }
+
+  @keyframes tutor-glow {
+    0%, 100% { opacity: 0.35; }
+    50%       { opacity: 1;    }
+  }
+
   @keyframes blink-red {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.3; }
   }
+
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
