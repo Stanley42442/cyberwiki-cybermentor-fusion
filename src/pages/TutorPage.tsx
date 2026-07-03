@@ -1068,8 +1068,12 @@ export default function TutorPage() {
         ? `Introduce "${topic.title}" to a ${['', 'beginner', 'intermediate', 'advanced', 'expert'][level]} ${career?.title ?? 'cybersecurity'} student. Start with the big picture then dive in.`
         : mode === 'lab' ? `Give me the first lab task for "${topic.title}". Tell me exactly what command to run and why.`
         : `Present a realistic client scenario for "${topic.title}" relevant to ${career?.title ?? 'a cybersecurity professional'}.`;
-      // callAI (non-streaming) — proxy does not support stream:true with task:'system'
-      const reply = await callAI(sys, [{ role: 'user', content: intro }], setAiUsage, 'system');
+      // callAI (non-streaming) — full 4-tier chat fallback chain (gemma → flash-lite →
+      // groq-120b → groq-instant). This is real teaching content, not a background
+      // enrichment job — must NOT use task:'system' (lean 2-attempt chain reserved
+      // for silent background jobs). Misrouting here was the confirmed root cause of
+      // "AI unavailable" 503s during Google flash-lite outages.
+      const reply = await callAI(sys, [{ role: 'user', content: intro }], setAiUsage, 'chat');
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
       const msgs: Msg[] = [{ role: 'assistant', content: stripAIThinking(gate.reply) || gate.reply.trim() }];
       setMessages(msgs);

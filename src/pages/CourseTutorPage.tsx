@@ -1210,8 +1210,15 @@ export default function CourseTutorPage() {
         activeTopic.name, activeTopic.description ?? '',
         ctx, profileContext, mode,
       );
-      // callAI (non-streaming) — proxy does not support stream:true with task:'system'
-      const reply = await callAI(sessionPrompt, [{ role: 'user', content: intro }], setAiUsage, 'system');
+      // callAI (non-streaming) — full 4-tier chat fallback chain (gemma → flash-lite →
+      // groq-120b → groq-instant). This is real teaching content, not a background
+      // enrichment job — it must NOT use task:'system', which is a lean 2-attempt
+      // chain reserved for silent background jobs (profile updates, summarising,
+      // session-state extraction). Using 'system' here was routing actual topic
+      // intros through a path with no NVIDIA/groq-120b fallback and a prompt-size
+      // ceiling too small for real teaching prompts — confirmed root cause of the
+      // "AI unavailable" 503s during a Google flash-lite outage.
+      const reply = await callAI(sessionPrompt, [{ role: 'user', content: intro }], setAiUsage, 'chat');
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
       const msgs: Msg[] = [{ role: 'assistant', content: stripAIThinking(gate.reply) || gate.reply.trim() }];
       setMessages(msgs);

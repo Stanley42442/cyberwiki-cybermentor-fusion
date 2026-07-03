@@ -1,9 +1,41 @@
 // supabase/functions/gemini-proxy/index.ts
-// EDGE_FN_VERSION: 2026-07-01-nvidia-nim-swap-gemma-timeout-bump — bump this
-// string on every future edit so `grep EDGE_FN_VERSION` on the deployed/
+// EDGE_FN_VERSION: 2026-07-02-openrouter-replaces-groq-system-task-fixes — bump
+// this string on every future edit so `grep EDGE_FN_VERSION` on the deployed/
 // committed file always tells you, in one second, whether the version you
 // think you deployed is the one that's actually there.
 // ─────────────────────────────────────────────────────────────────────────────
+// 2026-07-02 changes:
+//   - Groq replaced by OpenRouter at tiers 4 & 5 (streaming), tiers 3 & 4
+//     (non-streaming chat), and tier 2 (system-task fallback).
+//     Reason: both Groq models share an 8K TPM cap. Real tutoring prompts
+//     exceed 13K tokens (confirmed in HAR), so Groq tiers were phantom —
+//     they pre-flight-skipped on every real session. OpenRouter is billed
+//     per-token with no burst cap, so a 13K prompt just costs more; it
+//     never 413s. Using two Groq models as tiers 4+5 was also single-basket
+//     — now tiers 1-5 span four independent providers: Google, Google, NVIDIA,
+//     OpenRouter, OpenRouter.
+//   - Added callOpenRouter (non-streaming) and callOpenRouterStream (streaming).
+//     Both are OpenAI-compatible, identical structure to Groq variants but
+//     without TPM cap logic (not needed). OPENROUTER_API_KEYS secret (comma-
+//     separated) mirrors NVIDIA_API_KEYS / GEMINI_API_KEYS pattern.
+//   - Added callNvidia (non-streaming) so NVIDIA can serve the system-task
+//     branch and the non-streaming chat branch, not just streaming.
+//   - System-task branch upgraded: flash-lite → NVIDIA (non-stream) →
+//     OpenRouter mistral-nemo. Fast-bail added: if 2+ consecutive HTTP 5xx
+//     from Google, stop retrying Google keys immediately and move on.
+//   - Streaming tiers 4+5 now: OpenRouter gemini-2.0-flash-001 (tier 4,
+//     30s) → OpenRouter mistral-nemo (tier 5, 20s).
+//   - Non-streaming chat tiers 3+4 now: NVIDIA → OpenRouter gemini-2.0-flash.
+//   - Topic-intro misroute fix: CourseTutorPage + TutorPage were calling
+//     task:'system' for real teaching content (confirmed root cause of
+//     "AI unavailable" 503s during Google flash-lite outages). Fixed on the
+//     client side — task:'chat' for all content generation.
+//   - callGroq / callGroqStream kept in source but unused — remove when Groq
+//     is fully decommissioned and GROQ_API_KEY secret is revoked.
+//   - Groq TPM cap functions (groqTpmCap, groqMaxTokens, buildGroqMessages)
+//     retained because callNvidia + callOpenRouter reuse buildGroqMessages
+//     for Gemini→OpenAI message format conversion.
+//
 // 2026-07-01 changes:
 //   - gemma-4-31b-it per-key timeout raised 12s→20s, overall ceiling 35s→45s.
 //     12s was clipping legitimate responses — gemma's real latency is 7-15s
@@ -31,15 +63,24 @@
 // Two task types:
 //
 //   task: 'chat' (default) — student-facing AI reply, counts against daily limit.
-//     1. gemma-4-31b-it          Google   ~7-15s   1,500/day
-//     2. gemini-3.1-flash-lite   Google   ~4-5s      500/day
-//     3. openai/gpt-oss-120b     Groq     ~5-6s    8K TPM free tier
-//     4. openai/gpt-oss-20b      Groq     ~0.3s    emergency last resort, 8K TPM
+//     Streaming path (per-tier fresh-clock architecture):
+//       1. gemma-4-31b-it                  Google        ~55s start, best quality
+//       2. gemini-3.1-flash-lite           Google        ~4-5s fast
+//       3. nvidia/nemotron-3-ultra-550b    NVIDIA NIM    ~10-30s large model
+//       4. google/gemini-2.0-flash-001     OpenRouter    ~4-6s no cap
+//       5. mistralai/mistral-nemo          OpenRouter    ~2-4s emergency
+//     Non-streaming path (non-streaming chat, topic intros):
+//       1. gemma-4-31b-it                  Google
+//       2. gemini-3.1-flash-lite           Google
+//       3. nvidia/nemotron-3-ultra-550b    NVIDIA NIM
+//       4. google/gemini-2.0-flash-001     OpenRouter
 //
 //   task: 'system' — background operations (conversation condense, learner
-//     profile update). Fast + cheap model, NOT counted against daily limit.
-//     1. gemini-3.1-flash-lite   Google
-//     2. openai/gpt-oss-20b      Groq
+//     profile update, session-state extraction). NOT counted against daily limit.
+//     Fast-bail: stop retrying Google keys after 2 consecutive HTTP 5xx.
+//       1. gemini-3.1-flash-lite           Google
+//       2. nvidia/nemotron-3-ultra-550b    NVIDIA NIM    (non-streaming)
+//       3. mistralai/mistral-nemo          OpenRouter    (non-streaming, last resort)
 //
 // Timeout strategy (per-key, not one shared clock):
 //   - Previously each Google model got ONE timeout covering its entire 6-key
@@ -360,10 +401,10 @@ function buildGroqMessages(
 
 function groqTpmCap(modelId: string): number {
   // openai/gpt-oss-120b and openai/gpt-oss-20b are both 8,000 TPM on Groq's
-  // free tier as of 2026-06-30 (replacing llama-3.3-70b-versatile's 12,000
-  // and llama-3.1-8b-instant's 6,000 — those models are deprecated). Conservative
-  // 8,000 default for anything else not in this table, rather than silently
-  // assuming a higher cap that no longer applies to either active model.
+  // free tier as of 2026-06-30. For OpenRouter (passed as 'openrouter-nocap')
+  // there is no TPM cap — return a large sentinel so buildGroqMessages does
+  // no trimming and passes the full prompt through.
+  if (modelId === 'openrouter-nocap') return 999_999;
   if (modelId === 'openai/gpt-oss-120b' || modelId === 'openai/gpt-oss-20b') return 8000;
   return 8000;
 }
@@ -422,6 +463,187 @@ async function callGroq(modelId: string, req: GeminiRequest): Promise<string> {
   const t = d.choices?.[0]?.message?.content;
   if (!t) throw new Error(`Groq/${modelId} empty response`);
   return t;
+}
+
+// ── Provider: NVIDIA NIM (non-streaming) ──────────────────────────────────────
+// Non-streaming equivalent of callNvidiaStream — used by the system-task branch
+// and the non-streaming chat branch. Reuses buildGroqMessages for format conversion.
+async function callNvidia(req: GeminiRequest): Promise<string> {
+  const keysRaw = Deno.env.get('NVIDIA_API_KEYS') ?? '';
+  const keys = keysRaw.split(',').map(k => k.trim()).filter(Boolean);
+  if (!keys.length) throw new Error('NVIDIA_API_KEYS not set');
+  const modelId = 'nvidia/nemotron-3-ultra-550b-a55b';
+  const { messages: msgs } = buildGroqMessages(req, modelId);
+  const maxTokens = req.generationConfig?.maxOutputTokens ?? 4096;
+  const errs: string[] = [];
+  for (const key of keys) {
+    try {
+      const r = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify({
+          model: modelId,
+          messages: msgs,
+          max_tokens: maxTokens,
+          temperature: req.generationConfig?.temperature ?? 0.9,
+          stream: false,
+          chat_template_kwargs: { enable_thinking: false },
+        }),
+      });
+      if (!r.ok) {
+        const errText = await r.text();
+        console.warn(`[proxy] NVIDIA NIM (non-stream) HTTP ${r.status} on key …${key.slice(-4)}, trying next key`);
+        errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
+        continue;
+      }
+      const d = await r.json();
+      const t = d.choices?.[0]?.message?.content as string | undefined;
+      if (!t) { errs.push(`…${key.slice(-4)}: empty response`); continue; }
+      return t;
+    } catch (e) {
+      console.warn(`[proxy] NVIDIA NIM (non-stream) key …${key.slice(-4)} threw:`, (e as Error).message);
+      errs.push(`…${key.slice(-4)}: ${(e as Error).message}`);
+    }
+  }
+  throw new Error(`NVIDIA NIM (non-stream) all keys failed: ${errs.join(' | ')}`);
+}
+
+// ── Provider: OpenRouter (OpenAI-compatible, no TPM cap) ─────────────────────
+// OpenRouter routes to many providers under one API key. No burst TPM cap —
+// billed per-token. Tiers 4+5 in the streaming chain, tier 4 in non-streaming
+// chat, tier 3 in the system-task branch.
+// OPENROUTER_API_KEYS secret: comma-separated, same pattern as NVIDIA_API_KEYS.
+const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
+const OPENROUTER_REFERER = 'https://uniportcyber.vercel.app';
+
+function parseOpenRouterKeys(): string[] {
+  return (Deno.env.get('OPENROUTER_API_KEYS') ?? '')
+    .split(',').map(k => k.trim()).filter(Boolean);
+}
+
+async function callOpenRouter(modelId: string, req: GeminiRequest): Promise<string> {
+  const keys = parseOpenRouterKeys();
+  if (!keys.length) throw new Error('OPENROUTER_API_KEYS not set');
+  // Reuse buildGroqMessages — converts Gemini-format to OpenAI-format.
+  // OpenRouter has no TPM cap so we pass modelId='openrouter' to avoid
+  // groqTpmCap() interfering — buildGroqMessages only uses it for token-
+  // budget math which we don't need to constrain here.
+  const { messages: msgs } = buildGroqMessages(req, 'openrouter-nocap');
+  const maxTokens = req.generationConfig?.maxOutputTokens ?? 4096;
+  const errs: string[] = [];
+  for (const key of keys) {
+    try {
+      const r = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${key}`,
+          'HTTP-Referer': OPENROUTER_REFERER,
+          'X-Title': 'CyberWiki CyberMentor',
+        },
+        body: JSON.stringify({
+          model: modelId,
+          messages: msgs,
+          max_tokens: maxTokens,
+          temperature: req.generationConfig?.temperature ?? 0.9,
+          stream: false,
+        }),
+      });
+      if (!r.ok) {
+        const errText = await r.text();
+        console.warn(`[proxy] OpenRouter/${modelId} HTTP ${r.status} on key …${key.slice(-4)}, trying next`);
+        errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
+        continue;
+      }
+      const d = await r.json();
+      const t = d.choices?.[0]?.message?.content as string | undefined;
+      if (!t) { errs.push(`…${key.slice(-4)}: empty response`); continue; }
+      return t;
+    } catch (e) {
+      console.warn(`[proxy] OpenRouter/${modelId} key …${key.slice(-4)} threw:`, (e as Error).message);
+      errs.push(`…${key.slice(-4)}: ${(e as Error).message}`);
+    }
+  }
+  throw new Error(`OpenRouter/${modelId} all keys failed: ${errs.join(' | ')}`);
+}
+
+async function callOpenRouterStream(
+  modelId: string,
+  req: GeminiRequest,
+  ctrl: ReadableStreamDefaultController<Uint8Array>,
+  enc: TextEncoder,
+  signal?: AbortSignal,
+): Promise<void> {
+  const keys = parseOpenRouterKeys();
+  if (!keys.length) throw new Error('OPENROUTER_API_KEYS not set');
+  const { messages: msgs } = buildGroqMessages(req, 'openrouter-nocap');
+  const maxTokens = req.generationConfig?.maxOutputTokens ?? 4096;
+  const errs: string[] = [];
+  for (const key of keys) {
+    try {
+      const r = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${key}`,
+          'HTTP-Referer': OPENROUTER_REFERER,
+          'X-Title': 'CyberWiki CyberMentor',
+        },
+        signal,
+        body: JSON.stringify({
+          model: modelId,
+          messages: msgs,
+          max_tokens: maxTokens,
+          temperature: req.generationConfig?.temperature ?? 0.9,
+          stream: true,
+        }),
+      });
+      if (!r.ok) {
+        const errText = await r.text();
+        console.warn(`[proxy] OpenRouter/${modelId} HTTP ${r.status} on key …${key.slice(-4)}, trying next`);
+        errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
+        continue;
+      }
+      const reader = r.body!.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      let forwardedAny = false;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split('
+');
+        buf = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          const payload = line.slice(6).trim();
+          if (payload === '[DONE]') {
+            if (!forwardedAny) throw new Error(`OpenRouter/${modelId}: stream completed without content`);
+            return;
+          }
+          try {
+            const j = JSON.parse(payload);
+            const chunk = j.choices?.[0]?.delta?.content;
+            if (chunk) {
+              ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: chunk })}
+
+`));
+              forwardedAny = true;
+            }
+          } catch { /* skip malformed SSE lines */ }
+        }
+      }
+      if (!forwardedAny) { errs.push(`…${key.slice(-4)}: empty stream`); continue; }
+      return;
+    } catch (e) {
+      const msg = (e as Error).message;
+      if ((e as Error).name === 'AbortError') throw e;
+      console.warn(`[proxy] OpenRouter/${modelId} key …${key.slice(-4)} threw:`, msg);
+      errs.push(`…${key.slice(-4)}: ${msg}`);
+    }
+  }
+  throw new Error(`OpenRouter/${modelId} all keys failed: ${errs.join(' | ')}`);
 }
 
 // ── Streaming helpers ────────────────────────────────────────────────────────
@@ -862,10 +1084,10 @@ Deno.serve(async (req: Request) => {
           () => testOpenAI('https://integrate.api.nvidia.com/v1', nvidiaKey,
             'nvidia/nemotron-3-ultra-550b-a55b',
             { chat_template_kwargs: { enable_thinking: false } })),
-        testModel('4 — openai/gpt-oss-120b (Groq)',
-          () => testOpenAI('https://api.groq.com/openai/v1', groqKey, 'openai/gpt-oss-120b')),
-        testModel('5 — openai/gpt-oss-20b (Groq)',
-          () => testOpenAI('https://api.groq.com/openai/v1', groqKey, 'openai/gpt-oss-20b')),
+        testModel('4 — google/gemini-2.0-flash-001 (OpenRouter)',
+          () => testOpenAI(OPENROUTER_BASE, (Deno.env.get('OPENROUTER_API_KEYS') ?? '').split(',')[0].trim(), 'google/gemini-2.0-flash-001')),
+        testModel('5 — mistralai/mistral-nemo (OpenRouter)',
+          () => testOpenAI(OPENROUTER_BASE, (Deno.env.get('OPENROUTER_API_KEYS') ?? '').split(',')[0].trim(), 'mistralai/mistral-nemo')),
       ]);
 
       return new Response(JSON.stringify({ results }, null, 2), {
@@ -906,15 +1128,72 @@ Deno.serve(async (req: Request) => {
     const errs: string[] = [];
 
     if (body.task === 'system') {
-      // ── System (condense / learner profile): fast + cheap, NOT counted ────
-      // These are background operations the user didn't explicitly request.
-      // They must never consume a daily message slot.
-      try { text = await callGoogle('gemini-3.1-flash-lite', body, 8_000, 18_000); }
-      catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
+      // ── System (condense / learner profile / session-state): background ───
+      // These are silent background operations the user didn't explicitly
+      // request. They must never consume a daily message slot.
+      // Chain: flash-lite (Google) → NVIDIA NIM (non-stream) → OpenRouter mistral-nemo
+      // Fast-bail: if 2+ consecutive HTTP 5xx come back from Google keys, stop
+      // retrying Google — a platform-wide 5xx means more keys won't help.
 
+      // 1. flash-lite with fast-bail on consecutive 5xx
+      const flashKeys = parseGeminiKeys();
+      const flashBody: Record<string, unknown> = { contents: body.contents };
+      if (body.system_instruction) flashBody.system_instruction = body.system_instruction;
+      flashBody.generationConfig = { ...(body.generationConfig ?? {}), thinkingConfig: { thinkingBudget: 0 } };
+      let consecutive5xx = 0;
+      let flashText: string | null = null;
+      const flashDeadline = Date.now() + 18_000;
+      for (const key of flashKeys) {
+        if (flashText) break;
+        if (consecutive5xx >= 2) {
+          errs.push('flash-lite: fast-bail after 2 consecutive 5xx — Google platform outage likely');
+          console.warn('[proxy] system-task: fast-bail on flash-lite after 2 consecutive 5xx');
+          break;
+        }
+        const remaining = flashDeadline - Date.now();
+        if (remaining <= 0) { errs.push('flash-lite: overall 18s deadline exhausted'); break; }
+        const sliceMs = Math.min(8_000, remaining);
+        const fc = new AbortController();
+        const ft = setTimeout(() => fc.abort(new Error(`timed out after ${sliceMs}ms`)), sliceMs);
+        try {
+          const r = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${key}`,
+            { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(flashBody), signal: fc.signal }
+          );
+          if (!r.ok) {
+            const errText = await r.text();
+            console.warn(`[proxy] system flash-lite HTTP ${r.status} on key …${key.slice(-4)}`);
+            errs.push(`flash-lite …${key.slice(-4)}: HTTP ${r.status}`);
+            if (r.status >= 500) consecutive5xx++; else consecutive5xx = 0;
+            continue;
+          }
+          consecutive5xx = 0;
+          const d = await r.json();
+          const parts = d.candidates?.[0]?.content?.parts;
+          const target = parts?.find((p: Record<string, unknown>) => p.text && !p.thought) ?? parts?.[parts.length - 1];
+          if (target?.text) flashText = target.text as string;
+          else errs.push(`flash-lite …${key.slice(-4)}: empty content`);
+        } catch (e) {
+          console.warn(`[proxy] system flash-lite key …${key.slice(-4)}: ${(e as Error).message}`);
+          errs.push(`flash-lite …${key.slice(-4)}: ${(e as Error).message}`);
+        } finally { clearTimeout(ft); }
+      }
+      if (flashText) text = flashText;
+
+      // 2. NVIDIA NIM (non-streaming) — independent provider, no Google dependency
       if (!text) {
-        try { text = await withTimeout(callGroq('openai/gpt-oss-20b', body), 10_000, 'groq-instant'); }
-        catch (e) { errs.push(`groq-instant: ${(e as Error).message}`); }
+        try {
+          text = await withTimeout(callNvidia(body), 30_000, 'nvidia-system');
+        } catch (e) { errs.push(`nvidia: ${(e as Error).message}`); }
+      }
+
+      // 3. OpenRouter mistral-nemo — last resort, cheap + fast, no cap
+      if (!text) {
+        try {
+          text = await withTimeout(
+            callOpenRouter('mistralai/mistral-nemo', body), 20_000, 'openrouter-mistral-system'
+          );
+        } catch (e) { errs.push(`openrouter-mistral: ${(e as Error).message}`); }
       }
 
       if (!text) return errRes(`System task failed: ${errs.join(' | ')}`, 503);
@@ -937,11 +1216,11 @@ Deno.serve(async (req: Request) => {
       // a single shared Supabase function wall-clock.
       //
       // Tier map:
-      //   1 → gemma-4-31b-it        (Gemini, 70s/80s — slow start, best quality)
-      //   2 → gemini-3.1-flash-lite  (Gemini, 8s/18s — fast + reliable)
-      //   3 → NVIDIA NIM/Nemotron   (NVIDIA, 30s — large model, 40 RPM shared)
-      //   4 → openai/gpt-oss-120b   (Groq, 15s — 8K TPM, may skip if prompt large)
-      //   5 → openai/gpt-oss-20b    (Groq, 10s — emergency, same 8K TPM cap)
+      //   1 → gemma-4-31b-it                 (Google,      70s/80s — slow start, best quality)
+      //   2 → gemini-3.1-flash-lite           (Google,      8s/18s  — fast + reliable)
+      //   3 → nvidia/nemotron-3-ultra-550b    (NVIDIA NIM,  30s     — large model, 40 RPM shared)
+      //   4 → google/gemini-2.0-flash-001     (OpenRouter,  30s     — no cap, OR's Google relay)
+      //   5 → mistralai/mistral-nemo          (OpenRouter,  20s     — emergency, no cap)
       const startTier: number = ((body as Record<string, unknown>).startTier as number) ?? 1;
       const enc = new TextEncoder();
       const stream = new ReadableStream<Uint8Array>({
@@ -995,12 +1274,12 @@ Deno.serve(async (req: Request) => {
                 break;
               }
               case 4: {
-                // Groq gpt-oss-120b: 15s timeout, 8K TPM (pre-flight will skip if prompt too large)
-                const t4 = withTimeoutSignal(15_000);
+                // OpenRouter gemini-2.0-flash-001: 30s timeout, no TPM cap, Google relay
+                const t4 = withTimeoutSignal(30_000);
                 try {
-                  await callGroqStream('openai/gpt-oss-120b', body, ctrl, enc, t4.signal);
+                  await callOpenRouterStream('google/gemini-2.0-flash-001', body, ctrl, enc, t4.signal);
                   streamed = true;
-                  console.log('[proxy] served by groq-120b (tier 4)');
+                  console.log('[proxy] served by OpenRouter/gemini-2.0-flash (tier 4)');
                 } catch (e) {
                   emitNextTier(5, (e as Error).message);
                 } finally { t4.clear(); }
@@ -1008,12 +1287,12 @@ Deno.serve(async (req: Request) => {
               }
               case 5:
               default: {
-                // Groq gpt-oss-20b: 10s timeout, 8K TPM emergency fallback
-                const t5 = withTimeoutSignal(10_000);
+                // OpenRouter mistral-nemo: 20s timeout, no TPM cap, true last resort
+                const t5 = withTimeoutSignal(20_000);
                 try {
-                  await callGroqStream('openai/gpt-oss-20b', body, ctrl, enc, t5.signal);
+                  await callOpenRouterStream('mistralai/mistral-nemo', body, ctrl, enc, t5.signal);
                   streamed = true;
-                  console.warn('[proxy] served by groq-20b (tier 5 — emergency, depth degraded)');
+                  console.warn('[proxy] served by OpenRouter/mistral-nemo (tier 5 — emergency)');
                 } catch (e) {
                   // Tier 5 is the last resort — no nextTier, just emit the error
                   const msg = (e as Error).message;
@@ -1058,16 +1337,16 @@ Deno.serve(async (req: Request) => {
         catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
       }
 
-      // 3rd — openai/gpt-oss-120b (Groq, best Groq quality)
+      // 3rd — NVIDIA NIM Nemotron 550B (non-streaming, independent provider)
       if (!text) {
-        try { text = await withTimeout(callGroq('openai/gpt-oss-120b', body), 15_000, 'groq-70b'); }
-        catch (e) { errs.push(`groq-70b: ${(e as Error).message}`); }
+        try { text = await withTimeout(callNvidia(body), 30_000, 'nvidia'); }
+        catch (e) { errs.push(`nvidia: ${(e as Error).message}`); }
       }
 
-      // 4th — openai/gpt-oss-20b (Groq, emergency ~257ms)
+      // 4th — OpenRouter gemini-2.0-flash-001 (no TPM cap, Google relay via OR)
       if (!text) {
-        try { text = await withTimeout(callGroq('openai/gpt-oss-20b', body), 10_000, 'groq-instant'); }
-        catch (e) { errs.push(`groq-instant: ${(e as Error).message}`); }
+        try { text = await withTimeout(callOpenRouter('google/gemini-2.0-flash-001', body), 20_000, 'openrouter-flash'); }
+        catch (e) { errs.push(`openrouter-flash: ${(e as Error).message}`); }
       }
     }
 
