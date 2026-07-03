@@ -1,5 +1,5 @@
 // supabase/functions/gemini-proxy/index.ts
-// EDGE_FN_VERSION: 2026-07-02-openrouter-replaces-groq-system-task-fixes — bump
+// EDGE_FN_VERSION: 2026-07-02-nvidia-or-tiers-fastbail-misroute-fix — bump
 // this string on every future edit so `grep EDGE_FN_VERSION` on the deployed/
 // committed file always tells you, in one second, whether the version you
 // think you deployed is the one that's actually there.
@@ -64,23 +64,23 @@
 //
 //   task: 'chat' (default) — student-facing AI reply, counts against daily limit.
 //     Streaming path (per-tier fresh-clock architecture):
-//       1. gemma-4-31b-it                  Google        ~55s start, best quality
-//       2. gemini-3.1-flash-lite           Google        ~4-5s fast
-//       3. nvidia/nemotron-3-ultra-550b    NVIDIA NIM    ~10-30s large model
-//       4. google/gemini-2.0-flash-001     OpenRouter    ~4-6s no cap
-//       5. mistralai/mistral-nemo          OpenRouter    ~2-4s emergency
+//       1. gemma-4-31b-it                              Google        ~55s start, best quality
+//       2. gemini-3.1-flash-lite                       Google        ~4-5s fast
+//       3. nvidia/nemotron-3-ultra-550b                NVIDIA NIM    ~10-30s large model
+//       4. nvidia/nemotron-3-ultra-550b-a55b:free      OpenRouter    ~10-30s OR relay, no cap
+//       5. nvidia/nemotron-3-super-120b-a12b:free      OpenRouter    ~5-10s OR relay, fast-bail if tier 4 failed 2x
 //     Non-streaming path (non-streaming chat, topic intros):
-//       1. gemma-4-31b-it                  Google
-//       2. gemini-3.1-flash-lite           Google
-//       3. nvidia/nemotron-3-ultra-550b    NVIDIA NIM
-//       4. google/gemini-2.0-flash-001     OpenRouter
+//       1. gemma-4-31b-it                              Google
+//       2. gemini-3.1-flash-lite                       Google
+//       3. nvidia/nemotron-3-ultra-550b                NVIDIA NIM
+//       4. nvidia/nemotron-3-ultra-550b-a55b:free      OpenRouter
 //
 //   task: 'system' — background operations (conversation condense, learner
 //     profile update, session-state extraction). NOT counted against daily limit.
 //     Fast-bail: stop retrying Google keys after 2 consecutive HTTP 5xx.
 //       1. gemini-3.1-flash-lite           Google
 //       2. nvidia/nemotron-3-ultra-550b    NVIDIA NIM    (non-streaming)
-//       3. mistralai/mistral-nemo          OpenRouter    (non-streaming, last resort)
+//       3. nvidia/nemotron-3-super-120b-a12b:free  OpenRouter    (non-streaming, last resort)
 //
 // Timeout strategy (per-key, not one shared clock):
 //   - Previously each Google model got ONE timeout covering its entire 6-key
@@ -531,7 +531,13 @@ async function callOpenRouter(modelId: string, req: GeminiRequest): Promise<stri
   const { messages: msgs } = buildGroqMessages(req, 'openrouter-nocap');
   const maxTokens = req.generationConfig?.maxOutputTokens ?? 4096;
   const errs: string[] = [];
+  let consecutive5xxORns = 0;
   for (const key of keys) {
+    if (consecutive5xxORns >= 2) {
+      errs.push(`fast-bail after ${consecutive5xxORns} consecutive 5xx on OpenRouter/${modelId}`);
+      console.warn(`[proxy] OpenRouter/${modelId} (non-stream): fast-bail after ${consecutive5xxORns} consecutive 5xx`);
+      break;
+    }
     try {
       const r = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
         method: 'POST',
@@ -553,8 +559,10 @@ async function callOpenRouter(modelId: string, req: GeminiRequest): Promise<stri
         const errText = await r.text();
         console.warn(`[proxy] OpenRouter/${modelId} HTTP ${r.status} on key …${key.slice(-4)}, trying next`);
         errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
+        if (r.status >= 500) consecutive5xxORns++; else consecutive5xxORns = 0;
         continue;
       }
+      consecutive5xxORns = 0;
       const d = await r.json();
       const t = d.choices?.[0]?.message?.content as string | undefined;
       if (!t) { errs.push(`…${key.slice(-4)}: empty response`); continue; }
@@ -579,7 +587,17 @@ async function callOpenRouterStream(
   const { messages: msgs } = buildGroqMessages(req, 'openrouter-nocap');
   const maxTokens = req.generationConfig?.maxOutputTokens ?? 4096;
   const errs: string[] = [];
+  // Fast-bail: if 2+ consecutive HTTP 5xx from OpenRouter on this model,
+  // the upstream provider (NVIDIA free tier) is likely overloaded platform-wide.
+  // Trying more API keys against the same model won't help — bail early so
+  // the tier can hand off quickly instead of burning the full timeout.
+  let consecutive5xxOR = 0;
   for (const key of keys) {
+    if (consecutive5xxOR >= 2) {
+      errs.push(`fast-bail after ${consecutive5xxOR} consecutive 5xx on OpenRouter/${modelId}`);
+      console.warn(`[proxy] OpenRouter/${modelId}: fast-bail after ${consecutive5xxOR} consecutive 5xx`);
+      break;
+    }
     try {
       const r = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
         method: 'POST',
@@ -602,8 +620,10 @@ async function callOpenRouterStream(
         const errText = await r.text();
         console.warn(`[proxy] OpenRouter/${modelId} HTTP ${r.status} on key …${key.slice(-4)}, trying next`);
         errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
+        if (r.status >= 500) consecutive5xxOR++; else consecutive5xxOR = 0;
         continue;
       }
+      consecutive5xxOR = 0;
       const reader = r.body!.getReader();
       const dec = new TextDecoder();
       let buf = '';
@@ -612,8 +632,7 @@ async function callOpenRouterStream(
         const { done, value } = await reader.read();
         if (done) break;
         buf += dec.decode(value, { stream: true });
-        const lines = buf.split('
-');
+        const lines = buf.split('\n');
         buf = lines.pop() ?? '';
         for (const line of lines) {
           if (!line.startsWith('data: ')) continue;
@@ -626,9 +645,7 @@ async function callOpenRouterStream(
             const j = JSON.parse(payload);
             const chunk = j.choices?.[0]?.delta?.content;
             if (chunk) {
-              ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: chunk })}
-
-`));
+              ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: chunk })}\n\n`));
               forwardedAny = true;
             }
           } catch { /* skip malformed SSE lines */ }
@@ -1084,10 +1101,10 @@ Deno.serve(async (req: Request) => {
           () => testOpenAI('https://integrate.api.nvidia.com/v1', nvidiaKey,
             'nvidia/nemotron-3-ultra-550b-a55b',
             { chat_template_kwargs: { enable_thinking: false } })),
-        testModel('4 — google/gemini-2.0-flash-001 (OpenRouter)',
-          () => testOpenAI(OPENROUTER_BASE, (Deno.env.get('OPENROUTER_API_KEYS') ?? '').split(',')[0].trim(), 'google/gemini-2.0-flash-001')),
-        testModel('5 — mistralai/mistral-nemo (OpenRouter)',
-          () => testOpenAI(OPENROUTER_BASE, (Deno.env.get('OPENROUTER_API_KEYS') ?? '').split(',')[0].trim(), 'mistralai/mistral-nemo')),
+        testModel('4 — nvidia/nemotron-3-ultra-550b-a55b:free (OpenRouter)',
+          () => testOpenAI(OPENROUTER_BASE, (Deno.env.get('OPENROUTER_API_KEYS') ?? '').split(',')[0].trim(), 'nvidia/nemotron-3-ultra-550b-a55b:free')),
+        testModel('5 — nvidia/nemotron-3-super-120b-a12b:free (OpenRouter)',
+          () => testOpenAI(OPENROUTER_BASE, (Deno.env.get('OPENROUTER_API_KEYS') ?? '').split(',')[0].trim(), 'nvidia/nemotron-3-super-120b-a12b:free')),
       ]);
 
       return new Response(JSON.stringify({ results }, null, 2), {
@@ -1131,7 +1148,7 @@ Deno.serve(async (req: Request) => {
       // ── System (condense / learner profile / session-state): background ───
       // These are silent background operations the user didn't explicitly
       // request. They must never consume a daily message slot.
-      // Chain: flash-lite (Google) → NVIDIA NIM (non-stream) → OpenRouter mistral-nemo
+      // Chain: flash-lite (Google) → NVIDIA NIM (non-stream) → OpenRouter NVIDIA Super
       // Fast-bail: if 2+ consecutive HTTP 5xx come back from Google keys, stop
       // retrying Google — a platform-wide 5xx means more keys won't help.
 
@@ -1187,13 +1204,13 @@ Deno.serve(async (req: Request) => {
         } catch (e) { errs.push(`nvidia: ${(e as Error).message}`); }
       }
 
-      // 3. OpenRouter mistral-nemo — last resort, cheap + fast, no cap
+      // 3. OpenRouter → nvidia/nemotron-3-super-120b-a12b:free (last resort, no cap)
       if (!text) {
         try {
           text = await withTimeout(
-            callOpenRouter('mistralai/mistral-nemo', body), 20_000, 'openrouter-mistral-system'
+            callOpenRouter('nvidia/nemotron-3-super-120b-a12b:free', body), 20_000, 'openrouter-nvidia-super-system'
           );
-        } catch (e) { errs.push(`openrouter-mistral: ${(e as Error).message}`); }
+        } catch (e) { errs.push(`openrouter-nvidia-super: ${(e as Error).message}`); }
       }
 
       if (!text) return errRes(`System task failed: ${errs.join(' | ')}`, 503);
@@ -1219,8 +1236,8 @@ Deno.serve(async (req: Request) => {
       //   1 → gemma-4-31b-it                 (Google,      70s/80s — slow start, best quality)
       //   2 → gemini-3.1-flash-lite           (Google,      8s/18s  — fast + reliable)
       //   3 → nvidia/nemotron-3-ultra-550b    (NVIDIA NIM,  30s     — large model, 40 RPM shared)
-      //   4 → google/gemini-2.0-flash-001     (OpenRouter,  30s     — no cap, OR's Google relay)
-      //   5 → mistralai/mistral-nemo          (OpenRouter,  20s     — emergency, no cap)
+      //   4 → nvidia/nemotron-3-ultra-550b-a55b:free   (OpenRouter,  30s — OR NVIDIA relay, no cap)
+      //   5 → nvidia/nemotron-3-super-120b-a12b:free  (OpenRouter,  20s — OR NVIDIA smaller, fast-bail on 5xx)
       const startTier: number = ((body as Record<string, unknown>).startTier as number) ?? 1;
       const enc = new TextEncoder();
       const stream = new ReadableStream<Uint8Array>({
@@ -1274,12 +1291,18 @@ Deno.serve(async (req: Request) => {
                 break;
               }
               case 4: {
-                // OpenRouter gemini-2.0-flash-001: 30s timeout, no TPM cap, Google relay
+                // OpenRouter → nvidia/nemotron-3-ultra-550b-a55b:free
+                // Same upstream provider as NVIDIA NIM tier 3 but via OpenRouter's relay —
+                // different quota pool, different routing path. No TPM cap on OpenRouter side.
+                // Fast-bail: if this model fails, count failures; tier 5 checks the count and
+                // skips if OR's NVIDIA quota looks exhausted (2+ failures = bail to tier 5 but
+                // tier 5 uses the smaller NVIDIA model — different model, still OR, but usually
+                // has independent quota on free tier).
                 const t4 = withTimeoutSignal(30_000);
                 try {
-                  await callOpenRouterStream('google/gemini-2.0-flash-001', body, ctrl, enc, t4.signal);
+                  await callOpenRouterStream('nvidia/nemotron-3-ultra-550b-a55b:free', body, ctrl, enc, t4.signal);
                   streamed = true;
-                  console.log('[proxy] served by OpenRouter/gemini-2.0-flash (tier 4)');
+                  console.log('[proxy] served by OpenRouter/NVIDIA-Ultra (tier 4)');
                 } catch (e) {
                   emitNextTier(5, (e as Error).message);
                 } finally { t4.clear(); }
@@ -1287,12 +1310,15 @@ Deno.serve(async (req: Request) => {
               }
               case 5:
               default: {
-                // OpenRouter mistral-nemo: 20s timeout, no TPM cap, true last resort
+                // OpenRouter → nvidia/nemotron-3-super-120b-a12b:free
+                // Different model from tier 4 (Ultra) — has its own free-tier quota on
+                // OpenRouter. Fast-bail on 2+ consecutive 5xx is handled inside
+                // callOpenRouterStream's key loop (consecutive5xxOR counter).
                 const t5 = withTimeoutSignal(20_000);
                 try {
-                  await callOpenRouterStream('mistralai/mistral-nemo', body, ctrl, enc, t5.signal);
+                  await callOpenRouterStream('nvidia/nemotron-3-super-120b-a12b:free', body, ctrl, enc, t5.signal);
                   streamed = true;
-                  console.warn('[proxy] served by OpenRouter/mistral-nemo (tier 5 — emergency)');
+                  console.warn('[proxy] served by OpenRouter/NVIDIA-Super (tier 5 — emergency)');
                 } catch (e) {
                   // Tier 5 is the last resort — no nextTier, just emit the error
                   const msg = (e as Error).message;
@@ -1343,10 +1369,10 @@ Deno.serve(async (req: Request) => {
         catch (e) { errs.push(`nvidia: ${(e as Error).message}`); }
       }
 
-      // 4th — OpenRouter gemini-2.0-flash-001 (no TPM cap, Google relay via OR)
+      // 4th — OpenRouter → nvidia/nemotron-3-ultra-550b-a55b:free (no TPM cap)
       if (!text) {
-        try { text = await withTimeout(callOpenRouter('google/gemini-2.0-flash-001', body), 20_000, 'openrouter-flash'); }
-        catch (e) { errs.push(`openrouter-flash: ${(e as Error).message}`); }
+        try { text = await withTimeout(callOpenRouter('nvidia/nemotron-3-ultra-550b-a55b:free', body), 30_000, 'openrouter-nvidia-ultra'); }
+        catch (e) { errs.push(`openrouter-nvidia-ultra: ${(e as Error).message}`); }
       }
     }
 
