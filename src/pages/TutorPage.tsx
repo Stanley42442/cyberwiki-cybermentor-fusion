@@ -206,7 +206,7 @@ async function callAI(
     model: 'gemma-4-31b-it',
     system_instruction: { parts: [{ text: systemPrompt }] },
     contents,
-    generationConfig: { maxOutputTokens: 8192, temperature: 0.9, topP: 0.95 },
+    generationConfig: { maxOutputTokens: 16384, temperature: 0.9, topP: 0.95 },
   };
   if (task === 'system') body.task = 'system';
   const doFetch = (bearer: string) => fetch(PROXY, {
@@ -291,7 +291,7 @@ async function callAIStream(
     model: 'gemma-4-31b-it',
     system_instruction: { parts: [{ text: systemPrompt }] },
     contents,
-    generationConfig: { maxOutputTokens: 8192, temperature: 0.9, topP: 0.95 },
+    generationConfig: { maxOutputTokens: 16384, temperature: 0.9, topP: 0.95 },
   });
   const doFetch = (bearer: string) => fetch(PROXY, {
     method: 'POST',

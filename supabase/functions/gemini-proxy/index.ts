@@ -1,9 +1,36 @@
 // supabase/functions/gemini-proxy/index.ts
-// EDGE_FN_VERSION: 2026-07-02-nvidia-or-tiers-fastbail-misroute-fix — bump
+// EDGE_FN_VERSION: 2026-07-04-nvidia-primary-gemini-fallback — bump
 // this string on every future edit so `grep EDGE_FN_VERSION` on the deployed/
 // committed file always tells you, in one second, whether the version you
 // think you deployed is the one that's actually there.
 // ─────────────────────────────────────────────────────────────────────────────
+// 2026-07-04 changes:
+//   - Tier order reversed: NVIDIA NIM is now tier 1 (primary), OpenRouter tiers
+//     2+3, Gemma tier 4, Flash-lite tier 5. Reason: Gemma/Flash-lite have an
+//     8192 max output token ceiling at Google AI Studio regardless of what we
+//     request. NVIDIA Nemotron-550B supports 32K+ output, so more thorough
+//     teaching blocks are possible as the PRIMARY path, not just fallback.
+//     The 40 RPM shared cap on NVIDIA NIM is accepted at tier 1 by design —
+//     the platform will observe real failure rates in logs and can adjust.
+//   - callNvidiaStream upgraded to full Gemini-parity:
+//       • perKeyTimeoutMs + overallDeadlineMs (replaces shared external signal)
+//       • Per-key AbortController + two-phase timer (phase 1: first-token,
+//         phase 2: 15s inactivity) — identical to callGeminiStream
+//       • Consecutive 5xx fast-bail after 2 server errors
+//       • Full [RESPONSE_START] marker handling with raw-forward fallback and
+//         system_logs diagnostic write on marker-miss
+//   - callOpenRouterStream upgraded identically — same Gemini-parity pattern
+//   - callNvidia (non-streaming) upgraded: per-key AbortController + overall
+//     deadline (previously outer withTimeout() covered the whole loop — one
+//     slow key starved the rest of the rotation)
+//   - callOpenRouter (non-streaming) upgraded: per-key AbortController + overall
+//     deadline (same issue as callNvidia)
+//   - Non-streaming chat path reordered to match streaming: NVIDIA first
+//   - System-task branch unchanged — flash-lite is correct primary for
+//     background ops (fast, cheap, no depth needed)
+//   - maxOutputTokens on main teaching calls raised 8192→16384 (frontend change)
+//     so NVIDIA/OR fallbacks can now produce longer responses too.
+//
 // 2026-07-02 changes:
 //   - Groq replaced by OpenRouter at tiers 4 & 5 (streaming), tiers 3 & 4
 //     (non-streaming chat), and tier 2 (system-task fallback).
@@ -64,16 +91,17 @@
 //
 //   task: 'chat' (default) — student-facing AI reply, counts against daily limit.
 //     Streaming path (per-tier fresh-clock architecture):
-//       1. gemma-4-31b-it                              Google        ~55s start, best quality
-//       2. gemini-3.1-flash-lite                       Google        ~4-5s fast
-//       3. nvidia/nemotron-3-ultra-550b                NVIDIA NIM    ~10-30s large model
-//       4. nvidia/nemotron-3-ultra-550b-a55b:free      OpenRouter    ~10-30s OR relay, no cap
-//       5. nvidia/nemotron-3-super-120b-a12b:free      OpenRouter    ~5-10s OR relay, fast-bail if tier 4 failed 2x
-//     Non-streaming path (non-streaming chat, topic intros):
-//       1. gemma-4-31b-it                              Google
-//       2. gemini-3.1-flash-lite                       Google
-//       3. nvidia/nemotron-3-ultra-550b                NVIDIA NIM
-//       4. nvidia/nemotron-3-ultra-550b-a55b:free      OpenRouter
+//       1. nvidia/nemotron-3-ultra-550b                NVIDIA NIM    ~30s/key, 60s overall — primary, 32K output
+//       2. nvidia/nemotron-3-ultra-550b-a55b:free      OpenRouter    ~30s/key, 45s overall — OR relay, no cap
+//       3. nvidia/nemotron-3-super-120b-a12b:free      OpenRouter    ~20s/key, 30s overall — fast-bail on 5xx
+//       4. gemma-4-31b-it                              Google        ~20s/key, 45s overall — 8192 output ceiling
+//       5. gemini-3.1-flash-lite                       Google        ~8s/key, 18s overall  — fast, 8192 ceiling
+//     Non-streaming path (grading, topic intros):
+//       1. nvidia/nemotron-3-ultra-550b                NVIDIA NIM
+//       2. nvidia/nemotron-3-ultra-550b-a55b:free      OpenRouter
+//       3. nvidia/nemotron-3-super-120b-a12b:free      OpenRouter
+//       4. gemma-4-31b-it                              Google
+//       5. gemini-3.1-flash-lite                       Google
 //
 //   task: 'system' — background operations (conversation condense, learner
 //     profile update, session-state extraction). NOT counted against daily limit.
@@ -466,9 +494,14 @@ async function callGroq(modelId: string, req: GeminiRequest): Promise<string> {
 }
 
 // ── Provider: NVIDIA NIM (non-streaming) ──────────────────────────────────────
-// Non-streaming equivalent of callNvidiaStream — used by the system-task branch
-// and the non-streaming chat branch. Reuses buildGroqMessages for format conversion.
-async function callNvidia(req: GeminiRequest): Promise<string> {
+// Non-streaming equivalent of callNvidiaStream. Upgraded to match callGoogle's
+// per-key AbortController pattern: each key gets its own timeout slice so one
+// slow key cannot exhaust the time budget meant for the others.
+async function callNvidia(
+  req: GeminiRequest,
+  perKeyTimeoutMs = 30_000,
+  overallDeadlineMs = 60_000,
+): Promise<string> {
   const keysRaw = Deno.env.get('NVIDIA_API_KEYS') ?? '';
   const keys = keysRaw.split(',').map(k => k.trim()).filter(Boolean);
   if (!keys.length) throw new Error('NVIDIA_API_KEYS not set');
@@ -476,11 +509,24 @@ async function callNvidia(req: GeminiRequest): Promise<string> {
   const { messages: msgs } = buildGroqMessages(req, modelId);
   const maxTokens = req.generationConfig?.maxOutputTokens ?? 4096;
   const errs: string[] = [];
+  const deadline = Date.now() + overallDeadlineMs;
+  let consecutive5xx = 0;
   for (const key of keys) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) { errs.push(`overall ${overallDeadlineMs}ms deadline exhausted`); break; }
+    if (consecutive5xx >= 2) {
+      errs.push(`fast-bail after ${consecutive5xx} consecutive 5xx`);
+      console.warn('[proxy] NVIDIA NIM (non-stream): fast-bail after 2 consecutive 5xx');
+      break;
+    }
+    const sliceMs = Math.min(perKeyTimeoutMs, remaining);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(`timed out after ${sliceMs}ms`)), sliceMs);
     try {
       const r = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        signal: controller.signal,
         body: JSON.stringify({
           model: modelId,
           messages: msgs,
@@ -494,8 +540,10 @@ async function callNvidia(req: GeminiRequest): Promise<string> {
         const errText = await r.text();
         console.warn(`[proxy] NVIDIA NIM (non-stream) HTTP ${r.status} on key …${key.slice(-4)}, trying next key`);
         errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
+        if (r.status >= 500) consecutive5xx++; else consecutive5xx = 0;
         continue;
       }
+      consecutive5xx = 0;
       const d = await r.json();
       const t = d.choices?.[0]?.message?.content as string | undefined;
       if (!t) { errs.push(`…${key.slice(-4)}: empty response`); continue; }
@@ -503,7 +551,7 @@ async function callNvidia(req: GeminiRequest): Promise<string> {
     } catch (e) {
       console.warn(`[proxy] NVIDIA NIM (non-stream) key …${key.slice(-4)} threw:`, (e as Error).message);
       errs.push(`…${key.slice(-4)}: ${(e as Error).message}`);
-    }
+    } finally { clearTimeout(timer); }
   }
   throw new Error(`NVIDIA NIM (non-stream) all keys failed: ${errs.join(' | ')}`);
 }
@@ -521,23 +569,30 @@ function parseOpenRouterKeys(): string[] {
     .split(',').map(k => k.trim()).filter(Boolean);
 }
 
-async function callOpenRouter(modelId: string, req: GeminiRequest): Promise<string> {
+async function callOpenRouter(
+  modelId: string,
+  req: GeminiRequest,
+  perKeyTimeoutMs = 30_000,
+  overallDeadlineMs = 45_000,
+): Promise<string> {
   const keys = parseOpenRouterKeys();
   if (!keys.length) throw new Error('OPENROUTER_API_KEYS not set');
-  // Reuse buildGroqMessages — converts Gemini-format to OpenAI-format.
-  // OpenRouter has no TPM cap so we pass modelId='openrouter' to avoid
-  // groqTpmCap() interfering — buildGroqMessages only uses it for token-
-  // budget math which we don't need to constrain here.
   const { messages: msgs } = buildGroqMessages(req, 'openrouter-nocap');
   const maxTokens = req.generationConfig?.maxOutputTokens ?? 4096;
   const errs: string[] = [];
-  let consecutive5xxORns = 0;
+  const deadline = Date.now() + overallDeadlineMs;
+  let consecutive5xx = 0;
   for (const key of keys) {
-    if (consecutive5xxORns >= 2) {
-      errs.push(`fast-bail after ${consecutive5xxORns} consecutive 5xx on OpenRouter/${modelId}`);
-      console.warn(`[proxy] OpenRouter/${modelId} (non-stream): fast-bail after ${consecutive5xxORns} consecutive 5xx`);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) { errs.push(`overall ${overallDeadlineMs}ms deadline exhausted`); break; }
+    if (consecutive5xx >= 2) {
+      errs.push(`fast-bail after ${consecutive5xx} consecutive 5xx on OpenRouter/${modelId}`);
+      console.warn(`[proxy] OpenRouter/${modelId} (non-stream): fast-bail after ${consecutive5xx} consecutive 5xx`);
       break;
     }
+    const sliceMs = Math.min(perKeyTimeoutMs, remaining);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(`timed out after ${sliceMs}ms`)), sliceMs);
     try {
       const r = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
         method: 'POST',
@@ -547,6 +602,7 @@ async function callOpenRouter(modelId: string, req: GeminiRequest): Promise<stri
           'HTTP-Referer': OPENROUTER_REFERER,
           'X-Title': 'CyberWiki CyberMentor',
         },
+        signal: controller.signal,
         body: JSON.stringify({
           model: modelId,
           messages: msgs,
@@ -559,10 +615,10 @@ async function callOpenRouter(modelId: string, req: GeminiRequest): Promise<stri
         const errText = await r.text();
         console.warn(`[proxy] OpenRouter/${modelId} HTTP ${r.status} on key …${key.slice(-4)}, trying next`);
         errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
-        if (r.status >= 500) consecutive5xxORns++; else consecutive5xxORns = 0;
+        if (r.status >= 500) consecutive5xx++; else consecutive5xx = 0;
         continue;
       }
-      consecutive5xxORns = 0;
+      consecutive5xx = 0;
       const d = await r.json();
       const t = d.choices?.[0]?.message?.content as string | undefined;
       if (!t) { errs.push(`…${key.slice(-4)}: empty response`); continue; }
@@ -570,34 +626,77 @@ async function callOpenRouter(modelId: string, req: GeminiRequest): Promise<stri
     } catch (e) {
       console.warn(`[proxy] OpenRouter/${modelId} key …${key.slice(-4)} threw:`, (e as Error).message);
       errs.push(`…${key.slice(-4)}: ${(e as Error).message}`);
-    }
+    } finally { clearTimeout(timer); }
   }
   throw new Error(`OpenRouter/${modelId} all keys failed: ${errs.join(' | ')}`);
 }
 
+// callOpenRouterStream: upgraded to full Gemini-parity.
+//   - perKeyTimeoutMs / overallDeadlineMs: replaces single shared AbortSignal.
+//     Each key now gets its own AbortController so one slow key cannot exhaust
+//     the time budget meant for the others.
+//   - Two-phase timer: phase 1 aborts if no first token arrives within sliceMs;
+//     phase 2 arms a 15s inactivity detector once the first token is forwarded.
+//   - Full [RESPONSE_START] marker handling with raw-forward fallback, identical
+//     to callGeminiStream — now that OR models are primary tiers they must handle
+//     the marker the same way Google models do.
+//   - Consecutive 5xx fast-bail retained.
 async function callOpenRouterStream(
   modelId: string,
   req: GeminiRequest,
   ctrl: ReadableStreamDefaultController<Uint8Array>,
   enc: TextEncoder,
-  signal?: AbortSignal,
+  perKeyTimeoutMs: number,
+  overallDeadlineMs: number,
+  sb?: ReturnType<typeof createClient>,
 ): Promise<void> {
   const keys = parseOpenRouterKeys();
   if (!keys.length) throw new Error('OPENROUTER_API_KEYS not set');
   const { messages: msgs } = buildGroqMessages(req, 'openrouter-nocap');
   const maxTokens = req.generationConfig?.maxOutputTokens ?? 4096;
   const errs: string[] = [];
-  // Fast-bail: if 2+ consecutive HTTP 5xx from OpenRouter on this model,
-  // the upstream provider (NVIDIA free tier) is likely overloaded platform-wide.
-  // Trying more API keys against the same model won't help — bail early so
-  // the tier can hand off quickly instead of burning the full timeout.
-  let consecutive5xxOR = 0;
+  const deadline = Date.now() + overallDeadlineMs;
+  let consecutive5xx = 0;
+  const STREAM_MARKER = '[RESPONSE_START]';
+
   for (const key of keys) {
-    if (consecutive5xxOR >= 2) {
-      errs.push(`fast-bail after ${consecutive5xxOR} consecutive 5xx on OpenRouter/${modelId}`);
-      console.warn(`[proxy] OpenRouter/${modelId}: fast-bail after ${consecutive5xxOR} consecutive 5xx`);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      errs.push(`…${key.slice(-4)}: skipped — ${overallDeadlineMs}ms overall deadline exhausted`);
       break;
     }
+    if (consecutive5xx >= 2) {
+      errs.push(`fast-bail after ${consecutive5xx} consecutive 5xx on OpenRouter/${modelId}`);
+      console.warn(`[proxy] OpenRouter/${modelId}: fast-bail after ${consecutive5xx} consecutive 5xx`);
+      break;
+    }
+    const sliceMs = Math.min(perKeyTimeoutMs, remaining);
+    const controller = new AbortController();
+
+    let phaseOneTimer: ReturnType<typeof setTimeout> | null = setTimeout(
+      () => controller.abort(new Error(`no first token after ${sliceMs}ms`)), sliceMs
+    );
+    let inactivityTimer: ReturnType<typeof setTimeout> | null = null;
+    const INACTIVITY_MS = 15_000;
+    const switchToInactivityMode = () => {
+      if (phaseOneTimer !== null) { clearTimeout(phaseOneTimer); phaseOneTimer = null; }
+      inactivityTimer = setTimeout(
+        () => controller.abort(new Error('15s inactivity mid-stream — model went silent')), INACTIVITY_MS
+      );
+    };
+    const resetInactivity = () => {
+      if (inactivityTimer !== null) {
+        clearTimeout(inactivityTimer);
+        inactivityTimer = setTimeout(
+          () => controller.abort(new Error('15s inactivity mid-stream — model went silent')), INACTIVITY_MS
+        );
+      }
+    };
+
+    let forwardedAny = false;
+    let rawAccum = '';
+    let markerFound = false;
+
     try {
       const r = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
         method: 'POST',
@@ -607,7 +706,7 @@ async function callOpenRouterStream(
           'HTTP-Referer': OPENROUTER_REFERER,
           'X-Title': 'CyberWiki CyberMentor',
         },
-        signal,
+        signal: controller.signal,
         body: JSON.stringify({
           model: modelId,
           messages: msgs,
@@ -620,14 +719,14 @@ async function callOpenRouterStream(
         const errText = await r.text();
         console.warn(`[proxy] OpenRouter/${modelId} HTTP ${r.status} on key …${key.slice(-4)}, trying next`);
         errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
-        if (r.status >= 500) consecutive5xxOR++; else consecutive5xxOR = 0;
+        if (r.status >= 500) consecutive5xx++; else consecutive5xx = 0;
         continue;
       }
-      consecutive5xxOR = 0;
+      consecutive5xx = 0;
       const reader = r.body!.getReader();
       const dec = new TextDecoder();
       let buf = '';
-      let forwardedAny = false;
+      let gotDone = false;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -637,27 +736,59 @@ async function callOpenRouterStream(
         for (const line of lines) {
           if (!line.startsWith('data: ')) continue;
           const payload = line.slice(6).trim();
-          if (payload === '[DONE]') {
-            if (!forwardedAny) throw new Error(`OpenRouter/${modelId}: stream completed without content`);
-            return;
-          }
+          if (payload === '[DONE]') { gotDone = true; break; }
           try {
             const j = JSON.parse(payload);
             const chunk = j.choices?.[0]?.delta?.content;
             if (chunk) {
-              ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: chunk })}\n\n`));
-              forwardedAny = true;
+              if (rawAccum.length < 50_000) rawAccum += chunk;
+              if (markerFound) {
+                resetInactivity();
+                ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: chunk })}\n\n`));
+                forwardedAny = true;
+              } else if (chunk.includes(STREAM_MARKER)) {
+                markerFound = true;
+                const afterMarker = chunk.split(STREAM_MARKER).slice(1).join(STREAM_MARKER).trimStart();
+                if (afterMarker) {
+                  switchToInactivityMode();
+                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: afterMarker })}\n\n`));
+                  forwardedAny = true;
+                }
+              }
             }
           } catch { /* skip malformed SSE lines */ }
         }
+        if (gotDone) break;
       }
-      if (!forwardedAny) { errs.push(`…${key.slice(-4)}: empty stream`); continue; }
+      // Marker-miss handling — identical to callGeminiStream
+      if (!forwardedAny) {
+        if (rawAccum) {
+          console.warn(`[proxy] OpenRouter/${modelId} key …${key.slice(-4)}: no [RESPONSE_START] marker, injecting and forwarding ${rawAccum.length}-char raw response`);
+          if (sb) {
+            sb.from('system_logs').insert({
+              ts: new Date().toISOString(), level: 'warn',
+              module: 'gemini-proxy:marker-miss',
+              msg: `OpenRouter/${modelId} responded without marker — injected, raw-forwarded`,
+              data: { modelId, keySuffix: key.slice(-4), rawLength: rawAccum.length, rawSnippet: rawAccum.slice(0, 300) },
+            }).then(({ error }: { error: { message: string } | null }) => {
+              if (error) console.error('[proxy] failed to log marker-miss:', error.message);
+            });
+          }
+          ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: `[RESPONSE_START]\n${rawAccum}` })}\n\n`));
+          return;
+        }
+        errs.push(`…${key.slice(-4)}: empty stream`);
+        continue;
+      }
       return;
     } catch (e) {
-      const msg = (e as Error).message;
-      if ((e as Error).name === 'AbortError') throw e;
-      console.warn(`[proxy] OpenRouter/${modelId} key …${key.slice(-4)} threw:`, msg);
-      errs.push(`…${key.slice(-4)}: ${msg}`);
+      if (forwardedAny) throw e;
+      console.warn(`[proxy] OpenRouter/${modelId} key …${key.slice(-4)}: ${(e as Error).message}, trying next key`);
+      errs.push(`…${key.slice(-4)}: ${(e as Error).message}`);
+      continue;
+    } finally {
+      if (phaseOneTimer !== null) clearTimeout(phaseOneTimer);
+      if (inactivityTimer !== null) clearTimeout(inactivityTimer);
     }
   }
   throw new Error(`OpenRouter/${modelId} all keys failed: ${errs.join(' | ')}`);
@@ -940,37 +1071,74 @@ async function callGroqStream(
   if (!forwardedAny) throw new Error(`Groq/${modelId}: stream completed without emitting any content`);
 }
 
-// callNvidiaStream: NVIDIA NIM direct (integrate.api.nvidia.com), replacing
-// the OpenRouter/Nemotron-3-Super fallback as of 2026-07-01. Same OpenAI-compat
-// SSE format as Groq/OpenRouter. NVIDIA NIM's free tier has no daily cap but a
-// 40 RPM limit shared across the whole platform — fine as tier 3 (only overflow
-// from gemma + flash-lite failures reaches it), NOT recommended as tier 1/2
-// until real latency/success-rate data is gathered from the [proxy] served by
-// logs, since this is a much larger model (550B vs gemma's 31B) and per-request
-// latency on a community NIM endpoint hasn't been benchmarked here yet.
-// Key rotation mirrors the OpenRouter/Gemini approach — comma-separated
-// NVIDIA_API_KEYS in Supabase Edge Function secrets.
-// Model uses nemotron's thinking mode — disabled via chat_template_kwargs to
-// keep streaming output free of <think> blocks reaching the student.
+// callNvidiaStream: NVIDIA NIM direct (integrate.api.nvidia.com).
+// Now tier 1 (primary model). Upgraded to full Gemini-parity:
+//   - perKeyTimeoutMs / overallDeadlineMs replace the old shared AbortSignal.
+//   - Per-key AbortController + two-phase timer (same pattern as callGeminiStream).
+//   - Consecutive 5xx fast-bail.
+//   - Full [RESPONSE_START] marker handling with raw-forward fallback and
+//     system_logs diagnostic write on marker-miss.
+// Key rotation: comma-separated NVIDIA_API_KEYS in Supabase Edge Function secrets.
+// Thinking disabled via chat_template_kwargs — keeps streaming free of <think> blocks.
 async function callNvidiaStream(
   req: GeminiRequest,
   ctrl: ReadableStreamDefaultController<Uint8Array>,
   enc: TextEncoder,
-  signal?: AbortSignal,
+  perKeyTimeoutMs: number,
+  overallDeadlineMs: number,
+  sb?: ReturnType<typeof createClient>,
 ): Promise<void> {
   const keysRaw = Deno.env.get('NVIDIA_API_KEYS') ?? '';
   const keys = keysRaw.split(',').map(k => k.trim()).filter(Boolean);
   if (!keys.length) throw new Error('NVIDIA_API_KEYS not set');
 
   const modelId = 'nvidia/nemotron-3-ultra-550b-a55b';
-  // Reuse buildGroqMessages — it already converts Gemini-format contents →
-  // OpenAI-format messages. max_tokens uncapped here; NVIDIA NIM has no TPM
-  // cap comparable to Groq's, only the 40 RPM request-rate limit above.
   const { messages: msgs } = buildGroqMessages(req, modelId);
   const maxTokens = req.generationConfig?.maxOutputTokens ?? 4096;
   const errs: string[] = [];
+  const deadline = Date.now() + overallDeadlineMs;
+  let consecutiveServerErrors = 0;
+  const STREAM_MARKER = '[RESPONSE_START]';
 
   for (const key of keys) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      errs.push(`…${key.slice(-4)}: skipped — ${overallDeadlineMs}ms overall deadline exhausted`);
+      break;
+    }
+    if (consecutiveServerErrors >= 2) {
+      errs.push(`fast-bail after ${consecutiveServerErrors} consecutive 5xx`);
+      console.warn('[proxy] NVIDIA NIM: fast-bail after 2 consecutive 5xx');
+      break;
+    }
+    const sliceMs = Math.min(perKeyTimeoutMs, remaining);
+    const controller = new AbortController();
+
+    // Two-phase timer — identical to callGeminiStream
+    let phaseOneTimer: ReturnType<typeof setTimeout> | null = setTimeout(
+      () => controller.abort(new Error(`no first token after ${sliceMs}ms`)), sliceMs
+    );
+    let inactivityTimer: ReturnType<typeof setTimeout> | null = null;
+    const INACTIVITY_MS = 15_000;
+    const switchToInactivityMode = () => {
+      if (phaseOneTimer !== null) { clearTimeout(phaseOneTimer); phaseOneTimer = null; }
+      inactivityTimer = setTimeout(
+        () => controller.abort(new Error('15s inactivity mid-stream — model went silent')), INACTIVITY_MS
+      );
+    };
+    const resetInactivity = () => {
+      if (inactivityTimer !== null) {
+        clearTimeout(inactivityTimer);
+        inactivityTimer = setTimeout(
+          () => controller.abort(new Error('15s inactivity mid-stream — model went silent')), INACTIVITY_MS
+        );
+      }
+    };
+
+    let forwardedAny = false;
+    let rawAccum = '';
+    let markerFound = false;
+
     try {
       const r = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
         method: 'POST',
@@ -978,7 +1146,7 @@ async function callNvidiaStream(
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${key}`,
         },
-        signal,
+        signal: controller.signal,
         body: JSON.stringify({
           model: modelId,
           messages: msgs,
@@ -993,13 +1161,19 @@ async function callNvidiaStream(
         const errText = await r.text();
         console.warn(`[proxy] NVIDIA NIM HTTP ${r.status} on key …${key.slice(-4)}, trying next key`);
         errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
+        consecutiveServerErrors++;
+        if (r.status === 503 && consecutiveServerErrors >= 2) {
+          errs.push(`(bailed after ${consecutiveServerErrors} consecutive 503s)`);
+          break;
+        }
         continue;
       }
+      consecutiveServerErrors = 0;
 
       const reader = r.body!.getReader();
       const dec = new TextDecoder();
       let buf = '';
-      let forwardedAny = false;
+      let gotDone = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -1010,32 +1184,61 @@ async function callNvidiaStream(
         for (const line of lines) {
           if (!line.startsWith('data: ')) continue;
           const payload = line.slice(6).trim();
-          if (payload === '[DONE]') {
-            if (!forwardedAny) throw new Error(`NVIDIA/${modelId}: stream completed without emitting any content`);
-            return;
-          }
+          if (payload === '[DONE]') { gotDone = true; break; }
           try {
             const j = JSON.parse(payload);
             const chunk = j.choices?.[0]?.delta?.content;
             if (chunk) {
-              ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: chunk })}\n\n`));
-              forwardedAny = true;
+              if (rawAccum.length < 50_000) rawAccum += chunk;
+              if (markerFound) {
+                resetInactivity();
+                ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: chunk })}\n\n`));
+                forwardedAny = true;
+              } else if (chunk.includes(STREAM_MARKER)) {
+                markerFound = true;
+                const afterMarker = chunk.split(STREAM_MARKER).slice(1).join(STREAM_MARKER).trimStart();
+                if (afterMarker) {
+                  switchToInactivityMode();
+                  ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: afterMarker })}\n\n`));
+                  forwardedAny = true;
+                }
+              }
             }
           } catch { /* skip malformed SSE lines */ }
         }
+        if (gotDone) break;
       }
+
+      // Marker-miss handling — identical to callGeminiStream
       if (!forwardedAny) {
+        if (rawAccum) {
+          console.warn(`[proxy] NVIDIA NIM key …${key.slice(-4)}: no [RESPONSE_START] marker, injecting and forwarding ${rawAccum.length}-char raw response`);
+          if (sb) {
+            sb.from('system_logs').insert({
+              ts: new Date().toISOString(), level: 'warn',
+              module: 'gemini-proxy:marker-miss',
+              msg: `NVIDIA NIM responded without marker — injected, raw-forwarded`,
+              data: { modelId, keySuffix: key.slice(-4), rawLength: rawAccum.length, rawSnippet: rawAccum.slice(0, 300) },
+            }).then(({ error }: { error: { message: string } | null }) => {
+              if (error) console.error('[proxy] failed to log marker-miss:', error.message);
+            });
+          }
+          ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: `[RESPONSE_START]\n${rawAccum}` })}\n\n`));
+          return;
+        }
         errs.push(`…${key.slice(-4)}: empty stream`);
-        continue; // try next key
+        continue;
       }
-      return; // success
+      return;
 
     } catch (e) {
-      const msg = (e as Error).message;
-      // Don't retry on abort — the caller's signal fired, propagate immediately
-      if ((e as Error).name === 'AbortError') throw e;
-      console.warn(`[proxy] NVIDIA NIM key …${key.slice(-4)} threw:`, msg);
-      errs.push(`…${key.slice(-4)}: ${msg}`);
+      if (forwardedAny) throw e;
+      console.warn(`[proxy] NVIDIA NIM key …${key.slice(-4)}: ${(e as Error).message}, trying next key`);
+      errs.push(`…${key.slice(-4)}: ${(e as Error).message}`);
+      continue;
+    } finally {
+      if (phaseOneTimer !== null) clearTimeout(phaseOneTimer);
+      if (inactivityTimer !== null) clearTimeout(inactivityTimer);
     }
   }
   throw new Error(`NVIDIA NIM all keys failed: ${errs.join(' | ')}`);
@@ -1198,18 +1401,17 @@ Deno.serve(async (req: Request) => {
       if (flashText) text = flashText;
 
       // 2. NVIDIA NIM (non-streaming) — independent provider, no Google dependency
+      // System tasks need short responses — 15s/key, 30s overall is sufficient.
       if (!text) {
         try {
-          text = await withTimeout(callNvidia(body), 30_000, 'nvidia-system');
+          text = await callNvidia(body, 15_000, 30_000);
         } catch (e) { errs.push(`nvidia: ${(e as Error).message}`); }
       }
 
       // 3. OpenRouter → nvidia/nemotron-3-super-120b-a12b:free (last resort, no cap)
       if (!text) {
         try {
-          text = await withTimeout(
-            callOpenRouter('nvidia/nemotron-3-super-120b-a12b:free', body), 20_000, 'openrouter-nvidia-super-system'
-          );
+          text = await callOpenRouter('nvidia/nemotron-3-super-120b-a12b:free', body, 15_000, 25_000);
         } catch (e) { errs.push(`openrouter-nvidia-super: ${(e as Error).message}`); }
       }
 
@@ -1247,8 +1449,6 @@ Deno.serve(async (req: Request) => {
 
           const emitNextTier = (n: number, failReason: string) => {
             console.warn(`[proxy] tier ${startTier} failed (${failReason}) — emitting nextTier: ${n}`);
-            // If this tier partially streamed before failing, wipe the partial
-            // content on the client before the next tier starts fresh.
             if (streamed) ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ reset: true })}\n\n`));
             ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ nextTier: n })}\n\n`));
             emittedNextTier = true;
@@ -1257,74 +1457,64 @@ Deno.serve(async (req: Request) => {
           try {
             switch (startTier) {
               case 1: {
-                // gemma-4-31b-it: 70s/80s — slow to start (~55s observed), best depth
+                // NVIDIA NIM Nemotron-550B: primary — 32K output ceiling, 30s/key, 60s overall
+                // 40 RPM shared cap accepted at tier 1 by design.
                 try {
-                  await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, 70_000, 80_000, sb);
+                  await callNvidiaStream(body, ctrl, enc, 30_000, 60_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by gemma-4-31b-it (tier 1)');
+                  console.log('[proxy] served by NVIDIA NIM/Nemotron-Ultra (tier 1)');
                 } catch (e) {
                   emitNextTier(2, (e as Error).message);
                 }
                 break;
               }
               case 2: {
-                // gemini-3.1-flash-lite: 8s/18s — fast + reliable
+                // OpenRouter → nvidia/nemotron-3-ultra-550b-a55b:free
+                // Same model as tier 1 via OR relay — separate quota pool, no cap.
                 try {
-                  await callGeminiStream('gemini-3.1-flash-lite', body, ctrl, enc, 8_000, 18_000, sb);
+                  await callOpenRouterStream('nvidia/nemotron-3-ultra-550b-a55b:free', body, ctrl, enc, 30_000, 45_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by gemini-3.1-flash-lite (tier 2)');
+                  console.log('[proxy] served by OpenRouter/NVIDIA-Ultra (tier 2)');
                 } catch (e) {
                   emitNextTier(3, (e as Error).message);
                 }
                 break;
               }
               case 3: {
-                // NVIDIA NIM Nemotron 550B: 30s timeout, 40 RPM shared cap
-                const t3 = withTimeoutSignal(30_000);
+                // OpenRouter → nvidia/nemotron-3-super-120b-a12b:free
+                // Smaller NVIDIA model, independent OR free-tier quota. Fast-bail on 5xx inside fn.
                 try {
-                  await callNvidiaStream(body, ctrl, enc, t3.signal);
+                  await callOpenRouterStream('nvidia/nemotron-3-super-120b-a12b:free', body, ctrl, enc, 20_000, 30_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by NVIDIA NIM/Nemotron (tier 3)');
+                  console.log('[proxy] served by OpenRouter/NVIDIA-Super (tier 3)');
                 } catch (e) {
                   emitNextTier(4, (e as Error).message);
-                } finally { t3.clear(); }
+                }
                 break;
               }
               case 4: {
-                // OpenRouter → nvidia/nemotron-3-ultra-550b-a55b:free
-                // Same upstream provider as NVIDIA NIM tier 3 but via OpenRouter's relay —
-                // different quota pool, different routing path. No TPM cap on OpenRouter side.
-                // Fast-bail: if this model fails, count failures; tier 5 checks the count and
-                // skips if OR's NVIDIA quota looks exhausted (2+ failures = bail to tier 5 but
-                // tier 5 uses the smaller NVIDIA model — different model, still OR, but usually
-                // has independent quota on free tier).
-                const t4 = withTimeoutSignal(30_000);
+                // gemma-4-31b-it — Google, best quality of Google tier but 8192 output ceiling
                 try {
-                  await callOpenRouterStream('nvidia/nemotron-3-ultra-550b-a55b:free', body, ctrl, enc, t4.signal);
+                  await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, 20_000, 45_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by OpenRouter/NVIDIA-Ultra (tier 4)');
+                  console.log('[proxy] served by gemma-4-31b-it (tier 4)');
                 } catch (e) {
                   emitNextTier(5, (e as Error).message);
-                } finally { t4.clear(); }
+                }
                 break;
               }
               case 5:
               default: {
-                // OpenRouter → nvidia/nemotron-3-super-120b-a12b:free
-                // Different model from tier 4 (Ultra) — has its own free-tier quota on
-                // OpenRouter. Fast-bail on 2+ consecutive 5xx is handled inside
-                // callOpenRouterStream's key loop (consecutive5xxOR counter).
-                const t5 = withTimeoutSignal(20_000);
+                // gemini-3.1-flash-lite — Google, fast, 8192 ceiling, last resort
                 try {
-                  await callOpenRouterStream('nvidia/nemotron-3-super-120b-a12b:free', body, ctrl, enc, t5.signal);
+                  await callGeminiStream('gemini-3.1-flash-lite', body, ctrl, enc, 8_000, 18_000, sb);
                   streamed = true;
-                  console.warn('[proxy] served by OpenRouter/NVIDIA-Super (tier 5 — emergency)');
+                  console.warn('[proxy] served by gemini-3.1-flash-lite (tier 5 — emergency)');
                 } catch (e) {
-                  // Tier 5 is the last resort — no nextTier, just emit the error
                   const msg = (e as Error).message;
                   console.error('[proxy] ALL tiers failed — tier 5 error:', msg);
                   ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ error: `All AI backends failed (started at tier ${startTier}): ${msg}` })}\n\n`));
-                } finally { t5.clear(); }
+                }
                 break;
               }
             }
@@ -1351,28 +1541,34 @@ Deno.serve(async (req: Request) => {
       });
 
     } else {
-      // ── Chat: quality first, speed as fallback ────────────────────────────
+      // ── Non-streaming chat: NVIDIA first (32K ceiling), Google as fallback ──
 
-      // 1st — gemma-4-31b-it (Google, 1500/day, best quality)
-      try { text = await callGoogle('gemma-4-31b-it', body, 20_000, 45_000); }
-      catch (e) { errs.push(`gemma-31b: ${(e as Error).message}`); }
+      // 1st — NVIDIA NIM Nemotron 550B (32K output, per-key timeout built-in)
+      try { text = await callNvidia(body, 30_000, 60_000); }
+      catch (e) { errs.push(`nvidia: ${(e as Error).message}`); }
 
-      // 2nd — gemini-3.1-flash-lite (Google, 500/day, fast + reliable)
+      // 2nd — OpenRouter → nvidia/nemotron-3-ultra-550b-a55b:free (OR relay, no cap)
+      if (!text) {
+        try { text = await callOpenRouter('nvidia/nemotron-3-ultra-550b-a55b:free', body, 30_000, 45_000); }
+        catch (e) { errs.push(`openrouter-nvidia-ultra: ${(e as Error).message}`); }
+      }
+
+      // 3rd — OpenRouter → nvidia/nemotron-3-super-120b-a12b:free (smaller, faster)
+      if (!text) {
+        try { text = await callOpenRouter('nvidia/nemotron-3-super-120b-a12b:free', body, 20_000, 30_000); }
+        catch (e) { errs.push(`openrouter-nvidia-super: ${(e as Error).message}`); }
+      }
+
+      // 4th — gemma-4-31b-it (Google, best Google quality, 8192 output ceiling)
+      if (!text) {
+        try { text = await callGoogle('gemma-4-31b-it', body, 20_000, 45_000); }
+        catch (e) { errs.push(`gemma-31b: ${(e as Error).message}`); }
+      }
+
+      // 5th — gemini-3.1-flash-lite (Google, fast, last resort)
       if (!text) {
         try { text = await callGoogle('gemini-3.1-flash-lite', body, 8_000, 18_000); }
         catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
-      }
-
-      // 3rd — NVIDIA NIM Nemotron 550B (non-streaming, independent provider)
-      if (!text) {
-        try { text = await withTimeout(callNvidia(body), 30_000, 'nvidia'); }
-        catch (e) { errs.push(`nvidia: ${(e as Error).message}`); }
-      }
-
-      // 4th — OpenRouter → nvidia/nemotron-3-ultra-550b-a55b:free (no TPM cap)
-      if (!text) {
-        try { text = await withTimeout(callOpenRouter('nvidia/nemotron-3-ultra-550b-a55b:free', body), 30_000, 'openrouter-nvidia-ultra'); }
-        catch (e) { errs.push(`openrouter-nvidia-ultra: ${(e as Error).message}`); }
       }
     }
 
