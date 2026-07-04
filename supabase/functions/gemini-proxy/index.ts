@@ -1,9 +1,30 @@
 // supabase/functions/gemini-proxy/index.ts
-// EDGE_FN_VERSION: 2026-07-04-nvidia-primary-gemini-fallback — bump
+// EDGE_FN_VERSION: 2026-07-04b-timeout-increase-nvidia-token-fix — bump
 // this string on every future edit so `grep EDGE_FN_VERSION` on the deployed/
 // committed file always tells you, in one second, whether the version you
 // think you deployed is the one that's actually there.
 // ─────────────────────────────────────────────────────────────────────────────
+// 2026-07-04b changes:
+//   - NVIDIA NIM / OpenRouter per-key and overall timeouts increased.
+//     Root cause: 550B free-tier community endpoints legitimately need 30-60s+
+//     for first token. The previous 30s per-key limit was barely enough (one
+//     success at ~27.4s; all others timed out at exactly 30s). Inactivity
+//     timer raised from 15s to 25s — 550B models can pause mid-paragraph.
+//     New streaming timeouts:
+//       Tier 1 NVIDIA NIM:  60s/key → 90s overall  (was 30s/60s)
+//       Tier 2 OR Ultra:    50s/key → 75s overall  (was 30s/45s)
+//       Tier 3 OR Super:    35s/key → 55s overall  (was 20s/30s)
+//       Tier 4 Gemma:       30s/key → 60s overall  (was 20s/45s — was timing out)
+//       Tier 5 Flash-lite:  unchanged (8s/18s — fast and reliable)
+//   - NVIDIA token-trimming bug fixed: callNvidia + callNvidiaStream were
+//     calling buildGroqMessages(req, modelId) where modelId is the NVIDIA
+//     model string. groqTpmCap() has no entry for that string and falls through
+//     to the default `return 8000`, so the entire conversation history was
+//     being trimmed to an 8K token budget — identical to Groq's free-tier cap.
+//     The system prompt alone is ~1750 tokens, leaving very little room for
+//     conversation history and causing short/truncated model responses.
+//     Fix: both now pass 'openrouter-nocap' so no trimming is applied.
+//
 // 2026-07-04 changes:
 //   - Tier order reversed: NVIDIA NIM is now tier 1 (primary), OpenRouter tiers
 //     2+3, Gemma tier 4, Flash-lite tier 5. Reason: Gemma/Flash-lite have an
@@ -506,7 +527,7 @@ async function callNvidia(
   const keys = keysRaw.split(',').map(k => k.trim()).filter(Boolean);
   if (!keys.length) throw new Error('NVIDIA_API_KEYS not set');
   const modelId = 'nvidia/nemotron-3-ultra-550b-a55b';
-  const { messages: msgs } = buildGroqMessages(req, modelId);
+  const { messages: msgs } = buildGroqMessages(req, 'openrouter-nocap');
   const maxTokens = req.generationConfig?.maxOutputTokens ?? 4096;
   const errs: string[] = [];
   const deadline = Date.now() + overallDeadlineMs;
@@ -1093,7 +1114,7 @@ async function callNvidiaStream(
   if (!keys.length) throw new Error('NVIDIA_API_KEYS not set');
 
   const modelId = 'nvidia/nemotron-3-ultra-550b-a55b';
-  const { messages: msgs } = buildGroqMessages(req, modelId);
+  const { messages: msgs } = buildGroqMessages(req, 'openrouter-nocap');
   const maxTokens = req.generationConfig?.maxOutputTokens ?? 4096;
   const errs: string[] = [];
   const deadline = Date.now() + overallDeadlineMs;
@@ -1119,18 +1140,18 @@ async function callNvidiaStream(
       () => controller.abort(new Error(`no first token after ${sliceMs}ms`)), sliceMs
     );
     let inactivityTimer: ReturnType<typeof setTimeout> | null = null;
-    const INACTIVITY_MS = 15_000;
+    const INACTIVITY_MS = 25_000;
     const switchToInactivityMode = () => {
       if (phaseOneTimer !== null) { clearTimeout(phaseOneTimer); phaseOneTimer = null; }
       inactivityTimer = setTimeout(
-        () => controller.abort(new Error('15s inactivity mid-stream — model went silent')), INACTIVITY_MS
+        () => controller.abort(new Error('25s inactivity mid-stream — model went silent')), INACTIVITY_MS
       );
     };
     const resetInactivity = () => {
       if (inactivityTimer !== null) {
         clearTimeout(inactivityTimer);
         inactivityTimer = setTimeout(
-          () => controller.abort(new Error('15s inactivity mid-stream — model went silent')), INACTIVITY_MS
+          () => controller.abort(new Error('25s inactivity mid-stream — model went silent')), INACTIVITY_MS
         );
       }
     };
@@ -1460,7 +1481,7 @@ Deno.serve(async (req: Request) => {
                 // NVIDIA NIM Nemotron-550B: primary — 32K output ceiling, 30s/key, 60s overall
                 // 40 RPM shared cap accepted at tier 1 by design.
                 try {
-                  await callNvidiaStream(body, ctrl, enc, 30_000, 60_000, sb);
+                  await callNvidiaStream(body, ctrl, enc, 60_000, 90_000, sb);
                   streamed = true;
                   console.log('[proxy] served by NVIDIA NIM/Nemotron-Ultra (tier 1)');
                 } catch (e) {
@@ -1472,7 +1493,7 @@ Deno.serve(async (req: Request) => {
                 // OpenRouter → nvidia/nemotron-3-ultra-550b-a55b:free
                 // Same model as tier 1 via OR relay — separate quota pool, no cap.
                 try {
-                  await callOpenRouterStream('nvidia/nemotron-3-ultra-550b-a55b:free', body, ctrl, enc, 30_000, 45_000, sb);
+                  await callOpenRouterStream('nvidia/nemotron-3-ultra-550b-a55b:free', body, ctrl, enc, 50_000, 75_000, sb);
                   streamed = true;
                   console.log('[proxy] served by OpenRouter/NVIDIA-Ultra (tier 2)');
                 } catch (e) {
@@ -1484,7 +1505,7 @@ Deno.serve(async (req: Request) => {
                 // OpenRouter → nvidia/nemotron-3-super-120b-a12b:free
                 // Smaller NVIDIA model, independent OR free-tier quota. Fast-bail on 5xx inside fn.
                 try {
-                  await callOpenRouterStream('nvidia/nemotron-3-super-120b-a12b:free', body, ctrl, enc, 20_000, 30_000, sb);
+                  await callOpenRouterStream('nvidia/nemotron-3-super-120b-a12b:free', body, ctrl, enc, 35_000, 55_000, sb);
                   streamed = true;
                   console.log('[proxy] served by OpenRouter/NVIDIA-Super (tier 3)');
                 } catch (e) {
@@ -1495,7 +1516,7 @@ Deno.serve(async (req: Request) => {
               case 4: {
                 // gemma-4-31b-it — Google, best quality of Google tier but 8192 output ceiling
                 try {
-                  await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, 20_000, 45_000, sb);
+                  await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, 30_000, 60_000, sb);
                   streamed = true;
                   console.log('[proxy] served by gemma-4-31b-it (tier 4)');
                 } catch (e) {
@@ -1544,24 +1565,24 @@ Deno.serve(async (req: Request) => {
       // ── Non-streaming chat: NVIDIA first (32K ceiling), Google as fallback ──
 
       // 1st — NVIDIA NIM Nemotron 550B (32K output, per-key timeout built-in)
-      try { text = await callNvidia(body, 30_000, 60_000); }
+      try { text = await callNvidia(body, 50_000, 80_000); }
       catch (e) { errs.push(`nvidia: ${(e as Error).message}`); }
 
       // 2nd — OpenRouter → nvidia/nemotron-3-ultra-550b-a55b:free (OR relay, no cap)
       if (!text) {
-        try { text = await callOpenRouter('nvidia/nemotron-3-ultra-550b-a55b:free', body, 30_000, 45_000); }
+        try { text = await callOpenRouter('nvidia/nemotron-3-ultra-550b-a55b:free', body, 45_000, 65_000); }
         catch (e) { errs.push(`openrouter-nvidia-ultra: ${(e as Error).message}`); }
       }
 
       // 3rd — OpenRouter → nvidia/nemotron-3-super-120b-a12b:free (smaller, faster)
       if (!text) {
-        try { text = await callOpenRouter('nvidia/nemotron-3-super-120b-a12b:free', body, 20_000, 30_000); }
+        try { text = await callOpenRouter('nvidia/nemotron-3-super-120b-a12b:free', body, 30_000, 50_000); }
         catch (e) { errs.push(`openrouter-nvidia-super: ${(e as Error).message}`); }
       }
 
       // 4th — gemma-4-31b-it (Google, best Google quality, 8192 output ceiling)
       if (!text) {
-        try { text = await callGoogle('gemma-4-31b-it', body, 20_000, 45_000); }
+        try { text = await callGoogle('gemma-4-31b-it', body, 25_000, 50_000); }
         catch (e) { errs.push(`gemma-31b: ${(e as Error).message}`); }
       }
 
