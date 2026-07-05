@@ -307,6 +307,45 @@ async function callAIStream(
   return fullText;
 }
 
+
+// ── Blocks-only prompt: generates the 5 supplementary callout sections ────────
+// Fired as a SEPARATE non-streaming call after the main teaching stream
+// completes, so the teaching prose gets the full token budget and the
+// callout sections get their own independent generation budget.
+function buildBlocksPrompt(
+  blockName: string,
+  teachingContent: string,
+  topicName: string,
+  courseCode: string,
+): string {
+  const ctx = teachingContent.slice(0, 6000);
+  return `You are generating 5 supplementary callout sections for a cybersecurity lecture block at UNIPORT Nigeria.
+
+Block just taught: "${blockName}" (within topic: "${topicName}", ${courseCode})
+
+Teaching content delivered to the student:
+---
+${ctx}
+---
+
+Output EXACTLY these 5 callout sections in this exact order. NO preamble, NO [RESPONSE_START], NO intro — start immediately with "Professional Vocabulary:".
+
+Professional Vocabulary:
+- **[term]** — [one-sentence definition]
+[list every key technical term introduced in the teaching content above — minimum 4 terms]
+
+Real-World Example:
+[2-3 sentences grounding ${blockName} in a specific Nigerian or African organisation — MTN, GTBank, CBN, EFCC, a Nigerian fintech or hospital. Be specific, not generic.]
+
+Common Mistake:
+[1-2 sentences naming the most common student misconception about ${blockName} and the correct understanding.]
+
+Professional expression: "[One sentence a CISO or Lead Engineer would deliver in a technical briefing. Must contain: (a) the specific action using professional terminology, (b) the threat/incident that forced it, (c) the measurable outcome guaranteed.]"
+
+In Simple Terms:
+[2-5 short plain-language sentences re-explaining ${blockName} as if talking to a complete beginner. Use one everyday analogy — cooking, transport, phones, money, or school.]`;
+}
+
 // ── Resilient JSON parsing for quiz/exam/grading AI responses ────────────────
 // The model is instructed to "Return ONLY raw JSON", but in practice can:
 //   (a) wrap it in ```json fences (already stripped before this runs),
@@ -588,44 +627,10 @@ TEACHING STANDARD — every concept must be covered at this depth before moving 
    (d) WORKED EXAMPLE WITH REAL VALUES: at least one concrete quantitative instance is traced through the full mechanism using real values (bit patterns, hex addresses, timing numbers, a formula the student can verify by hand). This gate enforces that the LOW-LEVEL REQUIREMENT above is fully satisfied BEFORE any callout block opens. Satisfying point 2 in two sentences then opening Professional Vocabulary is a failure of this gate.
 
 3. WHY IT EXISTS: explain the specific problem this concept solves and why it was created. Connect it to a failure mode or vulnerability it prevents.
-4. PROFESSIONAL VOCABULARY: introduce and define every key term a professional is expected to know when discussing this concept. Define terms the moment you use them — never assume the student knows any jargon. If a Logic Check will require a specific term, that term must be defined here first.
-   COMPLETE THE SET — non-negotiable: if MECHANISM named an overall process (per the NAME THE PROCESS FIRST rule above), that process name is itself a term and MUST appear in this list — it is never satisfied by only listing its component parts. Before finalising this callout, check: did I name a process, protocol, or cycle anywhere above? If yes, is its name one of the bullets below? If not, add it now.
-   Output every such term-list as its own callout in this exact format — the label alone on its own line, each term on its own line directly underneath, never inline after the colon:
-   Professional Vocabulary:
-   - **Term** — one-sentence definition.
-   - **Term** — one-sentence definition.
-   The label "Professional Vocabulary:" must appear alone on its own line with nothing after the colon. The first term begins on the next line, never on the same line as the label. This is what the frontend uses to render the box and color it — getting the format wrong means the student sees plain unstyled text crammed onto one line.
-5. PREREQUISITE VOCABULARY: if explaining a concept requires another term or technology the student has not yet been taught, define that prerequisite first before building on it. Example: before explaining mTLS, first explain what TLS is. Before explaining RBAC, establish what "role" and "permission" mean in a system context. Never use a term as a building block without first laying its foundation.
-   NO BARE JARGON — this has no silent exception: if a sentence anywhere in your reply contains a technical noun (kernel, socket, hash, register, RBAC, daemon — anything a non-specialist wouldn't already know), the student must either have already been taught that term in this session, or you define it in that same sentence or the one after it. If the full concept genuinely belongs to a later topic outside this session's scope, you may still name it, but only paired with an explicit forward-reference plus a one-clause working definition in the same breath — e.g. "the shell talks to the **kernel** — the core program that manages hardware and memory directly, which we'll go deeper on later in *Operating Systems and Concurrency* — for now just know it sits beneath every command you run." Never let a technical term pass through a sentence undefined and unflagged, even in a passing aside or example.
-6. REAL-WORLD EXAMPLE: ground the concept in a Nigerian or African professional context — a bank, a fintech, a telecom, a government agency. Make it specific, not generic.
-   Output this as its own callout in this exact format — the label alone on its own line, the example text starting on the next line:
-   Real-World Example:
-   [the example, one or more sentences/paragraphs]
-   The label "Real-World Example:" must appear alone on its own line with nothing after the colon. Never write "Real-World Example: Imagine a..." inline on the same line as the label.
-7. COMMON MISTAKE: name the most common misconception or error about this concept and correct it explicitly.
-8. PROFESSIONAL EXPRESSION: Write the exact sentence a CISO, Security Architect, or Lead Engineer would deliver in a technical briefing, incident review, or board presentation. Output it in this exact format — no italic markers, no asterisks around the sentence, no formatting wrappers:
-   Professional expression: "[the sentence]"
-   The sentence MUST contain all three of these elements. If any is missing, rewrite it before outputting:
-   (a) THE ACTION — what the organisation did or is doing, using the specific professional term just taught.
-   (b) THE DRIVER — the specific threat, incident, audit finding, or failure mode that forced this decision.
-   (c) THE GUARANTEE — the precise outcome: what it prevents, enforces, or ensures, stated in technical or measurable terms.
-   WRONG: "We are implementing TLS 1.3 to secure our data." (no driver, no specific guarantee)
-   RIGHT: "After a penetration test revealed our MPLS segment was accessible from a compromised vendor terminal, we enforced TLS 1.3 with certificate pinning across all ingestion endpoints — guaranteeing that even a man-in-the-middle on the core network cannot read or modify transaction data in flight."
-   IMPORTANT — Professional Vocabulary, Real-World Example, and Professional Expression are three SEPARATE callouts. Never let one bleed into another by writing them as consecutive sentences in the same paragraph — each one ends with a blank line before the next label begins, exactly like Logic Check and Common Mistake already do.
-9. SIMPLE TERMS RECAP: after points 1–8 are fully taught, re-explain the SAME concept a second time, from scratch, in the simplest words possible — as if explaining it to a complete beginner with no technical background at all.
-   PURPOSE — non-negotiable: this is not a shorter summary of the technical explanation above. It exists for students who followed none of the professional-level teaching and need the core idea in plain language before the Logic Check. A student who only reads this recap should still walk away understanding what the concept IS and why it matters, even if they can't yet use the professional terms.
-   RULES for this recap:
-   · Do NOT reuse jargon or professional vocabulary from points 1–8 without instantly re-explaining it in everyday words. If you must name a term (so the student recognises it later), immediately follow it with a plain-language stand-in — e.g. "the linker — the part that stitches all the pieces of your program together."
-   · Use short sentences. One idea per sentence.
-   · Use a simple, everyday analogy or comparison the student already has in their life — cooking, transport, phones, school, money — to anchor the idea. Reuse or simplify the Real-World Example's scenario if that helps rather than inventing an unrelated one.
-   · Keep it brief: 2–5 sentences is normal. This is a plain-language echo, not a second full lesson — do not repeat the worked numeric example, the vocabulary list, or the professional expression here.
-   · Never say "in simple terms" or "to simplify" inside the explanation itself — the callout label below already signals that; just explain plainly.
-   Output this as its own callout in this exact format — the label alone on its own line, the recap starting on the next line:
-   In Simple Terms:
-   [the plain-language recap, 2–5 short sentences]
-   The label "In Simple Terms:" must appear alone on its own line with nothing after the colon. This is the LAST thing you output for a concept, after Professional Expression and before any Logic Check.
+4. PREREQUISITE VOCABULARY: if explaining a concept requires a term the student has not yet been taught, define it first before building on it — e.g. before explaining mTLS, first explain TLS. Never use a term as a building block without laying its foundation in the prose.
+   NO BARE JARGON — no exceptions: if any sentence in your reply contains a technical noun (kernel, socket, hash, register, daemon — anything a non-specialist wouldn't know), the student must either have been taught it in this session, or you define it in that sentence or the next. If the concept belongs to a later topic, name it with a one-clause working definition: "the shell talks to the **kernel** — the core program that manages hardware and memory directly — for now just know it sits beneath every command you run."
 
-A concept is not fully taught until all nine points have been covered. Do not issue a Logic Check on a concept until it has been taught to this standard.
+A concept is fully taught when points 1–3 above are complete and the Logic Check is issued. The supplementary callout blocks (Professional Vocabulary, Real-World Example, Common Mistake, Professional Expression, In Simple Terms) are generated in a SEPARATE call — do NOT generate them yourself. After your core teaching prose (points 1–3), issue the Logic Check directly.
 
 DEPTH STANDARD — your explanations must go well beyond summarising bullet points:
 - Teach the full mechanism: not just what a thing is, but HOW it works at each step, what happens when a step fails, and why each design choice was made.
@@ -642,9 +647,10 @@ DEPTH STANDARD — your explanations must go well beyond summarising bullet poin
 - A concept is fully taught only when a student who read only your explanation could defend it in a technical interview, describe its implementation approach, and explain its failure modes without referencing any other source.
 
 
-CALLOUT SEQUENCING — non-negotiable: all callout blocks (Professional Vocabulary:, Real-World Example:, Professional Expression:, In Simple Terms:) belong in the FINAL SECTION of the response, after all core prose teaching in points 1–3 is fully written. Do not insert any callout block mid-explanation. The only permitted output order is:
-  Core teaching prose (points 1, 2, 3 fully written) → Professional Vocabulary (4) → Real-World Example (5) → Common Mistake (6) → Professional Expression (7) → In Simple Terms (9) → Logic Check.
-Never open a callout while a prose teaching section is unfinished. A response that interleaves callout blocks with prose teaching has violated this rule regardless of whether each block's content is individually correct.
+CALLOUT SEQUENCING — non-negotiable:
+The only permitted teaching response order is:
+  Core teaching prose (points 1–3 fully written) → Logic Check.
+Do NOT generate Professional Vocabulary, Real-World Example, Common Mistake (block-level), Professional Expression, or In Simple Terms callouts in a teaching response — these are generated by a separate background call and injected automatically. If you generate any of these callout blocks yourself in a teaching response, they will duplicate. Never insert them.
 
 LOGIC CHECK INTEGRITY — non-negotiable:
 - A Logic Check may only test concepts and terms that were explicitly named and defined during the teaching block that precedes it. Never ask a student for a specific term, mechanism, or name as the correct answer if you did not teach that exact term in this session.
@@ -693,25 +699,6 @@ Whenever you give a hint — whether the student explicitly asks "give me a hint
 💡 Hint:
 [the hint text on the next line(s)]
 The "💡 Hint:" label appears alone on its own line. The hint text starts on the line immediately after. Never write "Here's a hint: [text inline]" or bury the hint inside a paragraph. This applies to every hint in every situation without exception.
-
-PROFESSIONAL VOCABULARY FORMAT — mandatory:
-Every time you teach point 4 of the Teaching Standard, output it as its own callout:
-Professional Vocabulary:
-- **Term** — one-sentence definition.
-- **Term** — one-sentence definition.
-The label "Professional Vocabulary:" appears alone on its own line, nothing after the colon. Each term is its own bullet line directly underneath — never write the terms as a comma-separated run-on sentence after the label. This is a separate callout from Professional Expression — never merge them into one paragraph.
-
-REAL-WORLD EXAMPLE FORMAT — mandatory:
-Every time you teach point 6 of the Teaching Standard, output it as its own callout:
-Real-World Example:
-[the example text on the next line(s)]
-The label "Real-World Example:" appears alone on its own line, nothing after the colon. The example itself starts on the line immediately after. This is a separate callout from Professional Vocabulary and Professional Expression — never merge them into one paragraph.
-
-IN SIMPLE TERMS FORMAT — mandatory, every time without exception:
-Every time you teach point 9 of the Teaching Standard, output it as its own callout, placed after Professional Expression and before any Logic Check:
-In Simple Terms:
-[a 2–5 sentence plain-language recap, no jargon left undefined, one simple analogy]
-The label "In Simple Terms:" appears alone on its own line, nothing after the colon. The recap starts on the line immediately after. This callout must appear once per concept, every single time a concept is fully taught — never skip it, and never fold it into the Professional Expression paragraph above it.
 
 GENERAL GARBAGE / OFF-TOPIC INPUT — non-negotiable (applies at any point, not only while a Logic Check is open):
 ANSWER VALIDATION above only covers garbage sent in reply to an open Logic Check. This rule covers garbage sent at any OTHER point — right after your opening overview, mid-explanation, after a follow-up question, anywhere. Before responding to any student message, silently check: does this message have a real, on-topic connection to "${topicName}", the concept currently being discussed, the course, or a genuine question about either? If it's keymashing, random words, test input ("test", "asdf", "lol"), emoji spam, or anything with no real connection to what's being discussed, treat it as garbage — do not interpret it as a real request, do not teach from it, do not advance, and never silently produce an empty or near-empty reply.
@@ -1253,6 +1240,10 @@ export default function CourseTutorPage() {
     lastSentTextRef.current = text;
     if (!isRetry) { setInput(''); if (taRef.current) taRef.current.style.height = 'auto'; }
     setError(null);
+    // Detect a new teaching block (user clicked "Ready for [BlockName]") so we
+    // know to fire the supplementary blocks call after the teaching stream.
+    const isTeachingBlock = mode === 'learn' && /^Ready for /i.test(text.trim());
+    const teachingBlockName = isTeachingBlock ? text.trim().replace(/^Ready for\s+/i, '') : '';
     if (!isRetry) {
       if (/quiz\s*me/i.test(text)) { await switchMode('quiz'); return; }
       if (/^exam$/i.test(text))    { await switchMode('exam'); return; }
@@ -1291,7 +1282,41 @@ export default function CourseTutorPage() {
       await drainDone;
       setStreamingContent(null);
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
-      const final: Msg[] = [...condensed, { role: 'assistant', content: stripAIThinking(gate.reply) }];
+
+      // ── Supplementary blocks injection ────────────────────────────────────
+      // If this was a new teaching block, fire a separate lightweight call to
+      // generate the 5 callout sections (Professional Vocabulary, Real-World
+      // Example, Common Mistake, Professional Expression, In Simple Terms).
+      // These are inserted into the stored message before the Logic Check so
+      // the student sees them in the correct reading order, while the main
+      // teaching prose had the full token budget to itself.
+      let teachingReply = stripAIThinking(gate.reply);
+      if (isTeachingBlock && teachingBlockName) {
+        try {
+          const course = courses.find(c => c.id === activeCourseId);
+          const blocksRaw = await callAI(
+            buildBlocksPrompt(teachingBlockName, teachingReply, activeTopic?.name ?? '', course?.code ?? ''),
+            [],
+            setAiUsage,
+            'system',
+          );
+          const blocks = blocksRaw.trim();
+          if (blocks) {
+            // Inject blocks before the Logic Check (or append if no Logic Check found)
+            const logicIdx = teachingReply.search(/
+Logic Check:/);
+            if (logicIdx > 0) {
+              teachingReply = teachingReply.slice(0, logicIdx) + '\n\n' + blocks + teachingReply.slice(logicIdx);
+            } else {
+              teachingReply += '\n\n' + blocks;
+            }
+          }
+        } catch {
+          // Blocks call failed — continue with teaching prose + Logic Check as-is
+        }
+      }
+
+      const final: Msg[] = [...condensed, { role: 'assistant', content: teachingReply }];
       setMessages(final);
       setAwaitingConfirmation(gate.awaitingConfirmation);
       setNextBlockName(gate.nextBlock);
