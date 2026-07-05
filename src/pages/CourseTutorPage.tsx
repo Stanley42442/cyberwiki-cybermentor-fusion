@@ -198,7 +198,7 @@ async function getToken(): Promise<string> {
   // study session (an hour+ of continuous learn/quiz/exam use) routinely
   // outlives the access token's lifetime — without this, a student who never
   // signed out gets a confusing "Not signed in" error the moment the edge
-  // function correctly rejects a stale bearer token with 401.
+  // function correctly rejects a flow with 401.
   const expiringSoon = session?.expires_at != null && session.expires_at * 1000 - Date.now() < 30_000;
   if (!session || expiringSoon) {
     const { data: refreshed } = await supabase.auth.refreshSession();
@@ -360,7 +360,7 @@ In Simple Terms:
 // [...] block to recover from stray prose, and (2) on genuine failure, logs
 // the raw response (truncated) to the existing structured logger so it shows
 // up in the Log Viewer / ingest-logs table instead of vanishing.
-function parseAIJson<T = any>(raw: string, context: string): T {
+function parseAIJson<T any>(raw: string, context: string): T {
   const stripped = raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
   try {
     return JSON.parse(stripped) as T;
@@ -1303,8 +1303,7 @@ export default function CourseTutorPage() {
           const blocks = blocksRaw.trim();
           if (blocks) {
             // Inject blocks before the Logic Check (or append if no Logic Check found)
-            const logicIdx = teachingReply.search(/
-Logic Check:/);
+            const logicIdx = teachingReply.search(/\nLogic Check:/);
             if (logicIdx > 0) {
               teachingReply = teachingReply.slice(0, logicIdx) + '\n\n' + blocks + teachingReply.slice(logicIdx);
             } else {
