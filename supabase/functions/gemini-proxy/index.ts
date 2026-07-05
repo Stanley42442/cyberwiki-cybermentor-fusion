@@ -1515,55 +1515,55 @@ Deno.serve(async (req: Request) => {
           try {
             switch (startTier) {
               case 1: {
-                // Google/Flash-lite: benchmark 534ms, marker-perfect, 1M ctx — primary
+                // Google/Gemma-4-31B: AI Studio 256K ctx, proven 6.1s — primary Google model
                 try {
-                  await callGeminiStream('gemini-3.1-flash-lite', body, ctrl, enc, 70_000, 70_000, sb);
+                  await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, 70_000, 70_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by Google/Flash-lite (tier 1)');
+                  console.log('[proxy] served by Google/Gemma-4-31B (tier 1)');
                 } catch (e) {
                   emitNextTier(2, (e as Error).message);
                 }
                 break;
               }
               case 2: {
-                // Google/Gemma-4-31B: AI Studio 256K ctx, proven 6.1s — second Google model
+                // OpenRouter/Gemma-4-31B: same model, separate OpenRouter quota — independent fallback
                 try {
-                  await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, 70_000, 70_000, sb);
+                  await callOpenRouterStream('google/gemma-4-31b-it:free', body, ctrl, enc, 70_000, 70_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by Google/Gemma-4-31B (tier 2)');
+                  console.log('[proxy] served by OpenRouter/Gemma-4-31B (tier 2)');
                 } catch (e) {
                   emitNextTier(3, (e as Error).message);
                 }
                 break;
               }
               case 3: {
-                // NIM/Llama-3.3-70B: 70B, 19M calls — 12s TTFT fast-fail if NIM queue is full
+                // Google/Flash-lite: benchmark 534ms, marker-perfect, 1M ctx — AI Studio fallback
                 try {
-                  await callNvidiaStream('meta/llama-3.3-70b-instruct', body, ctrl, enc, 12_000, 70_000, sb);
+                  await callGeminiStream('gemini-3.1-flash-lite', body, ctrl, enc, 70_000, 70_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by NIM/Llama-3.3-70B (tier 3)');
+                  console.log('[proxy] served by Google/Flash-lite (tier 3)');
                 } catch (e) {
                   emitNextTier(4, (e as Error).message);
                 }
                 break;
               }
               case 4: {
-                // NIM/Nemotron-Ultra-550B: 550B/55B active, 1M ctx — 12s TTFT fast-fail
+                // NIM/Llama-3.3-70B: 70B, 19M calls — 12s TTFT fast-fail if NIM queue is full
                 try {
-                  await callNvidiaStream('nvidia/nemotron-3-ultra-550b-a55b', body, ctrl, enc, 12_000, 70_000, sb);
+                  await callNvidiaStream('meta/llama-3.3-70b-instruct', body, ctrl, enc, 12_000, 70_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by NIM/Nemotron-Ultra-550B (tier 4)');
+                  console.log('[proxy] served by NIM/Llama-3.3-70B (tier 4)');
                 } catch (e) {
                   emitNextTier(5, (e as Error).message);
                 }
                 break;
               }
               case 5: {
-                // NIM/DeepSeek-V4-Flash: 1M ctx — 12s TTFT, fast-fails on 503 when rate-limited
+                // NIM/Nemotron-Ultra-550B: 550B/55B active, 1M ctx — 12s TTFT fast-fail
                 try {
-                  await callNvidiaStream('deepseek-ai/deepseek-v4-flash', body, ctrl, enc, 12_000, 70_000, sb);
+                  await callNvidiaStream('nvidia/nemotron-3-ultra-550b-a55b', body, ctrl, enc, 12_000, 70_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by NIM/DeepSeek-V4-Flash (tier 5)');
+                  console.log('[proxy] served by NIM/Nemotron-Ultra-550B (tier 5)');
                 } catch (e) {
                   emitNextTier(6, (e as Error).message);
                 }
@@ -1609,42 +1609,42 @@ Deno.serve(async (req: Request) => {
     } else {
       // ── Non-streaming chat: 6-tier ────────────────────────────────────────────
 
-      // 1 — Google/Flash-lite (AI Studio, benchmark 534ms, marker-perfect)
+      // 1 — Google/Gemma-4-31B (AI Studio, 256K ctx — primary)
       try {
-        text = await callGoogle('gemini-3.1-flash-lite', body, 70_000, 70_000);
-        if (text) console.log('[proxy] served by Google/Flash-lite (tier 1 non-stream)');
-      } catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
+        text = await callGoogle('gemma-4-31b-it', body, 70_000, 70_000);
+        if (text) console.log('[proxy] served by Google/Gemma-4-31B (tier 1 non-stream)');
+      } catch (e) { errs.push(`google-gemma: ${(e as Error).message}`); }
 
-      // 2 — Google/Gemma-4-31B (AI Studio, 256K ctx)
+      // 2 — OpenRouter/Gemma-4-31B (same model, independent OpenRouter quota)
       if (!text) {
         try {
-          text = await callGoogle('gemma-4-31b-it', body, 70_000, 70_000);
-          if (text) console.log('[proxy] served by Google/Gemma-4-31B (tier 2 non-stream)');
-        } catch (e) { errs.push(`google-gemma: ${(e as Error).message}`); }
+          text = await callOpenRouter('google/gemma-4-31b-it:free', body, 70_000, 70_000);
+          if (text) console.log('[proxy] served by OpenRouter/Gemma-4-31B (tier 2 non-stream)');
+        } catch (e) { errs.push(`or-gemma4: ${(e as Error).message}`); }
       }
 
-      // 3 — NIM/Llama-3.3-70B (70B, 19M calls, 12s TTFT fast-fail)
+      // 3 — Google/Flash-lite (AI Studio, benchmark 534ms, marker-perfect)
+      if (!text) {
+        try {
+          text = await callGoogle('gemini-3.1-flash-lite', body, 70_000, 70_000);
+          if (text) console.log('[proxy] served by Google/Flash-lite (tier 3 non-stream)');
+        } catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
+      }
+
+      // 4 — NIM/Llama-3.3-70B (70B, 19M calls, 12s TTFT fast-fail)
       if (!text) {
         try {
           text = await callNvidia('meta/llama-3.3-70b-instruct', body, 12_000, 70_000);
-          if (text) console.log('[proxy] served by NIM/Llama-3.3-70B (tier 3 non-stream)');
+          if (text) console.log('[proxy] served by NIM/Llama-3.3-70B (tier 4 non-stream)');
         } catch (e) { errs.push(`nim-llama33: ${(e as Error).message}`); }
       }
 
-      // 4 — NIM/Nemotron-Ultra-550B (550B MoE, 1M ctx, 12s TTFT)
+      // 5 — NIM/Nemotron-Ultra-550B (550B MoE, 1M ctx, 12s TTFT)
       if (!text) {
         try {
           text = await callNvidia('nvidia/nemotron-3-ultra-550b-a55b', body, 12_000, 70_000);
-          if (text) console.log('[proxy] served by NIM/Nemotron-Ultra-550B (tier 4 non-stream)');
+          if (text) console.log('[proxy] served by NIM/Nemotron-Ultra-550B (tier 5 non-stream)');
         } catch (e) { errs.push(`nim-ultra: ${(e as Error).message}`); }
-      }
-
-      // 5 — NIM/DeepSeek-V4-Flash (1M ctx, 12s TTFT, fast-fails on rate limit)
-      if (!text) {
-        try {
-          text = await callNvidia('deepseek-ai/deepseek-v4-flash', body, 12_000, 70_000);
-          if (text) console.log('[proxy] served by NIM/DeepSeek-V4-Flash (tier 5 non-stream)');
-        } catch (e) { errs.push(`nim-deepseek: ${(e as Error).message}`); }
       }
 
       // 6 — NIM/Nemotron-49B-v1.5 (49B instruction-following, 12s TTFT)
