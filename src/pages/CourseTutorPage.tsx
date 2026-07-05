@@ -1207,7 +1207,7 @@ export default function CourseTutorPage() {
     setLoading(true);
     const course = courses.find(c => c.id === activeCourseId);
     const intro =
-      mode === 'learn'    ? `Begin teaching the topic "${activeTopic.name}" for ${course?.code ?? 'this course'}. Open with a 2–3 sentence orientation that names all the sub-areas we will cover in order, then immediately begin teaching the first sub-area as the first full block (do NOT ask the student to choose a starting point — you decide the order and begin).`
+      mode === 'learn'    ? `Give the topic orientation for "${activeTopic.name}" in ${course?.code ?? 'this course'}. Use this exact structure:\n1. One sentence introducing what this topic covers and why it matters.\n2. A bullet list under the heading "Blocks we will cover in this topic (each taught to full depth with its own Logic Check):" — list every block in the order you will teach them. Each bullet is one block name only.\n3. One sentence about what the student will be capable of once all blocks are complete.\n4. On its own line at the very end — this is MANDATORY and must not be omitted: <!--BLOCK_COMPLETE:[name of the first block in your list]--> with no space after the colon and no trailing text after the closing -->.\nDo NOT begin teaching the first block yet. The student confirms readiness before you start.`
       : mode === 'lab'    ? `Give me the first lab task for "${activeTopic.name}". Tell me exactly what to do and why.`
       : /* scenario */      `Present a realistic scenario that involves "${activeTopic.name}" in a Nigerian professional context. Start immediately.`;
     try {

@@ -1,5 +1,5 @@
 // supabase/functions/gemini-proxy/index.ts
-// EDGE_FN_VERSION: 2026-07-05b-fix-llama4-id-deepseek-kwargs-cohere-timeout — bump
+// EDGE_FN_VERSION: 2026-07-05c-benchmark-task-nonstream-logging-topic-intro — bump
 // this string on every future edit so `grep EDGE_FN_VERSION` on the deployed/
 // committed file always tells you, in one second, whether the version you
 // think you deployed is the one that's actually there.
@@ -1287,55 +1287,92 @@ Deno.serve(async (req: Request) => {
     try { rawBody = await req.json(); }
     catch { return errRes('Invalid JSON', 400); }
 
-    // ── Model test mode ───────────────────────────────────────────────────────
-    // Protected by service role key so only the project admin can trigger it.
-    // Run with: node test-models.mjs (script auto-fetches the service role key)
-    if (rawBody.task === 'modeltest') {
+    // ── Benchmark mode ─────────────────────────────────────────────────────────
+    // Protected by service role key — triggers all 8 tiers in parallel.
+    // Each tier gets 130s (fits within Supabase's 150s wall-clock limit).
+    // Returns a JSON report with ms, chars, snippet, or error per tier.
+    //
+    // Trigger from terminal:
+    //   SR=$(supabase secrets list | grep SERVICE_ROLE_KEY | awk '{print $2}')
+    //   curl -s -X POST https://edksbqtouccmbvlrtnsw.supabase.co/functions/v1/gemini-proxy \
+    //     -H "Authorization: Bearer $SR" \
+    //     -H "Content-Type: application/json" \
+    //     -d '{"task":"benchmark"}' | python3 -m json.tool
+    if (rawBody.task === 'benchmark') {
       const srKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
       const bearer = req.headers.get('Authorization')?.replace('Bearer ', '');
       if (bearer !== srKey) return errRes('Unauthorised', 401);
 
+      // Minimal probe — short enough to finish quickly, long enough to test format compliance
       const PROBE: GeminiRequest = {
-        contents: [{ role: 'user', parts: [{ text: 'In one sentence, what is a firewall?' }] }],
-        generationConfig: { maxOutputTokens: 200, temperature: 0.7 },
+        contents: [{ role: 'user', parts: [{ text: 'In exactly one sentence, what is a firewall? Start your reply with [RESPONSE_START]' }] }],
+        generationConfig: { maxOutputTokens: 120, temperature: 0.3 },
       };
 
-      // Test NVIDIA and Groq via direct non-streaming fetch (same creds the proxy uses)
-      const testOpenAI = async (baseURL: string, key: string, model: string, extra = {}) => {
-        const r = await fetch(`${baseURL}/chat/completions`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
-          body: JSON.stringify({ model, messages: [{ role: 'user', content: 'In one sentence, what is a firewall?' }], max_tokens: 200, temperature: 0.7, ...extra }),
-          signal: AbortSignal.timeout(30_000),
-        });
-        if (!r.ok) throw new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
-        const j = await r.json();
-        return j.choices?.[0]?.message?.content ?? '';
+      type TierResult =
+        | { tier: number; label: string; ms: number; chars: number; ok: true; snippet: string; hasMarker: boolean }
+        | { tier: number; label: string; ms: number; ok: false; error: string };
+
+      const runTier = async (
+        tier: number,
+        label: string,
+        fn: () => Promise<string>
+      ): Promise<TierResult> => {
+        const t0 = Date.now();
+        try {
+          const text = await fn();
+          const ms = Date.now() - t0;
+          const ok = true;
+          const hasMarker = text.includes('[RESPONSE_START]');
+          const snippet = text.slice(0, 120).replace(/\n/g, ' ');
+          console.log(`[benchmark] tier ${tier} ${label}: ${ms}ms ${text.length}ch marker=${hasMarker}`);
+          return { tier, label, ms, chars: text.length, ok, snippet, hasMarker };
+        } catch (e) {
+          const ms = Date.now() - t0;
+          const error = (e as Error).message;
+          console.warn(`[benchmark] tier ${tier} ${label}: FAILED ${ms}ms — ${error}`);
+          return { tier, label, ms, ok: false, error };
+        }
       };
 
-      const nvidiaKey = (Deno.env.get('NVIDIA_API_KEYS') ?? '').split(',')[0].trim();
-      const groqKey   = Deno.env.get('GROQ_API_KEY') ?? '';
+      const DEADLINE = 130_000; // per-key + overall both set to 130s — fits inside Supabase 150s clock
+      console.log('[benchmark] launching all 8 tiers in parallel...');
+      const t0 = Date.now();
 
-      const results = await Promise.all([
-        testModel('1 — gemma-4-31b-it (Google)',
-          () => callGoogle('gemma-4-31b-it', PROBE, 20_000, 45_000)),
-        testModel('2 — gemini-3.1-flash-lite (Google)',
-          () => callGoogle('gemini-3.1-flash-lite', PROBE, 8_000, 18_000)),
-        testModel('3 — nvidia/nemotron-3-ultra-550b-a55b (NVIDIA NIM)',
-          () => testOpenAI('https://integrate.api.nvidia.com/v1', nvidiaKey,
-            'nvidia/nemotron-3-ultra-550b-a55b',
-            { chat_template_kwargs: { enable_thinking: false } })),
-        testModel('4 — nvidia/nemotron-3-ultra-550b-a55b:free (OpenRouter)',
-          () => testOpenAI(OPENROUTER_BASE, (Deno.env.get('OPENROUTER_API_KEYS') ?? '').split(',')[0].trim(), 'nvidia/nemotron-3-ultra-550b-a55b:free')),
-        testModel('5 — nvidia/nemotron-3-super-120b-a12b:free (OpenRouter)',
-          () => testOpenAI(OPENROUTER_BASE, (Deno.env.get('OPENROUTER_API_KEYS') ?? '').split(',')[0].trim(), 'nvidia/nemotron-3-super-120b-a12b:free')),
+      const results = await Promise.allSettled([
+        runTier(1, 'OR/Cohere-NorthMiniCode',
+          () => callOpenRouter('cohere/north-mini-code:free', PROBE, DEADLINE, DEADLINE)),
+        runTier(2, 'NIM/Llama4-Maverick',
+          () => callNvidia('meta/llama-4-maverick-17b-128e-instruct', PROBE, DEADLINE, DEADLINE)),
+        runTier(3, 'NIM/DeepSeek-V4-Flash',
+          () => callNvidia('deepseek-ai/deepseek-v4-flash', PROBE, DEADLINE, DEADLINE)),
+        runTier(4, 'NIM/Nemotron-Super',
+          () => callNvidia('nvidia/nemotron-3-super-120b-a12b', PROBE, DEADLINE, DEADLINE)),
+        runTier(5, 'OR/Nemotron-Super',
+          () => callOpenRouter('nvidia/nemotron-3-super-120b-a12b:free', PROBE, DEADLINE, DEADLINE)),
+        runTier(6, 'OR/Gemma-4-31B',
+          () => callOpenRouter('google/gemma-4-31b-it:free', PROBE, DEADLINE, DEADLINE)),
+        runTier(7, 'Google/Gemma-4-31B',
+          () => callGoogle('gemma-4-31b-it', PROBE, DEADLINE, DEADLINE)),
+        runTier(8, 'Google/Flash-lite',
+          () => callGoogle('gemini-3.1-flash-lite', PROBE, DEADLINE, DEADLINE)),
       ]);
 
-      return new Response(JSON.stringify({ results }, null, 2), {
+      const totalMs = Date.now() - t0;
+      const report: TierResult[] = results.map((r, i) =>
+        r.status === 'fulfilled'
+          ? r.value
+          : { tier: i + 1, label: '?', ms: totalMs, ok: false, error: String((r as PromiseRejectedResult).reason) }
+      );
+
+      // Sort by response time for easy reading
+      const sorted = [...report].sort((a, b) => a.ms - b.ms);
+      console.log(`[benchmark] all tiers settled in ${totalMs}ms`);
+
+      return new Response(JSON.stringify({ totalMs, fastest: sorted[0], report, sorted }, null, 2), {
         headers: { ...cors, 'Content-Type': 'application/json' },
       });
     }
-
     // 1. Auth
     const auth = req.headers.get('Authorization');
     if (!auth?.startsWith('Bearer ')) return errRes('Unauthorised', 401);
@@ -1595,49 +1632,65 @@ Deno.serve(async (req: Request) => {
       // ── Non-streaming chat: 8-tier fallback matching streaming order ──────────
 
       // 1 — Cohere North Mini Code (OR)
-      try { text = await callOpenRouter('cohere/north-mini-code:free', body, 25_000, 40_000); }
-      catch (e) { errs.push(`north-mini: ${(e as Error).message}`); }
+      try {
+        text = await callOpenRouter('cohere/north-mini-code:free', body, 25_000, 40_000);
+        if (text) console.log('[proxy] served by OR/Cohere-NorthMiniCode (tier 1 non-stream)');
+      } catch (e) { errs.push(`north-mini: ${(e as Error).message}`); }
 
       // 2 — Llama 4 Maverick (NVIDIA NIM key, 1M ctx)
       if (!text) {
-        try { text = await callNvidia('meta/llama-4-maverick-17b-128e-instruct', body, 20_000, 40_000); }
-        catch (e) { errs.push(`nim-llama4: ${(e as Error).message}`); }
+        try {
+          text = await callNvidia('meta/llama-4-maverick-17b-128e-instruct', body, 20_000, 40_000);
+          if (text) console.log('[proxy] served by NIM/Llama4-Maverick (tier 2 non-stream)');
+        } catch (e) { errs.push(`nim-llama4: ${(e as Error).message}`); }
       }
 
       // 3 — DeepSeek V4 Flash (NVIDIA NIM key, 1M ctx)
       if (!text) {
-        try { text = await callNvidia('deepseek-ai/deepseek-v4-flash', body, 20_000, 40_000); }
-        catch (e) { errs.push(`nim-deepseek: ${(e as Error).message}`); }
+        try {
+          text = await callNvidia('deepseek-ai/deepseek-v4-flash', body, 20_000, 40_000);
+          if (text) console.log('[proxy] served by NIM/DeepSeek-V4-Flash (tier 3 non-stream)');
+        } catch (e) { errs.push(`nim-deepseek: ${(e as Error).message}`); }
       }
 
       // 4 — Nemotron Super (NVIDIA NIM key, 1M ctx)
       if (!text) {
-        try { text = await callNvidia('nvidia/nemotron-3-super-120b-a12b', body, 25_000, 50_000); }
-        catch (e) { errs.push(`nim-nemotron-super: ${(e as Error).message}`); }
+        try {
+          text = await callNvidia('nvidia/nemotron-3-super-120b-a12b', body, 25_000, 50_000);
+          if (text) console.log('[proxy] served by NIM/Nemotron-Super (tier 4 non-stream)');
+        } catch (e) { errs.push(`nim-nemotron-super: ${(e as Error).message}`); }
       }
 
       // 5 — Nemotron Super (OpenRouter key, separate quota)
       if (!text) {
-        try { text = await callOpenRouter('nvidia/nemotron-3-super-120b-a12b:free', body, 30_000, 50_000); }
-        catch (e) { errs.push(`or-nemotron-super: ${(e as Error).message}`); }
+        try {
+          text = await callOpenRouter('nvidia/nemotron-3-super-120b-a12b:free', body, 30_000, 50_000);
+          if (text) console.log('[proxy] served by OR/Nemotron-Super (tier 5 non-stream)');
+        } catch (e) { errs.push(`or-nemotron-super: ${(e as Error).message}`); }
       }
 
       // 6 — Gemma 4 31B (OpenRouter key)
       if (!text) {
-        try { text = await callOpenRouter('google/gemma-4-31b-it:free', body, 15_000, 35_000); }
-        catch (e) { errs.push(`or-gemma: ${(e as Error).message}`); }
+        try {
+          text = await callOpenRouter('google/gemma-4-31b-it:free', body, 15_000, 35_000);
+          if (text) console.log('[proxy] served by OR/Gemma-4-31B (tier 6 non-stream)');
+        } catch (e) { errs.push(`or-gemma: ${(e as Error).message}`); }
       }
 
       // 7 — Gemma 4 31B (Google direct key)
       if (!text) {
-        try { text = await callGoogle('gemma-4-31b-it', body, 25_000, 50_000); }
-        catch (e) { errs.push(`google-gemma: ${(e as Error).message}`); }
+        try {
+          text = await callGoogle('gemma-4-31b-it', body, 25_000, 50_000);
+          if (text) console.log('[proxy] served by Google/Gemma-4-31B (tier 7 non-stream)');
+        } catch (e) { errs.push(`google-gemma: ${(e as Error).message}`); }
       }
 
       // 8 — Flash-lite (Google direct, last resort)
       if (!text) {
-        try { text = await callGoogle('gemini-3.1-flash-lite', body, 8_000, 18_000); }
-        catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
+        try {
+          text = await callGoogle('gemini-3.1-flash-lite', body, 8_000, 18_000);
+          if (text) console.log('[proxy] served by Google/Flash-lite (tier 8 non-stream)');
+        } catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
       }
     }
 
