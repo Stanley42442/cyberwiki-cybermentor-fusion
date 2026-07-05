@@ -1,5 +1,5 @@
 // supabase/functions/gemini-proxy/index.ts
-// EDGE_FN_VERSION: 2026-07-05-8tier-north-llama4-deepseek-gemma-or — bump
+// EDGE_FN_VERSION: 2026-07-05b-fix-llama4-id-deepseek-kwargs-cohere-timeout — bump
 // this string on every future edit so `grep EDGE_FN_VERSION` on the deployed/
 // committed file always tells you, in one second, whether the version you
 // think you deployed is the one that's actually there.
@@ -554,7 +554,7 @@ async function callNvidia(
           max_tokens: maxTokens,
           temperature: req.generationConfig?.temperature ?? 0.9,
           stream: false,
-          ...(modelId.startsWith('nvidia/') ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+          ...(modelId.startsWith('nvidia/') || modelId.startsWith('deepseek-ai/') ? { chat_template_kwargs: { enable_thinking: false } } : {}),
         }),
       });
       if (!r.ok) {
@@ -1174,7 +1174,7 @@ async function callNvidiaStream(
           max_tokens: maxTokens,
           temperature: req.generationConfig?.temperature ?? 0.9,
           stream: true,
-          ...(modelId.startsWith('nvidia/') ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+          ...(modelId.startsWith('nvidia/') || modelId.startsWith('deepseek-ai/') ? { chat_template_kwargs: { enable_thinking: false } } : {}),
         }),
       });
 
@@ -1480,7 +1480,7 @@ Deno.serve(async (req: Request) => {
               case 1: {
                 // Cohere North Mini Code (OR): 3B active, 256K ctx, 64K output — fastest, tight instruction-following
                 try {
-                  await callOpenRouterStream('cohere/north-mini-code:free', body, ctrl, enc, 10_000, 20_000, sb);
+                  await callOpenRouterStream('cohere/north-mini-code:free', body, ctrl, enc, 25_000, 40_000, sb);
                   streamed = true;
                   console.log('[proxy] served by OR/Cohere-NorthMiniCode (tier 1)');
                 } catch (e) {
@@ -1491,7 +1491,7 @@ Deno.serve(async (req: Request) => {
               case 2: {
                 // Llama 4 Maverick (NVIDIA NIM key): 17B active, 1M ctx — high context, strong reasoning
                 try {
-                  await callNvidiaStream('meta-llama/llama-4-maverick-17b-128e-instruct', body, ctrl, enc, 20_000, 40_000, sb);
+                  await callNvidiaStream('meta/llama-4-maverick-17b-128e-instruct', body, ctrl, enc, 20_000, 40_000, sb);
                   streamed = true;
                   console.log('[proxy] served by NIM/Llama4-Maverick (tier 2)');
                 } catch (e) {
@@ -1595,12 +1595,12 @@ Deno.serve(async (req: Request) => {
       // ── Non-streaming chat: 8-tier fallback matching streaming order ──────────
 
       // 1 — Cohere North Mini Code (OR)
-      try { text = await callOpenRouter('cohere/north-mini-code:free', body, 10_000, 20_000); }
+      try { text = await callOpenRouter('cohere/north-mini-code:free', body, 25_000, 40_000); }
       catch (e) { errs.push(`north-mini: ${(e as Error).message}`); }
 
       // 2 — Llama 4 Maverick (NVIDIA NIM key, 1M ctx)
       if (!text) {
-        try { text = await callNvidia('meta-llama/llama-4-maverick-17b-128e-instruct', body, 20_000, 40_000); }
+        try { text = await callNvidia('meta/llama-4-maverick-17b-128e-instruct', body, 20_000, 40_000); }
         catch (e) { errs.push(`nim-llama4: ${(e as Error).message}`); }
       }
 

@@ -1207,7 +1207,7 @@ export default function CourseTutorPage() {
     setLoading(true);
     const course = courses.find(c => c.id === activeCourseId);
     const intro =
-      mode === 'learn'    ? `Introduce the topic "${activeTopic.name}" for ${course?.code ?? 'this course'}. Brief overview, then ask where the student wants to start.`
+      mode === 'learn'    ? `Begin teaching the topic "${activeTopic.name}" for ${course?.code ?? 'this course'}. Open with a 2–3 sentence orientation that names all the sub-areas we will cover in order, then immediately begin teaching the first sub-area as the first full block (do NOT ask the student to choose a starting point — you decide the order and begin).`
       : mode === 'lab'    ? `Give me the first lab task for "${activeTopic.name}". Tell me exactly what to do and why.`
       : /* scenario */      `Present a realistic scenario that involves "${activeTopic.name}" in a Nigerian professional context. Start immediately.`;
     try {
