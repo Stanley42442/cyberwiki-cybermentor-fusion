@@ -1,5 +1,5 @@
 // supabase/functions/gemini-proxy/index.ts
-// EDGE_FN_VERSION: 2026-07-04b-timeout-increase-nvidia-token-fix — bump
+// EDGE_FN_VERSION: 2026-07-05-8tier-north-llama4-deepseek-gemma-or — bump
 // this string on every future edit so `grep EDGE_FN_VERSION` on the deployed/
 // committed file always tells you, in one second, whether the version you
 // think you deployed is the one that's actually there.
@@ -519,6 +519,7 @@ async function callGroq(modelId: string, req: GeminiRequest): Promise<string> {
 // per-key AbortController pattern: each key gets its own timeout slice so one
 // slow key cannot exhaust the time budget meant for the others.
 async function callNvidia(
+  modelId: string,
   req: GeminiRequest,
   perKeyTimeoutMs = 30_000,
   overallDeadlineMs = 60_000,
@@ -526,7 +527,6 @@ async function callNvidia(
   const keysRaw = Deno.env.get('NVIDIA_API_KEYS') ?? '';
   const keys = keysRaw.split(',').map(k => k.trim()).filter(Boolean);
   if (!keys.length) throw new Error('NVIDIA_API_KEYS not set');
-  const modelId = 'nvidia/nemotron-3-ultra-550b-a55b';
   const { messages: msgs } = buildGroqMessages(req, 'openrouter-nocap');
   const maxTokens = req.generationConfig?.maxOutputTokens ?? 4096;
   const errs: string[] = [];
@@ -554,7 +554,7 @@ async function callNvidia(
           max_tokens: maxTokens,
           temperature: req.generationConfig?.temperature ?? 0.9,
           stream: false,
-          chat_template_kwargs: { enable_thinking: false },
+          ...(modelId.startsWith('nvidia/') ? { chat_template_kwargs: { enable_thinking: false } } : {}),
         }),
       });
       if (!r.ok) {
@@ -1102,6 +1102,7 @@ async function callGroqStream(
 // Key rotation: comma-separated NVIDIA_API_KEYS in Supabase Edge Function secrets.
 // Thinking disabled via chat_template_kwargs — keeps streaming free of <think> blocks.
 async function callNvidiaStream(
+  modelId: string,
   req: GeminiRequest,
   ctrl: ReadableStreamDefaultController<Uint8Array>,
   enc: TextEncoder,
@@ -1113,7 +1114,6 @@ async function callNvidiaStream(
   const keys = keysRaw.split(',').map(k => k.trim()).filter(Boolean);
   if (!keys.length) throw new Error('NVIDIA_API_KEYS not set');
 
-  const modelId = 'nvidia/nemotron-3-ultra-550b-a55b';
   const { messages: msgs } = buildGroqMessages(req, 'openrouter-nocap');
   const maxTokens = req.generationConfig?.maxOutputTokens ?? 4096;
   const errs: string[] = [];
@@ -1174,7 +1174,7 @@ async function callNvidiaStream(
           max_tokens: maxTokens,
           temperature: req.generationConfig?.temperature ?? 0.9,
           stream: true,
-          chat_template_kwargs: { enable_thinking: false },
+          ...(modelId.startsWith('nvidia/') ? { chat_template_kwargs: { enable_thinking: false } } : {}),
         }),
       });
 
@@ -1425,7 +1425,7 @@ Deno.serve(async (req: Request) => {
       // System tasks need short responses — 15s/key, 30s overall is sufficient.
       if (!text) {
         try {
-          text = await callNvidia(body, 15_000, 30_000);
+          text = await callNvidia('nvidia/nemotron-3-super-120b-a12b', body, 15_000, 30_000);
         } catch (e) { errs.push(`nvidia: ${(e as Error).message}`); }
       }
 
@@ -1478,62 +1478,92 @@ Deno.serve(async (req: Request) => {
           try {
             switch (startTier) {
               case 1: {
-                // NVIDIA NIM Nemotron-550B: primary — 32K output ceiling, 30s/key, 60s overall
-                // 40 RPM shared cap accepted at tier 1 by design.
+                // Cohere North Mini Code (OR): 3B active, 256K ctx, 64K output — fastest, tight instruction-following
                 try {
-                  await callNvidiaStream(body, ctrl, enc, 60_000, 90_000, sb);
+                  await callOpenRouterStream('cohere/north-mini-code:free', body, ctrl, enc, 10_000, 20_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by NVIDIA NIM/Nemotron-Ultra (tier 1)');
+                  console.log('[proxy] served by OR/Cohere-NorthMiniCode (tier 1)');
                 } catch (e) {
                   emitNextTier(2, (e as Error).message);
                 }
                 break;
               }
               case 2: {
-                // OpenRouter → nvidia/nemotron-3-ultra-550b-a55b:free
-                // Same model as tier 1 via OR relay — separate quota pool, no cap.
+                // Llama 4 Maverick (NVIDIA NIM key): 17B active, 1M ctx — high context, strong reasoning
                 try {
-                  await callOpenRouterStream('nvidia/nemotron-3-ultra-550b-a55b:free', body, ctrl, enc, 50_000, 75_000, sb);
+                  await callNvidiaStream('meta-llama/llama-4-maverick-17b-128e-instruct', body, ctrl, enc, 20_000, 40_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by OpenRouter/NVIDIA-Ultra (tier 2)');
+                  console.log('[proxy] served by NIM/Llama4-Maverick (tier 2)');
                 } catch (e) {
                   emitNextTier(3, (e as Error).message);
                 }
                 break;
               }
               case 3: {
-                // OpenRouter → nvidia/nemotron-3-super-120b-a12b:free
-                // Smaller NVIDIA model, independent OR free-tier quota. Fast-bail on 5xx inside fn.
+                // DeepSeek V4 Flash (NVIDIA NIM key): 284B MoE, 1M ctx — fast, strong general reasoning
                 try {
-                  await callOpenRouterStream('nvidia/nemotron-3-super-120b-a12b:free', body, ctrl, enc, 35_000, 55_000, sb);
+                  await callNvidiaStream('deepseek-ai/deepseek-v4-flash', body, ctrl, enc, 20_000, 40_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by OpenRouter/NVIDIA-Super (tier 3)');
+                  console.log('[proxy] served by NIM/DeepSeek-V4-Flash (tier 3)');
                 } catch (e) {
                   emitNextTier(4, (e as Error).message);
                 }
                 break;
               }
               case 4: {
-                // gemma-4-31b-it — Google, best quality of Google tier but 8192 output ceiling
+                // Nemotron Super (NVIDIA NIM key): 12B active, 1M ctx
                 try {
-                  await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, 30_000, 60_000, sb);
+                  await callNvidiaStream('nvidia/nemotron-3-super-120b-a12b', body, ctrl, enc, 25_000, 50_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by gemma-4-31b-it (tier 4)');
+                  console.log('[proxy] served by NIM/Nemotron-Super (tier 4)');
                 } catch (e) {
                   emitNextTier(5, (e as Error).message);
                 }
                 break;
               }
-              case 5:
+              case 5: {
+                // Nemotron Super (OpenRouter key): same model, separate OR quota pool
+                try {
+                  await callOpenRouterStream('nvidia/nemotron-3-super-120b-a12b:free', body, ctrl, enc, 35_000, 55_000, sb);
+                  streamed = true;
+                  console.log('[proxy] served by OR/Nemotron-Super (tier 5)');
+                } catch (e) {
+                  emitNextTier(6, (e as Error).message);
+                }
+                break;
+              }
+              case 6: {
+                // Gemma 4 31B (OpenRouter key): separate OR quota, 256K ctx
+                try {
+                  await callOpenRouterStream('google/gemma-4-31b-it:free', body, ctrl, enc, 15_000, 35_000, sb);
+                  streamed = true;
+                  console.log('[proxy] served by OR/Gemma-4-31B (tier 6)');
+                } catch (e) {
+                  emitNextTier(7, (e as Error).message);
+                }
+                break;
+              }
+              case 7: {
+                // Gemma 4 31B (Google direct key): dedicated Google API keys
+                try {
+                  await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, 30_000, 60_000, sb);
+                  streamed = true;
+                  console.log('[proxy] served by Google/Gemma-4-31B (tier 7)');
+                } catch (e) {
+                  emitNextTier(8, (e as Error).message);
+                }
+                break;
+              }
+              case 8:
               default: {
-                // gemini-3.1-flash-lite — Google, fast, 8192 ceiling, last resort
+                // Flash-lite (Google direct key): fastest, 1M ctx, last resort
                 try {
                   await callGeminiStream('gemini-3.1-flash-lite', body, ctrl, enc, 8_000, 18_000, sb);
                   streamed = true;
-                  console.warn('[proxy] served by gemini-3.1-flash-lite (tier 5 — emergency)');
+                  console.warn('[proxy] served by Google/Flash-lite (tier 8 — emergency)');
                 } catch (e) {
                   const msg = (e as Error).message;
-                  console.error('[proxy] ALL tiers failed — tier 5 error:', msg);
+                  console.error('[proxy] ALL tiers failed — tier 8 error:', msg);
                   ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ error: `All AI backends failed (started at tier ${startTier}): ${msg}` })}\n\n`));
                 }
                 break;
@@ -1562,31 +1592,49 @@ Deno.serve(async (req: Request) => {
       });
 
     } else {
-      // ── Non-streaming chat: NVIDIA first (32K ceiling), Google as fallback ──
+      // ── Non-streaming chat: 8-tier fallback matching streaming order ──────────
 
-      // 1st — NVIDIA NIM Nemotron 550B (32K output, per-key timeout built-in)
-      try { text = await callNvidia(body, 50_000, 80_000); }
-      catch (e) { errs.push(`nvidia: ${(e as Error).message}`); }
+      // 1 — Cohere North Mini Code (OR)
+      try { text = await callOpenRouter('cohere/north-mini-code:free', body, 10_000, 20_000); }
+      catch (e) { errs.push(`north-mini: ${(e as Error).message}`); }
 
-      // 2nd — OpenRouter → nvidia/nemotron-3-ultra-550b-a55b:free (OR relay, no cap)
+      // 2 — Llama 4 Maverick (NVIDIA NIM key, 1M ctx)
       if (!text) {
-        try { text = await callOpenRouter('nvidia/nemotron-3-ultra-550b-a55b:free', body, 45_000, 65_000); }
-        catch (e) { errs.push(`openrouter-nvidia-ultra: ${(e as Error).message}`); }
+        try { text = await callNvidia('meta-llama/llama-4-maverick-17b-128e-instruct', body, 20_000, 40_000); }
+        catch (e) { errs.push(`nim-llama4: ${(e as Error).message}`); }
       }
 
-      // 3rd — OpenRouter → nvidia/nemotron-3-super-120b-a12b:free (smaller, faster)
+      // 3 — DeepSeek V4 Flash (NVIDIA NIM key, 1M ctx)
+      if (!text) {
+        try { text = await callNvidia('deepseek-ai/deepseek-v4-flash', body, 20_000, 40_000); }
+        catch (e) { errs.push(`nim-deepseek: ${(e as Error).message}`); }
+      }
+
+      // 4 — Nemotron Super (NVIDIA NIM key, 1M ctx)
+      if (!text) {
+        try { text = await callNvidia('nvidia/nemotron-3-super-120b-a12b', body, 25_000, 50_000); }
+        catch (e) { errs.push(`nim-nemotron-super: ${(e as Error).message}`); }
+      }
+
+      // 5 — Nemotron Super (OpenRouter key, separate quota)
       if (!text) {
         try { text = await callOpenRouter('nvidia/nemotron-3-super-120b-a12b:free', body, 30_000, 50_000); }
-        catch (e) { errs.push(`openrouter-nvidia-super: ${(e as Error).message}`); }
+        catch (e) { errs.push(`or-nemotron-super: ${(e as Error).message}`); }
       }
 
-      // 4th — gemma-4-31b-it (Google, best Google quality, 8192 output ceiling)
+      // 6 — Gemma 4 31B (OpenRouter key)
+      if (!text) {
+        try { text = await callOpenRouter('google/gemma-4-31b-it:free', body, 15_000, 35_000); }
+        catch (e) { errs.push(`or-gemma: ${(e as Error).message}`); }
+      }
+
+      // 7 — Gemma 4 31B (Google direct key)
       if (!text) {
         try { text = await callGoogle('gemma-4-31b-it', body, 25_000, 50_000); }
-        catch (e) { errs.push(`gemma-31b: ${(e as Error).message}`); }
+        catch (e) { errs.push(`google-gemma: ${(e as Error).message}`); }
       }
 
-      // 5th — gemini-3.1-flash-lite (Google, fast, last resort)
+      // 8 — Flash-lite (Google direct, last resort)
       if (!text) {
         try { text = await callGoogle('gemini-3.1-flash-lite', body, 8_000, 18_000); }
         catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
