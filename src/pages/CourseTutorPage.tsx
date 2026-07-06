@@ -604,6 +604,11 @@ function pickVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null 
   return good ?? voices.find(v => v.lang.startsWith('en')) ?? voices[0];
 }
 
+// Firefox's speech-dispatcher pipeline on Linux needs a longer gap between
+// utterances — 50 ms causes audio choking.  Chrome/Edge are fine with 50 ms.
+const IS_FIREFOX = typeof navigator !== 'undefined' && /Firefox\//.test(navigator.userAgent);
+const TTS_CHUNK_GAP_MS = IS_FIREFOX ? 250 : 50;
+
 // Split text into sentence-sized chunks (≤200 chars) so Android Chrome
 // doesn't silently cut off long utterances after ~15 seconds
 function chunkText(text: string): string[] {
@@ -980,6 +985,12 @@ export default function CourseTutorPage() {
   const [topicsByCourse, setTopicsByCourse] = useState<Record<string, CourseTopic[]>>({});
   const [topicsLoading,  setTopicsLoading]  = useState<Record<string, boolean>>({});
 
+  // Tracks which courseId was last initialized by a direct selectTopic call
+  // (either user sidebar click or auto-resume).  The urlCourseId useEffect
+  // skips re-running selectTopic when this matches, preventing double-fire
+  // when switching courses causes a URL change.
+  const initializedCourseRef = useRef<string | null>(null);
+
   // Active selection
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
   const [activeTopic,    setActiveTopic]    = useState<CourseTopic | null>(null);
@@ -1057,14 +1068,15 @@ export default function CourseTutorPage() {
         setTtsIndex(null); setTtsPaused(false); ttsActiveRef.current = false; return;
       }
       const utt = new SpeechSynthesisUtterance(ttsChunksRef.current[ttsChunkIdxRef.current]);
+      utt.lang  = 'en-US';
       utt.rate  = 0.92;
       utt.pitch = 1.0;
       if (voice) utt.voice = voice;
       utt.onend = () => {
         if (!ttsActiveRef.current) return;
         ttsChunkIdxRef.current += 1;
-        // 50 ms gap — prevents Firefox audio pipeline from choking between chunks
-        setTimeout(speakNext, 50);
+        // Gap prevents Firefox/Linux speech-dispatcher from choking between chunks
+        setTimeout(speakNext, TTS_CHUNK_GAP_MS);
       };
       utt.onerror = (e) => {
         if (e.error === 'interrupted' || e.error === 'canceled') return;
@@ -1164,6 +1176,10 @@ export default function CourseTutorPage() {
     if (!urlCourseId || !courses.length) return;
     const course = courses.find(c => c.id === urlCourseId);
     if (!course) return;
+    // Skip if selectTopic was already called for this course (e.g. sidebar click
+    // that triggered a navigate → urlCourseId change).  Without this guard the
+    // effect would call selectTopic a second time, resetting the conversation.
+    if (initializedCourseRef.current === urlCourseId) return;
     setExpandedCourse(urlCourseId);
     // Load topics for this course, then resume last topic or fall back to first
     if (!topicsByCourse[urlCourseId]) {
@@ -1393,8 +1409,11 @@ export default function CourseTutorPage() {
     setError(null);
     setStarted(false);
     setSidebarOpen(false);
-    // Keep the URL in sync so refresh lands on the correct course
-    navigate(`/course/${cid}`, { replace: true });
+    // Keep the URL in sync so refresh lands on the correct course.
+    // Mark this course as initialized so the urlCourseId useEffect skips
+    // its own selectTopic call (prevents double-fire when switching courses).
+    initializedCourseRef.current = cid;
+    navigate(`/course/${cid}/tutor`, { replace: true });
     // Persist course + topic for resume on next visit
     if (user) localStorage.setItem(`lastCourseTopic_${user.id}`, JSON.stringify({ courseId: cid, topicId: topic.id }));
     // Reset all mode UIs
