@@ -506,8 +506,10 @@ function pickVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null 
   return good ?? voices.find(v => v.lang.startsWith('en')) ?? voices[0];
 }
 
-// Split text into sentence-sized chunks (≤200 chars) so Android Chrome
-// doesn't silently cut off long utterances after ~15 seconds
+// Firefox's speech-dispatcher pipeline on Linux needs a longer gap between
+// utterances — 50 ms causes audio choking.  Chrome/Edge are fine with 50 ms.
+const IS_FIREFOX = typeof navigator !== 'undefined' && /Firefox\//.test(navigator.userAgent);
+const TTS_CHUNK_GAP_MS = IS_FIREFOX ? 250 : 50;
 function chunkText(text: string): string[] {
   const sentences = text.match(/[^.!?\n]+[.!?\n]+|[^.!?\n]+$/g) ?? [text];
   const chunks: string[] = [];
@@ -980,14 +982,15 @@ export default function TutorPage() {
         setTtsIndex(null); setTtsPaused(false); ttsActiveRef.current = false; return;
       }
       const utt = new SpeechSynthesisUtterance(ttsChunksRef.current[ttsChunkIdxRef.current]);
+      utt.lang  = 'en-US';
       utt.rate  = 0.92;
       utt.pitch = 1.0;
       if (voice) utt.voice = voice;
       utt.onend = () => {
         if (!ttsActiveRef.current) return;
         ttsChunkIdxRef.current += 1;
-        // 50 ms gap — prevents Firefox audio pipeline from choking between chunks
-        setTimeout(speakNext, 50);
+        // Gap prevents Firefox/Linux speech-dispatcher from choking between chunks
+        setTimeout(speakNext, TTS_CHUNK_GAP_MS);
       };
       utt.onerror = (e) => {
         if (e.error === 'interrupted' || e.error === 'canceled') return;
