@@ -1283,7 +1283,7 @@ export default function CourseTutorPage() {
     setLoading(true);
     const course = courses.find(c => c.id === activeCourseId);
     const intro =
-      mode === 'learn'    ? `Give the topic orientation for "${activeTopic.name}" in ${course?.code ?? 'this course'}. Use this exact structure:\n1. One sentence introducing what this topic covers and why it matters.\n2. A bullet list under the heading "Blocks we will cover in this topic (each taught to full depth with its own Logic Check):" — list every block in the order you will teach them. Each bullet is one block name only.\n3. One sentence about what the student will be capable of once all blocks are complete.\n4. On its own line at the very end — this is MANDATORY and must not be omitted: <!--BLOCK_COMPLETE:[name of the first block in your list]--> with no space after the colon and no trailing text after the closing -->.\nDo NOT begin teaching the first block yet. The student confirms readiness before you start.`
+      mode === 'learn'    ? `Give the topic orientation for "${activeTopic.name}" in ${course?.code ?? 'this course'}. Use this exact structure:\n1. One sentence introducing what this topic covers and why it matters.\n2. A bullet list under the heading "Blocks we will cover in this topic (each taught to full depth with its own Logic Check):" — list every block in the order you will teach them. Each bullet is one block name only.\n   BLOCK-LIST DECOMPOSITION RULE — non-negotiable: if this topic contains a named pipeline, sequence, or cycle, list EACH STAGE as its own separate bullet — do NOT list the pipeline name as a single bullet. The pipeline name is not a block; its stages are. EXAMPLE: if the topic contains "The Compilation Pipeline", your bullets must be "Preprocessing", "Compilation", "Assembly", "Linking" — NOT a single bullet "The Compilation Pipeline". Same rule for any named multi-step mechanism: "The Fetch-Decode-Execute Cycle" → bullets "The Fetch Step", "The Decode Step", "The Execute Step".\n3. One sentence about what the student will be capable of once all blocks are complete.\n4. On its own line at the very end — this is MANDATORY and must not be omitted: <!--BLOCK_COMPLETE:[name of the first block in your list]--> with no space after the colon and no trailing text after the closing -->.\nDo NOT begin teaching the first block yet. The student confirms readiness before you start.`
       : mode === 'lab'    ? `Give me the first lab task for "${activeTopic.name}". Tell me exactly what to do and why.`
       : /* scenario */      `Present a realistic scenario that involves "${activeTopic.name}" in a Nigerian professional context. Start immediately.`;
     try {
@@ -1399,8 +1399,9 @@ export default function CourseTutorPage() {
               teachingReply += '\n\n' + blocks;
             }
           }
-        } catch {
-          // Blocks call failed — continue with teaching prose + Logic Check as-is
+        } catch (blocksErr) {
+          // Blocks call failed — log it so it's visible in the browser console, continue with teaching prose + Logic Check as-is
+          console.warn('[blocks-call] supplementary blocks failed:', (blocksErr as Error).message);
         }
       }
 
