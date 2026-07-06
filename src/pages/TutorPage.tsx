@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import { Menu, X, Send, Square, ChevronRight, ExternalLink, RotateCcw, AlertCircle, RefreshCw, WifiOff } from 'lucide-react';
+import { Menu, X, Send, Square, ChevronRight, ExternalLink, RotateCcw, AlertCircle, RefreshCw, WifiOff , Volume2, Pause, Play } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import TutorTypingIndicator from '@/components/TutorTypingIndicator';
 import { supabase } from '@/integrations/supabase/client';
@@ -362,6 +362,29 @@ function stripAIThinking(raw: string): string {
   const MARKER = '[RESPONSE_START]';
   let text = raw;
   let usedMarker = false;
+function stripForTTS(raw: string): string {
+  return raw
+    .replace(/<!--BLOCK_COMPLETE:[^>]*-->/g, '')
+    .replace(/<!--ALL_BLOCKS_COMPLETE-->/g, '')
+    .replace(/\[RESPONSE_START\]/g, '')
+    .replace(/\$\$[\s\S]*?\$\$/g, m => m.slice(2, -2))
+    .replace(/\$([^$\n]+)\$/g, '$1')
+    .replace(/```[\w]*\n?([\s\S]*?)```/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*{3}([^*]+)\*{3}/g, '$1')
+    .replace(/\*{2}([^*]+)\*{2}/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/^[-*_]{3,}\s*$/gm, '')
+    .replace(/^>\s+/gm, '')
+    .replace(/^[\s]*[-*+]\s+/gm, '')
+    .replace(/^[\s]*\d+\.\s+/gm, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 
   // Layer 1: explicit delimiter
   const markerIdx = text.indexOf(MARKER);
@@ -859,6 +882,32 @@ export default function TutorPage() {
   const streamDispRef  = useRef<string>('');
   const streamDoneRef  = useRef<boolean>(false);
   const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // ── TTS state ──────────────────────────────────────────────────────────────
+  const [ttsIndex,  setTtsIndex]  = useState<number | null>(null);
+  const [ttsPaused, setTtsPaused] = useState(false);
+
+  const toggleTTS = useCallback((text: string, index: number) => {
+    const synth = window.speechSynthesis;
+    if (ttsIndex === index) {
+      if (ttsPaused) { synth.resume(); setTtsPaused(false); }
+      else           { synth.pause();  setTtsPaused(true);  }
+      return;
+    }
+    synth.cancel();
+    const utt = new SpeechSynthesisUtterance(stripForTTS(text));
+    utt.rate  = 0.92;
+    utt.pitch = 1;
+    utt.onend   = () => { setTtsIndex(null); setTtsPaused(false); };
+    utt.onerror = () => { setTtsIndex(null); setTtsPaused(false); };
+    setTtsIndex(index); setTtsPaused(false);
+    synth.speak(utt);
+  }, [ttsIndex, ttsPaused]);
+
+  useEffect(() => () => { window.speechSynthesis?.cancel(); }, []);
+  useEffect(() => {
+    if (loading) { window.speechSynthesis?.cancel(); setTtsIndex(null); setTtsPaused(false); }
+  }, [loading]);
+
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastSentTextRef    = useRef<string>('');
   const streamingBubbleRef = useRef<HTMLDivElement>(null);
@@ -1610,6 +1659,18 @@ Then immediately begin teaching the first skill in full to the nine-point Teachi
                       {m.role === 'assistant' ? (
                         <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
                           <SafeMarkdown content={stripAIThinking(m.content)} />
+                          <button
+                            onClick={() => toggleTTS(m.content, i)}
+                            title={ttsIndex === i && !ttsPaused ? 'Pause' : ttsIndex === i && ttsPaused ? 'Resume' : 'Read aloud'}
+                            className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground/50 hover:text-primary transition-colors select-none"
+                          >
+                            {ttsIndex === i && !ttsPaused
+                              ? <><Pause  className="w-3 h-3" /><span>Pause</span></>
+                              : ttsIndex === i && ttsPaused
+                              ? <><Play   className="w-3 h-3" /><span>Resume</span></>
+                              : <><Volume2 className="w-3 h-3" /><span>Read aloud</span></>
+                            }
+                          </button>
                         </div>
                       ) : (
                         <div className="min-w-0 max-w-[85%] tutor-bubble-user">
