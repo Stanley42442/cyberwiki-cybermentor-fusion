@@ -7,6 +7,7 @@
 @layer base {
   /* ── Dark mode (default) — UNIPORT CyberWiki: navy + gold + cybersecurity palette ── */
   :root {
+    color-scheme: dark;
     --background: 220 65% 6%;
     --foreground: 214 28% 88%;
     --card: 220 58% 9%;
@@ -65,6 +66,7 @@
 
   /* ── Light mode — triggered by .light class on <html> ── */
   html.light {
+    color-scheme: light;
     --background: 210 30% 97%;
     --foreground: 217 55% 10%;
     --card: 210 30% 94%;
