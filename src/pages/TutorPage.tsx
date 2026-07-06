@@ -206,7 +206,7 @@ async function callAI(
     model: 'gemma-4-31b-it',
     system_instruction: { parts: [{ text: systemPrompt }] },
     contents,
-    generationConfig: { maxOutputTokens: 16384, temperature: 0.9, topP: 0.95 },
+    generationConfig: { maxOutputTokens: 32768, temperature: 0.4, topP: 0.95 },
   };
   if (task === 'system') body.task = 'system';
   const doFetch = (bearer: string) => fetch(PROXY, {
@@ -291,7 +291,7 @@ async function callAIStream(
     model: 'gemma-4-31b-it',
     system_instruction: { parts: [{ text: systemPrompt }] },
     contents,
-    generationConfig: { maxOutputTokens: 16384, temperature: 0.9, topP: 0.95 },
+    generationConfig: { maxOutputTokens: 32768, temperature: 0.4, topP: 0.95 },
   });
   const doFetch = (bearer: string) => fetch(PROXY, {
     method: 'POST',
@@ -1078,7 +1078,17 @@ export default function TutorPage() {
     try {
       const sys = buildPrompt(career, level, topic, weakAreas, mode, courseContext, profileContext);
       const intro = mode === 'learn'
-        ? `Introduce "${topic.title}" to a ${['', 'beginner', 'intermediate', 'advanced', 'expert'][level]} ${career?.title ?? 'cybersecurity'} student. Start with the big picture then dive in.`
+        ? `Give a rich professional introduction to "${topic.title}" for a ${['', 'beginner', 'intermediate', 'advanced', 'expert'][level]} ${career?.title ?? 'cybersecurity'} student. Use this exact structure:
+
+## [Topic Title] — [Career Path]
+
+Open with a 2–3 sentence paragraph that explains what this topic is about, why it matters to someone building a real career as a ${career?.title ?? 'cybersecurity professional'} in Nigeria, and what professional capability it builds. Naturally weave in 2–4 key technical terms as inline Markdown hyperlinks: [term](term). Do not explain these terms yet — you are about to teach them. Write as a senior practitioner speaking to a junior, not as a textbook.
+
+Write one sentence that tells the student what they will be able to DO professionally — on the job, in a client engagement, in an interview — once this topic is fully covered.
+
+Then write: "Let us begin."
+
+Then immediately begin teaching the first skill in full to the nine-point Teaching Standard. Do not list all skills upfront — teach one, then the next, as the conversation progresses.`
         : mode === 'lab' ? `Give me the first lab task for "${topic.title}". Tell me exactly what command to run and why.`
         : `Present a realistic client scenario for "${topic.title}" relevant to ${career?.title ?? 'a cybersecurity professional'}.`;
       // callAI (non-streaming) — full 4-tier chat fallback chain (gemma → flash-lite →
