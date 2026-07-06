@@ -553,24 +553,55 @@ function stripForTTS(raw: string): string {
     .trim();
 }
 
-// Pick the best available voice: prefer Google voices, then Apple, then anything not eSpeak
-function pickVoice(): SpeechSynthesisVoice | null {
-  const voices = window.speechSynthesis.getVoices();
+// ── Voice loading ─────────────────────────────────────────────────
+// getVoices() is synchronous in Chrome but returns [] on first call in
+// Firefox until the voiceschanged event fires.  We resolve a promise once
+// voices are available (3 s timeout fallback so the button never hangs).
+function loadVoices(): Promise<SpeechSynthesisVoice[]> {
+  return new Promise(resolve => {
+    const immediate = window.speechSynthesis.getVoices();
+    if (immediate.length) { resolve(immediate); return; }
+    const onChanged = () => {
+      const v = window.speechSynthesis.getVoices();
+      if (v.length) {
+        window.speechSynthesis.removeEventListener('voiceschanged', onChanged);
+        resolve(v);
+      }
+    };
+    window.speechSynthesis.addEventListener('voiceschanged', onChanged);
+    setTimeout(() => {
+      window.speechSynthesis.removeEventListener('voiceschanged', onChanged);
+      resolve(window.speechSynthesis.getVoices());
+    }, 3000);
+  });
+}
+
+// Pick the best available voice from a pre-loaded list.
+// Priority: Google neural → Microsoft Online → Apple → any non-robotic English
+function pickVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
   if (!voices.length) return null;
   const preferred = [
     'Google UK English Female',
     'Google US English',
     'Google UK English Male',
+    'Microsoft Libby Online (Natural) - English (United Kingdom)',
+    'Microsoft Jenny Online (Natural) - English (United States)',
+    'Microsoft Zira - English (United States)',
     'Samantha',
     'Karen',
     'Daniel',
+    'Moira',
   ];
   for (const name of preferred) {
     const v = voices.find(v => v.name === name);
     if (v) return v;
   }
-  const notEspeak = voices.find(v => !/espeak|eSpeak/i.test(v.name) && v.lang.startsWith('en'));
-  return notEspeak ?? voices[0];
+  // Exclude robotic Linux backends: eSpeak, MBROLA, Festival
+  const good = voices.find(
+    v => !/espeak|eSpeak|mbrola|MBROLA|festival|Festival/i.test(v.name)
+      && v.lang.startsWith('en')
+  );
+  return good ?? voices.find(v => v.lang.startsWith('en')) ?? voices[0];
 }
 
 // Split text into sentence-sized chunks (≤200 chars) so Android Chrome
@@ -1007,11 +1038,18 @@ export default function CourseTutorPage() {
   const ttsPausedRef    = useRef<boolean>(false);
   const ttsActiveRef    = useRef<boolean>(false);
 
-  const speakChunks = useCallback((chunks: string[], startAt: number, index: number) => {
+  // speakChunks receives an already-loaded voices array so pickVoice never
+  // runs against an empty list (Firefox async voices fix).
+  const speakChunks = useCallback((
+    chunks: string[], startAt: number, index: number,
+    voices: SpeechSynthesisVoice[],
+  ) => {
     const synth = window.speechSynthesis;
     ttsChunksRef.current   = chunks;
     ttsChunkIdxRef.current = startAt;
     ttsActiveRef.current   = true;
+
+    const voice = pickVoice(voices);
 
     const speakNext = () => {
       if (!ttsActiveRef.current) return;
@@ -1020,13 +1058,13 @@ export default function CourseTutorPage() {
       }
       const utt = new SpeechSynthesisUtterance(ttsChunksRef.current[ttsChunkIdxRef.current]);
       utt.rate  = 0.92;
-      utt.pitch = 1.05;
-      const voice = pickVoice();
+      utt.pitch = 1.0;
       if (voice) utt.voice = voice;
       utt.onend = () => {
         if (!ttsActiveRef.current) return;
         ttsChunkIdxRef.current += 1;
-        speakNext();
+        // 50 ms gap — prevents Firefox audio pipeline from choking between chunks
+        setTimeout(speakNext, 50);
       };
       utt.onerror = (e) => {
         if (e.error === 'interrupted' || e.error === 'canceled') return;
@@ -1039,16 +1077,23 @@ export default function CourseTutorPage() {
     speakNext();
   }, []);
 
+  // voices are stored in a ref so speakChunks (resume path) can reuse them
+  const ttsVoicesRef = useRef<SpeechSynthesisVoice[]>([]);
+
   const toggleTTS = useCallback((text: string, index: number) => {
     const synth = window.speechSynthesis;
 
     if (ttsIndex === index) {
       if (ttsPaused) {
+        // Resume: re-speak from saved chunk position (Linux/Firefox pause is broken)
         ttsPausedRef.current = false;
         setTtsPaused(false);
         synth.cancel();
-        speakChunks(ttsChunksRef.current, ttsChunkIdxRef.current, index);
+        setTimeout(() => speakChunks(
+          ttsChunksRef.current, ttsChunkIdxRef.current, index, ttsVoicesRef.current
+        ), 80);
       } else {
+        // Pause: cancel and remember position
         ttsPausedRef.current = true;
         setTtsPaused(true);
         ttsActiveRef.current = false;
@@ -1057,10 +1102,15 @@ export default function CourseTutorPage() {
       return;
     }
 
+    // New message — stop anything playing, start fresh
     ttsActiveRef.current = false;
     synth.cancel();
     const chunks = chunkText(stripForTTS(text));
-    setTimeout(() => speakChunks(chunks, 0, index), 120);
+    // Load voices (async-safe for Firefox) then start speaking
+    loadVoices().then(voices => {
+      ttsVoicesRef.current = voices;
+      setTimeout(() => speakChunks(chunks, 0, index, voices), 120);
+    });
   }, [ttsIndex, ttsPaused, speakChunks]);
 
   // Cancel TTS on unmount
@@ -1343,7 +1393,9 @@ export default function CourseTutorPage() {
     setError(null);
     setStarted(false);
     setSidebarOpen(false);
-    // Persist for resume on next visit
+    // Keep the URL in sync so refresh lands on the correct course
+    navigate(`/course/${cid}`, { replace: true });
+    // Persist course + topic for resume on next visit
     if (user) localStorage.setItem(`lastCourseTopic_${user.id}`, JSON.stringify({ courseId: cid, topicId: topic.id }));
     // Reset all mode UIs
     setMode('learn');
@@ -2198,7 +2250,11 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                           <button
                             onClick={() => toggleTTS(m.content, i)}
                             title={ttsIndex === i && !ttsPaused ? 'Pause' : ttsIndex === i && ttsPaused ? 'Resume' : 'Read aloud'}
-                            className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground/50 hover:text-primary transition-colors select-none"
+                            className={`mt-3 inline-flex items-center gap-1.5 px-3 py-1 text-xs rounded-full border transition-all select-none
+                              ${ttsIndex === i
+                                ? 'border-primary/50 bg-primary/10 text-primary'
+                                : 'border-border/50 bg-muted/40 text-muted-foreground hover:border-primary/40 hover:bg-primary/10 hover:text-primary'
+                              }`}
                           >
                             {ttsIndex === i && !ttsPaused
                               ? <><Pause  className="w-3 h-3" /><span>Pause</span></>
