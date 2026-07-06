@@ -1283,7 +1283,28 @@ export default function CourseTutorPage() {
     setLoading(true);
     const course = courses.find(c => c.id === activeCourseId);
     const intro =
-      mode === 'learn'    ? `Give the topic orientation for "${activeTopic.name}" in ${course?.code ?? 'this course'}. Use this exact structure:\n1. One sentence introducing what this topic covers and why it matters.\n2. A bullet list under the heading "Blocks we will cover in this topic (each taught to full depth with its own Logic Check):" — list every block in the order you will teach them. Each bullet is one block name only.\n   BLOCK-LIST PIPELINE RULE — if this topic contains a named pipeline, sequence, or cycle (e.g. "The Compilation Pipeline", "The TCP Handshake", "The Fetch-Decode-Execute Cycle"), list the PIPELINE NAME as one bullet in this list — do NOT expand it into its individual stages. Example: your bullet is "The Compilation Pipeline" — NOT four bullets "Preprocessing", "Compilation", "Assembly", "Linking". Stage-by-stage teaching happens automatically when the student enters that block: a brief pipeline overview is given first, then each stage gets its own full Teaching Standard pass and Logic Check. Exploding stages into the top-level block list skips the pipeline overview block and disorients the student.\n3. One sentence about what the student will be capable of once all blocks are complete.\n4. On its own line at the very end — this is MANDATORY and must not be omitted: <!--BLOCK_COMPLETE:[name of the first block in your list]--> with no space after the colon and no trailing text after the closing -->.\nDo NOT begin teaching the first block yet. The student confirms readiness before you start.`
+      mode === 'learn'    ? `Give the topic orientation for "${activeTopic.name}" in ${course?.code ?? 'this course'}. Produce a rich, well-formatted orientation using this exact structure:
+
+## [Topic Name] — [COURSE CODE]
+
+Open with a 2–3 sentence paragraph that introduces what this topic is about, why it matters to a computer science student, and what mental model it builds. Naturally weave in 2–4 key technical terms as inline hyperlinks using Markdown: [term](term). Do not explain these terms yet — they will be taught in full as blocks.
+
+Then write one connecting sentence that introduces the block list (e.g. "We will build this understanding one concept at a time:").
+
+Then a bullet list under this exact heading:
+**Blocks we will cover in this topic (each taught to full depth with its own Logic Check):**
+
+Each bullet: **Block Name** — one sentence describing exactly what that block teaches and why it matters in context. This description is a teaser, not a definition.
+
+BLOCK-LIST PIPELINE RULE — if this topic contains a named pipeline, sequence, or cycle (e.g. "The Compilation Pipeline", "The TCP Handshake", "The Fetch-Decode-Execute Cycle"), list the PIPELINE NAME as one bullet in this list — do NOT expand it into its individual stages. Example: your bullet is "**The Compilation Pipeline** — how source code passes through four distinct transformation stages before becoming a runnable binary." Stage-by-stage teaching is handled automatically when the student enters that block. Exploding stages into the top-level block list skips the pipeline overview and disorients the student.
+
+After the block list, write one sentence stating what the student will be capable of once all blocks are complete.
+
+Then on its own line at the very end — MANDATORY, must not be omitted:
+<!--BLOCK_COMPLETE:[name of the first block in your list]-->
+(no space after the colon, no trailing text after the closing -->)
+
+Do NOT begin teaching the first block yet. The student confirms readiness before you start.`
       : mode === 'lab'    ? `Give me the first lab task for "${activeTopic.name}". Tell me exactly what to do and why.`
       : /* scenario */      `Present a realistic scenario that involves "${activeTopic.name}" in a Nigerian professional context. Start immediately.`;
     try {
