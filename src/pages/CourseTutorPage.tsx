@@ -457,30 +457,6 @@ function stripAIThinking(raw: string): string {
   const MARKER = '[RESPONSE_START]';
   let text = raw;
   let usedMarker = false;
-// Strip markdown/platform markers so Web Speech API reads clean prose.
-function stripForTTS(raw: string): string {
-  return raw
-    .replace(/<!--BLOCK_COMPLETE:[^>]*-->/g, '')
-    .replace(/<!--ALL_BLOCKS_COMPLETE-->/g, '')
-    .replace(/\[RESPONSE_START\]/g, '')
-    .replace(/\$\$[\s\S]*?\$\$/g, m => m.slice(2, -2))  // block LaTeX $$...$$
-    .replace(/\$([^$\n]+)\$/g, '$1')                       // inline LaTeX $...$
-    .replace(/```[\w]*\n?([\s\S]*?)```/g, '$1')           // fenced code blocks
-    .replace(/`([^`]+)`/g, '$1')                              // inline code
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')             // [text](url) → text
-    .replace(/^#{1,6}\s+/gm, '')                             // headers
-    .replace(/\*{3}([^*]+)\*{3}/g, '$1')                   // ***bold italic***
-    .replace(/\*{2}([^*]+)\*{2}/g, '$1')                   // **bold**
-    .replace(/\*([^*\n]+)\*/g, '$1')                       // *italic*
-    .replace(/^[-*_]{3,}\s*$/gm, '')                         // horizontal rules
-    .replace(/^>\s+/gm, '')                                  // blockquotes
-    .replace(/^[\s]*[-*+]\s+/gm, '')                        // unordered list markers
-    .replace(/^[\s]*\d+\.\s+/gm, '')                      // ordered list markers
-    .replace(/<!--[\s\S]*?-->/g, '')                         // remaining HTML comments
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
 
   // ── Layer 1: explicit delimiter ──────────────────────────────────────────
   const markerIdx = text.indexOf(MARKER);
@@ -552,6 +528,29 @@ function stripForTTS(raw: string): string {
 
   // ── Safety net: never return empty if original had content ────────────────
   return text || raw.trim();
+}
+
+function stripForTTS(raw: string): string {
+  return raw
+    .replace(/<!--BLOCK_COMPLETE:[^>]*-->/g, '')
+    .replace(/<!--ALL_BLOCKS_COMPLETE-->/g, '')
+    .replace(/\[RESPONSE_START\]/g, '')
+    .replace(/\$\$[\s\S]*?\$\$/g, m => m.slice(2, -2))  // block LaTeX $$...$$
+    .replace(/\$([^$\n]+)\$/g, '$1')                       // inline LaTeX $...$
+    .replace(/```[\w]*\n?([\s\S]*?)```/g, '$1')           // fenced code blocks
+    .replace(/`([^`]+)`/g, '$1')                              // inline code
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')             // [text](url) → text
+    .replace(/^#{1,6}\s+/gm, '')                             // headers
+    .replace(/\*{3}([^*]+)\*{3}/g, '$1')                   // ***bold italic***
+    .replace(/\*{2}([^*]+)\*{2}/g, '$1')                   // **bold**
+    .replace(/\*([^*\n]+)\*/g, '$1')                       // *italic*
+    .replace(/^[-*_]{3,}\s*$/gm, '')                         // horizontal rules
+    .replace(/^>\s+/gm, '')                                  // blockquotes
+    .replace(/^[\s]*[-*+]\s+/gm, '')                        // unordered list markers
+    .replace(/^[\s]*\d+\.\s+/gm, '')                      // ordered list markers
+    .replace(/<!--[\s\S]*?-->/g, '')                         // remaining HTML comments
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 function buildPrompt(
