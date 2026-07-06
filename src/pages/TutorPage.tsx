@@ -435,22 +435,61 @@ function stripForTTS(raw: string): string {
     .replace(/<!--BLOCK_COMPLETE:[^>]*-->/g, '')
     .replace(/<!--ALL_BLOCKS_COMPLETE-->/g, '')
     .replace(/\[RESPONSE_START\]/g, '')
-    .replace(/\$\$[\s\S]*?\$\$/g, m => m.slice(2, -2))  // block LaTeX $$...$$
-    .replace(/\$([^$\n]+)\$/g, '$1')                       // inline LaTeX $...$
-    .replace(/```[\w]*\n?([\s\S]*?)```/g, '$1')           // fenced code blocks
-    .replace(/`([^`]+)`/g, '$1')                              // inline code
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')             // [text](url) → text
-    .replace(/^#{1,6}\s+/gm, '')                             // headers
-    .replace(/\*{3}([^*]+)\*{3}/g, '$1')                   // ***bold italic***
-    .replace(/\*{2}([^*]+)\*{2}/g, '$1')                   // **bold**
-    .replace(/\*([^*\n]+)\*/g, '$1')                       // *italic*
-    .replace(/^[-*_]{3,}\s*$/gm, '')                         // horizontal rules
-    .replace(/^>\s+/gm, '')                                  // blockquotes
-    .replace(/^[\s]*[-*+]\s+/gm, '')                        // unordered list markers
-    .replace(/^[\s]*\d+\.\s+/gm, '')                      // ordered list markers
-    .replace(/<!--[\s\S]*?-->/g, '')                         // remaining HTML comments
+    .replace(/\$\$[\s\S]*?\$\$/g, m => m.slice(2, -2))
+    .replace(/\$([^$\n]+)\$/g, '$1')
+    .replace(/```[\w]*\n?([\s\S]*?)```/g, '')              // drop code blocks entirely
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*{3}([^*]+)\*{3}/g, '$1')
+    .replace(/\*{2}([^*]+)\*{2}/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/^[-*_]{3,}\s*$/gm, '')
+    .replace(/^>\s+/gm, '')
+    .replace(/^[\s]*[-*+]\s+/gm, '')
+    .replace(/^[\s]*\d+\.\s+/gm, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+// Pick the best available voice: prefer Google voices, then Apple, then anything not eSpeak
+function pickVoice(): SpeechSynthesisVoice | null {
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return null;
+  const preferred = [
+    'Google UK English Female',
+    'Google US English',
+    'Google UK English Male',
+    'Samantha',        // macOS/iOS
+    'Karen',
+    'Daniel',
+  ];
+  for (const name of preferred) {
+    const v = voices.find(v => v.name === name);
+    if (v) return v;
+  }
+  // Avoid eSpeak/espeak variants on Linux which sound robotic
+  const notEspeak = voices.find(v => !/espeak|eSpeak/i.test(v.name) && v.lang.startsWith('en'));
+  return notEspeak ?? voices[0];
+}
+
+// Split text into sentence-sized chunks (≤200 chars) so Android Chrome
+// doesn't silently cut off long utterances after ~15 seconds
+function chunkText(text: string): string[] {
+  const sentences = text.match(/[^.!?\n]+[.!?\n]+|[^.!?\n]+$/g) ?? [text];
+  const chunks: string[] = [];
+  let current = '';
+  for (const s of sentences) {
+    if ((current + s).length > 200) {
+      if (current.trim()) chunks.push(current.trim());
+      current = s;
+    } else {
+      current += s;
+    }
+  }
+  if (current.trim()) chunks.push(current.trim());
+  return chunks.filter(Boolean);
 }
 
 function buildPrompt(
@@ -885,27 +924,81 @@ export default function TutorPage() {
   // ── TTS state ──────────────────────────────────────────────────────────────
   const [ttsIndex,  setTtsIndex]  = useState<number | null>(null);
   const [ttsPaused, setTtsPaused] = useState(false);
+  const ttsChunksRef    = useRef<string[]>([]);
+  const ttsChunkIdxRef  = useRef<number>(0);
+  const ttsPausedRef    = useRef<boolean>(false);
+  const ttsActiveRef    = useRef<boolean>(false);
+
+  const speakChunks = useCallback((chunks: string[], startAt: number, index: number) => {
+    const synth = window.speechSynthesis;
+    ttsChunksRef.current   = chunks;
+    ttsChunkIdxRef.current = startAt;
+    ttsActiveRef.current   = true;
+
+    const speakNext = () => {
+      if (!ttsActiveRef.current) return;
+      if (ttsChunkIdxRef.current >= ttsChunksRef.current.length) {
+        setTtsIndex(null); setTtsPaused(false); ttsActiveRef.current = false; return;
+      }
+      const utt = new SpeechSynthesisUtterance(ttsChunksRef.current[ttsChunkIdxRef.current]);
+      utt.rate  = 0.92;
+      utt.pitch = 1.05;
+      const voice = pickVoice();
+      if (voice) utt.voice = voice;
+      utt.onend = () => {
+        if (!ttsActiveRef.current) return;
+        ttsChunkIdxRef.current += 1;
+        speakNext();
+      };
+      utt.onerror = (e) => {
+        if (e.error === 'interrupted' || e.error === 'canceled') return;
+        setTtsIndex(null); setTtsPaused(false); ttsActiveRef.current = false;
+      };
+      synth.speak(utt);
+    };
+
+    setTtsIndex(index); setTtsPaused(false);
+    speakNext();
+  }, []);
 
   const toggleTTS = useCallback((text: string, index: number) => {
     const synth = window.speechSynthesis;
+
     if (ttsIndex === index) {
-      if (ttsPaused) { synth.resume(); setTtsPaused(false); }
-      else           { synth.pause();  setTtsPaused(true);  }
+      if (ttsPaused) {
+        // Resume: re-speak from the current chunk (Linux pause is broken)
+        ttsPausedRef.current = false;
+        setTtsPaused(false);
+        synth.cancel();
+        speakChunks(ttsChunksRef.current, ttsChunkIdxRef.current, index);
+      } else {
+        // Pause: cancel speech, remember position
+        ttsPausedRef.current = true;
+        setTtsPaused(true);
+        ttsActiveRef.current = false;
+        synth.cancel();
+      }
       return;
     }
-    synth.cancel();
-    const utt = new SpeechSynthesisUtterance(stripForTTS(text));
-    utt.rate  = 0.92;
-    utt.pitch = 1;
-    utt.onend   = () => { setTtsIndex(null); setTtsPaused(false); };
-    utt.onerror = () => { setTtsIndex(null); setTtsPaused(false); };
-    setTtsIndex(index); setTtsPaused(false);
-    synth.speak(utt);
-  }, [ttsIndex, ttsPaused]);
 
-  useEffect(() => () => { window.speechSynthesis?.cancel(); }, []);
+    // New message — stop anything playing, start fresh
+    ttsActiveRef.current = false;
+    synth.cancel();
+    const chunks = chunkText(stripForTTS(text));
+    // Small delay so cancel() has time to flush on Linux Chromium
+    setTimeout(() => speakChunks(chunks, 0, index), 120);
+  }, [ttsIndex, ttsPaused, speakChunks]);
+
+  useEffect(() => () => {
+    ttsActiveRef.current = false;
+    window.speechSynthesis?.cancel();
+  }, []);
   useEffect(() => {
-    if (loading) { window.speechSynthesis?.cancel(); setTtsIndex(null); setTtsPaused(false); }
+    if (loading) {
+      ttsActiveRef.current = false;
+      window.speechSynthesis?.cancel();
+      setTtsIndex(null); setTtsPaused(false);
+    }
   }, [loading]);
 
   const abortControllerRef = useRef<AbortController | null>(null);
