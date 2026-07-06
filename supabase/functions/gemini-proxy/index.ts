@@ -349,6 +349,7 @@ async function callGoogle(
   body.generationConfig = generationConfig;
   const errs: string[] = [];
   const deadline = Date.now() + overallDeadlineMs;
+  let consecutiveServerErrors = 0;
   for (const key of keys) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
@@ -367,8 +368,14 @@ async function callGoogle(
         const errText = await r.text();
         console.warn(`[proxy] ${modelId} HTTP ${r.status} on key …${key.slice(-4)}, trying next key`);
         errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
+        if (r.status >= 500) consecutiveServerErrors++; else consecutiveServerErrors = 0;
+        if (consecutiveServerErrors >= 2) {
+          errs.push(`(bailed after ${consecutiveServerErrors} consecutive ${r.status}s — server-side issue, not key-specific)`);
+          break;
+        }
         continue;
       }
+      consecutiveServerErrors = 0;
       const d = await r.json();
       const parts = d.candidates?.[0]?.content?.parts;
       if (!parts?.length) {
@@ -907,12 +914,13 @@ async function callGeminiStream(
         console.warn(`[proxy] ${modelId} HTTP ${r.status} on key …${key.slice(-4)}, trying next key`);
         errs.push(`…${key.slice(-4)}: HTTP ${r.status} ${errText.slice(0, 150)}`);
         consecutiveServerErrors++;
-        // HTTP 503 = Google server overloaded — ALL keys will get the same response
-        // because this is a server-side condition, not a per-key issue. Retrying
-        // keys 2-6 just wastes 40+ more seconds before the inevitable failure.
-        // Bail out to the next model after 2 consecutive 503s.
-        if (r.status === 503 && consecutiveServerErrors >= 2) {
-          errs.push(`(bailed after ${consecutiveServerErrors} consecutive 503s — server-side issue, not key-specific)`);
+        // HTTP 500/503 = Google server-side error — ALL keys will get the same
+        // response because this is a server-side condition, not a per-key issue.
+        // Retrying keys 2-6 just wastes 40+ more seconds before the inevitable
+        // failure (confirmed by logs: HTTP 500 on …jFrQ then …rpbE same session).
+        // Bail out to the next model after 2 consecutive 5xx errors.
+        if (r.status >= 500 && consecutiveServerErrors >= 2) {
+          errs.push(`(bailed after ${consecutiveServerErrors} consecutive ${r.status}s — server-side issue, not key-specific)`);
           break;
         }
         continue;

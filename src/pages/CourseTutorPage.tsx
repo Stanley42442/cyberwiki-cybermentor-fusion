@@ -219,7 +219,7 @@ async function callAI(
     model             : 'gemma-4-31b-it',
     system_instruction: { parts: [{ text: sys }] },
     contents          : safe.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-    generationConfig  : { maxOutputTokens: 16384, temperature: 0.7, topP: 0.95 },
+    generationConfig  : { maxOutputTokens: 32768, temperature: 0.4, topP: 0.95 },
   };
   if (task === 'system') body.task = 'system';
   const doFetch = (bearer: string) => fetch(PROXY, {
@@ -260,7 +260,7 @@ async function callAIStream(
     model             : 'gemma-4-31b-it',
     system_instruction: { parts: [{ text: sys }] },
     contents          : safe.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-    generationConfig  : { maxOutputTokens: 16384, temperature: 0.7, topP: 0.95 },
+    generationConfig  : { maxOutputTokens: 32768, temperature: 0.4, topP: 0.95 },
   });
   const doFetch = (bearer: string) => fetch(PROXY, {
     method : 'POST',
@@ -745,7 +745,72 @@ PACING RULES — non-negotiable:
   · If all blocks are now complete and there is no next block, append <!--ALL_BLOCKS_COMPLETE--> instead.
 - Do NOT advance to the next block on your own — wait for the student to click the confirmation button.
 - A summary is NOT the same as teaching. Even if the student is tired, finish the block first, then stop.
-- Only after ALL_BLOCKS_COMPLETE, tell the student to type "quiz me".`,
+- Only after ALL_BLOCKS_COMPLETE, tell the student to type "quiz me".
+
+FEW-SHOT EXAMPLES — study these. They show exactly what correct output looks like. Reproduce this pattern every time.
+
+══ EXAMPLE 1: Pipeline block taught correctly (one stage only) ══
+Student clicks: "Ready for Preprocessing"
+
+CORRECT RESPONSE:
+[RESPONSE_START]
+## Preprocessing
+
+**Preprocessing** is the first stage of the compilation pipeline. It is a purely textual transformation — the preprocessor never sees grammar or types; it manipulates raw text before any language analysis begins.
+
+### What the Preprocessor Does
+The C preprocessor handles three categories of directive:
+- **Macro expansion** — replaces every occurrence of a defined token with its substitution text. Example: \`#define BUFFER_SIZE 1024\` causes every later \`BUFFER_SIZE\` in the source to be replaced with the literal \`1024\` before the compiler sees the file.
+- **File inclusion** — \`#include <stdio.h>\` copies the entire contents of \`stdio.h\` into the translation unit at that point. On a typical Linux system, \`/usr/include/stdio.h\` is ~800 lines; the preprocessor pastes all 800 lines in-place.
+- **Conditional compilation** — \`#ifdef DEBUG … #endif\` blocks are either retained or deleted entirely based on whether the guard symbol is defined.
+
+### Worked Example with Real Values
+Given this source fragment:
+\`\`\`c
+#define MAX 5
+int arr[MAX];
+\`\`\`
+After preprocessing, the compiler receives:
+\`\`\`c
+int arr[5];
+\`\`\`
+The symbol \`MAX\` no longer exists in the preprocessed output — the preprocessor replaced it with \`5\` and discarded the \`#define\` line entirely.
+
+### Why It Exists
+Without preprocessing, every source file would need literal constants scattered throughout it. A change to \`BUFFER_SIZE\` would require editing every single occurrence manually. Preprocessing centralises these decisions and enables platform-specific builds via conditional guards — the same source compiles differently on Windows vs Linux by toggling a single \`#define\`.
+
+Logic Check:
+A developer writes \`#include "config.h"\` at the top of their source file. At which specific stage of the compilation pipeline does the contents of \`config.h\` get inserted into the source, and what mechanism performs that insertion?
+
+WRONG RESPONSE (block-decomposition failure — never do this):
+[RESPONSE_START]
+## The Compilation Pipeline
+
+The compilation pipeline has four stages:
+1. **Preprocessing** — handles #include and #define directives
+2. **Compilation** — converts source to assembly
+3. **Assembly** — produces object code
+4. **Linking** — combines object files into an executable
+
+Logic Check:
+Which stage handles #include directives?
+
+══ EXAMPLE 2: Logic Check evaluation ══
+Student answers: "the linker resolves it"
+
+CORRECT RESPONSE:
+[RESPONSE_START]
+That's not quite right — the **linker** resolves *symbol references* between object files, not source-level file inclusion.
+
+The stage responsible for inserting \`config.h\` is the **preprocessor** — the very first stage. The mechanism is textual inclusion: the preprocessor reads the directive \`#include "config.h"\`, locates the file on disk, and copies its entire contents into the translation unit at that exact line. This happens before the compiler ever sees the code.
+
+💡 Hint:
+Think about which stage runs before the compiler and works on raw text rather than language constructs.
+
+Logic Check:
+A developer writes \`#include "config.h"\` at the top of their source file. At which specific stage of the compilation pipeline does the contents of \`config.h\` get inserted into the source, and what mechanism performs that insertion?
+
+══ END FEW-SHOT EXAMPLES ══`,
     quiz:
       `QUIZ MODE: Generate exactly 10 MCQs on "${topicName}" in UNIPORT exam style. Return ONLY a raw JSON array — no markdown fences, no preamble: [{"q":"...","opts":["A","B","C","D"],"a":0}] where "a" is the 0-based index of the correct answer.`,
     exam:
