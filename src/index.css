@@ -757,3 +757,57 @@ html.light .md-h-chapter {
   }
 }
 
+
+/* ── Primary colour: sRGB-locked overrides ───────────────────────────────────
+   hsl(var(--primary)) is interpreted in the browser's active colour space.
+   On P3-capable displays Chrome and Brave render it in P3, shifting the
+   220° blue ~45° toward violet.  Hex literals are ALWAYS treated as sRGB
+   regardless of display profile — so we override every primary-colour class
+   with the exact sRGB equivalent of hsl(220 92% 58%) = #3173f6.
+   color-mix(in srgb, ...) keeps opacity variants in sRGB too.
+   These rules have the same specificity as Tailwind's but sit later in the
+   sheet, so they win without needing !important.                             */
+
+:root {
+  --p: #3173f6;   /* sRGB equivalent of hsl(220 92% 58%) */
+}
+
+/* ── Solid fills ── */
+.bg-primary,
+.hover\:bg-primary:hover         { background-color: var(--p); }
+
+/* ── Text ── */
+.text-primary,
+.hover\:text-primary:hover        { color: var(--p); }
+.text-primary\/30                 { color: color-mix(in srgb, var(--p) 30%, transparent); }
+.text-primary\/60                 { color: color-mix(in srgb, var(--p) 60%, transparent); }
+.text-primary\/70                 { color: color-mix(in srgb, var(--p) 70%, transparent); }
+.text-primary\/80                 { color: color-mix(in srgb, var(--p) 80%, transparent); }
+.text-primary\/90                 { color: color-mix(in srgb, var(--p) 90%, transparent); }
+
+/* ── Borders ── */
+.border-primary,
+.hover\:border-primary:hover      { border-color: var(--p); }
+.border-l-primary                 { border-left-color: var(--p); }
+.border-primary\/10               { border-color: color-mix(in srgb, var(--p) 10%, transparent); }
+.border-primary\/15               { border-color: color-mix(in srgb, var(--p) 15%, transparent); }
+.border-primary\/20               { border-color: color-mix(in srgb, var(--p) 20%, transparent); }
+.border-primary\/25               { border-color: color-mix(in srgb, var(--p) 25%, transparent); }
+.border-primary\/30               { border-color: color-mix(in srgb, var(--p) 30%, transparent); }
+.border-primary\/40               { border-color: color-mix(in srgb, var(--p) 40%, transparent); }
+.border-primary\/50               { border-color: color-mix(in srgb, var(--p) 50%, transparent); }
+.border-primary\/60               { border-color: color-mix(in srgb, var(--p) 60%, transparent); }
+
+/* ── Opacity fills ── */
+.bg-primary\/5                    { background-color: color-mix(in srgb, var(--p)  5%, transparent); }
+.bg-primary\/10                   { background-color: color-mix(in srgb, var(--p) 10%, transparent); }
+.bg-primary\/15                   { background-color: color-mix(in srgb, var(--p) 15%, transparent); }
+.bg-primary\/20                   { background-color: color-mix(in srgb, var(--p) 20%, transparent); }
+.bg-primary\/25                   { background-color: color-mix(in srgb, var(--p) 25%, transparent); }
+.bg-primary\/60                   { background-color: color-mix(in srgb, var(--p) 60%, transparent); }
+.bg-primary\/70                   { background-color: color-mix(in srgb, var(--p) 70%, transparent); }
+/* Button hover (shadcn default variant uses hover:bg-primary/90) */
+.hover\:bg-primary\/90:hover      { background-color: color-mix(in srgb, var(--p) 90%, transparent); }
+
+/* ── Shadow ── */
+.shadow-primary\/10               { --tw-shadow-color: color-mix(in srgb, var(--p) 10%, transparent); }
