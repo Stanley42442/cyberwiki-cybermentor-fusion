@@ -738,3 +738,22 @@ html.light .md-h-chapter {
   background: hsl(192 90% 38% / 0.8);
 }
 
+/* ── Wide-gamut display fix ───────────────────────────────────────────────────
+   On P3-capable displays (many laptops, iPhones, newer Androids), Chrome and
+   Brave render CSS hsl() values in the display's wider colour space rather
+   than sRGB.  At 92% saturation, hsl(220 92% 58%) overflows the sRGB blue
+   gamut and the excess chroma folds back as violet/purple.  Firefox renders
+   in sRGB regardless of the display, which is why the same screen can show
+   blue in Firefox and purple in Chrome.
+
+   The @media (color-gamut: p3) block reduces saturation so the perceived blue
+   on a P3 display matches what sRGB displays render.  P3's blue gamut is
+   ~28% wider than sRGB's, so 92% × (1/1.28) ≈ 72% gives the same chroma.  */
+@media (color-gamut: p3) {
+  :root {
+    --primary:         220 72% 57%;
+    --sidebar-primary: 220 72% 57%;
+    --ring:            220 72% 57%;
+  }
+}
+

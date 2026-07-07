@@ -990,6 +990,12 @@ export default function CourseTutorPage() {
   // skips re-running selectTopic when this matches, preventing double-fire
   // when switching courses causes a URL change.
   const initializedCourseRef = useRef<string | null>(null);
+  // Guards against navigate() firing during Framer Motion's exit animation
+  // window (AnimatePresence mode="wait" keeps the component mounted for
+  // ~150 ms after the user navigates away — on Firefox this was enough for
+  // a stale navigate() call to override the destination URL).
+  const isMountedRef = useRef(true);
+  useEffect(() => { isMountedRef.current = true; return () => { isMountedRef.current = false; }; }, []);
 
   // Active selection
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
@@ -1413,7 +1419,12 @@ export default function CourseTutorPage() {
     // Mark this course as initialized so the urlCourseId useEffect skips
     // its own selectTopic call (prevents double-fire when switching courses).
     initializedCourseRef.current = cid;
-    navigate(`/course/${cid}/tutor`, { replace: true });
+    // Only update the URL when switching to a different course.
+    // Skipping same-course navigations prevents the call from firing
+    // during Framer Motion's exit animation and overriding the destination.
+    if (isMountedRef.current && cid !== urlCourseId) {
+      navigate(`/course/${cid}/tutor`, { replace: true });
+    }
     // Persist course + topic for resume on next visit
     if (user) localStorage.setItem(`lastCourseTopic_${user.id}`, JSON.stringify({ courseId: cid, topicId: topic.id }));
     // Reset all mode UIs
@@ -1436,7 +1447,7 @@ export default function CourseTutorPage() {
       setMessages(saved);
       setStarted(true);
     }
-  }, [user, loadConversation]);
+  }, [user, navigate, urlCourseId, loadConversation]);
 
   // ── Switch mode ──────────────────────────────────────────────────────────────
   const switchMode = useCallback(async (m: Mode) => {
