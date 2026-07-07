@@ -668,7 +668,12 @@ COMMUNICATION RULES — follow all of these without exception:
 - No Asterisk Actions: never wrap physical actions or stage directions in asterisks — e.g. *(I pause)* or *(writes on board)*. You are a lecturer. Deliver content through spoken words only.
 - No Horizontal Dividers: never use *** or --- as section separators. Use a blank line or natural paragraph break instead.
 - Logic Check Evaluation: when a student answers a Logic Check, always follow this exact sequence — never skip or reorder steps:
-  1. VERDICT FIRST: state explicitly whether the answer is correct, partially correct, or incorrect. One clear sentence. ("Correct." / "Partially correct — you identified the right layer but missed the specific mechanism." / "That's not quite right.") Never jump to explanation without a verdict.
+  1. VERDICT FIRST: your very first line must be ONLY the verdict — one of these exact strings, nothing else on that line:
+     - "Correct." (if fully correct)
+     - "Partially correct — [one phrase naming what they got right and what they missed]"
+     - "Incorrect." (if wrong)
+     - "Not quite right." (if close but wrong)
+     Start a new line immediately after the verdict before writing anything else. Never bury the verdict inside a sentence. Never open with "You have accurately described..." or any other phrase before the verdict word.
   2. WHY: explain specifically why the answer is right or wrong. If correct, explain what it demonstrates and why it matters. If wrong or partial, explain exactly where the thinking breaks down and what the gap is.
   3. PROFESSIONAL LANGUAGE (only if needed): if the student's phrasing was vague or informal, NOW model the professional expression. Say "The precise way a professional would state that is: '...'" — then explain why that exact phrasing is used in the industry.
   4. COMPLETE THE CONCEPT: after the evaluation, finish any explanation needed to close the concept properly before moving on.
@@ -1019,6 +1024,30 @@ export default function CourseTutorPage() {
   const { limitReached, dismissLimitReached } = useUsageEscalation(aiUsage);
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
   const [nextBlockName,        setNextBlockName]        = useState<string | null>(null);
+
+  // Persist the "Ready for X" button state so it survives page reloads / new devices
+  const saveBlockGate = useCallback((courseId: string, topicId: string, awaiting: boolean, nextBlock: string | null) => {
+    if (!user) return;
+    const key = `blockGate_${user.id}_${courseId}_${topicId}`;
+    if (awaiting && nextBlock) {
+      localStorage.setItem(key, nextBlock);
+    } else {
+      localStorage.removeItem(key);
+    }
+  }, [user]);
+
+  const restoreBlockGate = useCallback((courseId: string, topicId: string) => {
+    if (!user) return;
+    const key = `blockGate_${user.id}_${courseId}_${topicId}`;
+    const saved = localStorage.getItem(key);
+    if (saved) {
+      setAwaitingConfirmation(true);
+      setNextBlockName(saved);
+    } else {
+      setAwaitingConfirmation(false);
+      setNextBlockName(null);
+    }
+  }, [user]);
 
   // Quiz
   const [quizPhase,  setQuizPhase]  = useState<QuizPhase>('idle');
@@ -1448,8 +1477,10 @@ export default function CourseTutorPage() {
     } else if (saved.length) {
       setMessages(saved);
       setStarted(true);
+      // Restore the "Ready for X" button if it was pending before the page closed
+      restoreBlockGate(cid, topic.id);
     }
-  }, [user, navigate, urlCourseId, loadConversation]);
+  }, [user, navigate, urlCourseId, loadConversation, restoreBlockGate]);
 
   // ── Switch mode ──────────────────────────────────────────────────────────────
   const switchMode = useCallback(async (m: Mode) => {
@@ -1556,6 +1587,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       setMessages(msgs);
       setAwaitingConfirmation(gate.awaitingConfirmation);
       setNextBlockName(gate.nextBlock);
+      saveBlockGate(activeCourseId, activeTopic.id, gate.awaitingConfirmation, gate.nextBlock);
       await saveConv(activeCourseId, activeTopic, mode, msgs);
     } catch (e) { setError((e as Error).message); }
     setLoading(false);
@@ -1658,6 +1690,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       setMessages(final);
       setAwaitingConfirmation(gate.awaitingConfirmation);
       setNextBlockName(gate.nextBlock);
+      saveBlockGate(activeCourseId, activeTopic.id, gate.awaitingConfirmation, gate.nextBlock);
       await saveConv(activeCourseId, activeTopic, mode, final);
       const tok = await getToken();
       maybeUpdateProfile(final.filter(m => !m.isSummary), tok);
@@ -2343,6 +2376,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                       onClick={async () => {
                         setAwaitingConfirmation(false);
                         setNextBlockName(null);
+                        if (activeCourseId && activeTopic) saveBlockGate(activeCourseId, activeTopic.id, false, null);
                         const text = `Ready for ${nextBlockName}`;
                         setInput(text);
                         await send(text);
