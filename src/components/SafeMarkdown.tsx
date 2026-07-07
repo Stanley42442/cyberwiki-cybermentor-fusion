@@ -97,6 +97,8 @@ const TAG_TYPE_MAP: Record<string, string> = {
   'hint':                    'hint',
   'correct':                 'correct',
   'excellent':               'excellent',
+  'in-simple-terms':         'in-simple-terms',
+  'tutor-feedback':          'tutor-feedback',
   // ── Career tutor ────────────────────────────────────────
   'career-check':            'career-check',
   'rookie-mistake':          'rookie-mistake',
@@ -120,6 +122,8 @@ const CALLOUT_STYLES: Record<string, CalloutStyle> = {
   'hint':                    { border:'border-sky-400/60',     bg:'bg-sky-400/5',     label:'💡 HINT',                  labelColor:'text-sky-400'     },
   'correct':                 { border:'border-emerald-400/60', bg:'bg-emerald-400/5', label:'✓ CORRECT',                labelColor:'text-emerald-400' },
   'excellent':               { border:'border-orange-400/60',  bg:'bg-orange-400/5',  label:'🔥 EXCELLENT',             labelColor:'text-orange-400'  },
+  'in-simple-terms':         { border:'border-amber-400/60',   bg:'bg-amber-400/5',   label:'💬 IN SIMPLE TERMS',       labelColor:'text-amber-400'   },
+  'tutor-feedback':          { border:'border-primary/50',     bg:'bg-primary/5',     label:'📋 FEEDBACK',              labelColor:'text-primary'     },
   // ── Career tutor callout styles ───────────────────────────────────────────
   // career-check: same visual weight as logic-check (both are Socratic checks)
   'career-check':            { border:'border-blue-500/60',    bg:'bg-blue-500/5',    label:'🏆 CAREER CHECK',          labelColor:'text-blue-400'    },
@@ -178,8 +182,25 @@ function renderInline(text: string): React.ReactNode {
 }
 
 // ── CalloutCard ───────────────────────────────────────────────────────────────
+function resolveTutorFeedbackStyle(body: string): CalloutStyle {
+  const first = body.trim().slice(0, 80).toLowerCase();
+  if (/^correct[.!\s—–]|^exactly[.!\s]|^well done|^you'?ve got it|^you are correct|^you got it right/.test(first)) {
+    return { border: 'border-emerald-400/60', bg: 'bg-emerald-400/5', label: '✓ CORRECT',           labelColor: 'text-emerald-400' };
+  }
+  if (/^partially correct|^close[,!.\s]|^almost[,!.\s]/.test(first)) {
+    return { border: 'border-amber-400/60',   bg: 'bg-amber-400/5',   label: '◑ PARTIALLY CORRECT', labelColor: 'text-amber-400'   };
+  }
+  if (/^incorrect|^not quite|^that'?s not quite|^that'?s incorrect|^that'?s wrong/.test(first)) {
+    return { border: 'border-red-400/60',     bg: 'bg-red-400/5',     label: '✗ INCORRECT',         labelColor: 'text-red-400'     };
+  }
+  // fallback — neutral
+  return { border: 'border-primary/50', bg: 'bg-primary/5', label: '📋 FEEDBACK', labelColor: 'text-primary' };
+}
+
 function CalloutCard({ type, body }: { type: string; body: string }) {
-  const style = CALLOUT_STYLES[type] ?? CALLOUT_STYLES['professional-expression'];
+  const style = type === 'tutor-feedback'
+    ? resolveTutorFeedbackStyle(body)
+    : (CALLOUT_STYLES[type] ?? CALLOUT_STYLES['professional-expression']);
   const paragraphs = body.split(/\n\n+/).map(p => p.trim()).filter(Boolean);
   return (
     <div className={`my-4 rounded-r-lg border-l-4 ${style.border} ${style.bg} px-4 py-3`}>
@@ -247,6 +268,26 @@ const CALLOUT_PATTERNS: PatternEntry[] = [
   { pattern: /^Real-?World\s*Example\s*:/i,                                                       type: 'real-world-example'     },
   { pattern: /^🇳🇬?\s*Nigerian\s*Context\s*:/i,                                                    type: 'nigerian-context'        },
   { pattern: /^Nigerian\s*Context\s*:/i,                                                          type: 'nigerian-context'        },
+  // ── In Simple Terms ───────────────────────────────────────────────────────
+  { pattern: /^In\s+Simple\s+Terms\s*:/i,                                                        type: 'in-simple-terms'  },
+  { pattern: /^💬?\s*In\s+Simple\s+Terms\s*:/i,                                                  type: 'in-simple-terms'  },
+  // ── Tutor feedback (verdict-first logic/career check responses) ───────────
+  { pattern: /^Correct\.\s/i,                                                                    type: 'tutor-feedback'   },
+  { pattern: /^Correct!\s/i,                                                                     type: 'tutor-feedback'   },
+  { pattern: /^Correct\s*—/i,                                                                    type: 'tutor-feedback'   },
+  { pattern: /^Correct\s*[–—]/i,                                                                 type: 'tutor-feedback'   },
+  { pattern: /^Partially\s+correct/i,                                                            type: 'tutor-feedback'   },
+  { pattern: /^That['']s\s+(not\s+quite|incorrect|wrong)/i,                                     type: 'tutor-feedback'   },
+  { pattern: /^Not\s+quite\s+(right|correct)/i,                                                  type: 'tutor-feedback'   },
+  { pattern: /^Not\s+quite\.\s/i,                                                                type: 'tutor-feedback'   },
+  { pattern: /^Incorrect\.\s/i,                                                                  type: 'tutor-feedback'   },
+  { pattern: /^Incorrect\s*[–—]/i,                                                               type: 'tutor-feedback'   },
+  { pattern: /^Close[,!.]\s/i,                                                                   type: 'tutor-feedback'   },
+  { pattern: /^Almost[,!.]\s/i,                                                                  type: 'tutor-feedback'   },
+  { pattern: /^Well\s+done[,!.]/i,                                                               type: 'tutor-feedback'   },
+  { pattern: /^Exactly[,!.]\s/i,                                                                 type: 'tutor-feedback'   },
+  { pattern: /^You['']ve\s+(got\s+it|identified|nailed|correctly)/i,                            type: 'tutor-feedback'   },
+  { pattern: /^You\s+(are\s+correct|got\s+it\s+right|identified\s+the\s+right)/i,               type: 'tutor-feedback'   },
   // ── Career tutor patterns ─────────────────────────────────────────────────
   { pattern: /^Career\s*Check\s*:/i,                                                             type: 'career-check'     },
   { pattern: /^🎯?\s*Interview\s*Intel\s*:/i,                                                   type: 'interview-intel'  },
@@ -398,7 +439,7 @@ function segmentContent(text: string): Segment[] {
     if (patternEntry) {
       const blockLines: string[] = [raw];
       i++;
-      const isMultiPara = ['logic-check', 'scenario', 'career-check', 'interview-intel', 'common-mistake', 'rookie-mistake', 'hint', 'exam-tip', 'professional-expression', 'professional-vocabulary', 'real-world-example', 'nigerian-context'].includes(patternEntry.type);
+      const isMultiPara = ['logic-check', 'scenario', 'career-check', 'interview-intel', 'common-mistake', 'rookie-mistake', 'hint', 'exam-tip', 'professional-expression', 'professional-vocabulary', 'real-world-example', 'nigerian-context', 'in-simple-terms', 'tutor-feedback'].includes(patternEntry.type);
       let blankRun = 0;
       while (i < lines.length) {
         const nt = lines[i].trim();
