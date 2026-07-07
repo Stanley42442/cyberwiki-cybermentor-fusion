@@ -345,7 +345,7 @@ async function callAIStream(
 // Layer 1.5 planning-bullet scan (Gemma 4 emits planning as plain text).
 
 const PLANNING_BULLET_RE_TUTOR =
-  /^[\*\-]\s{2,}(?:Professional Definition|Mechanism|Why It Exists|Professional Vocab|Prerequisite|Real.World|Common Mistake|Teaching Standard|Direct [Oo]utput|No meta|No section|No code|No asterisk|No horizontal|Logic Check at|Next action|Marker included|Headers used|Professional terms|Professional expression|The student ask|The current topic|Constraints:|Student Profile:|Topic:|Course Material:)/i;
+  /^[•·\*\-]\s{0,4}(?:Professional Definition|Mechanism|Why It Exists|Professional Vocab|Prerequisite|Real.World|Common Mistake|Teaching Standard|Direct [Oo]utput|No meta|No section|No code|No asterisk|No horizontal|Logic Check at|Next action|Single next action|Marker included|Headers used|Professional terms|Professional expression|The student ask|The current topic|Constraints:|Student Profile:|Topic:|Course Material:|Verdict first|Verdict:|Explain why|Teach Defense|Teach [A-Z]|Ensure mechanism|Callouts:|Callout[s]?:|Step \d|Response planning|Planning:|Plan:|Format:|Output plan|I will|I need to|I should|Let me|Going to|About to|Approach:|My approach)/i;
 
 function findPlanningEndTutor(lines: string[]): number {
   let lastPlanLine = -1;
@@ -403,7 +403,7 @@ function stripAIThinking(raw: string): string {
     } else {
       // Layer 3: broad keyword detection (expanded to include Gemma 4 planning keywords)
       const hasThinkingPrefix =
-        /^[ \t]*[\*\-]?\s*(Topic:|Student Profile:|Constraints:|Course Material:|Concept \d|Student answer:|Verdict:|Scenario provided:|Need to |Check for |Correct Action:|Revised approach:|Professional language:|The current topic|Professional Definition:|Mechanism:|Why It Exists:)/m
+        /^[ \t]*[•·\*\-]?\s*(Topic:|Student Profile:|Constraints:|Course Material:|Concept \d|Student answer:|Verdict:|Verdict first[.:]|Explain why[.:]|Teach Defense|Teach [A-Z]\w+[.:]|Ensure mechanism|Callouts:|Single next action[.:]|Scenario provided:|Need to |Check for |Correct Action:|Revised approach:|Professional language:|The current topic|Professional Definition:|Mechanism:|Why It Exists:|Step \d[.:]|I will |I need to |I should |Let me |Going to |About to )/m
           .test(text.slice(0, 800));
 
       if (hasThinkingPrefix) {
@@ -1378,8 +1378,11 @@ Then immediately begin teaching the first skill in full to the nine-point Teachi
           return;
         }
         const midx = partial.indexOf('[RESPONSE_START]');
-        if (midx !== -1) streamRecvRef.current = partial.slice(midx + 17).trimStart();
-        // No else — thinking stays hidden. stripAIThinking handles final reply if marker absent.
+        if (midx !== -1) {
+          // Marker found — show only post-marker content
+          streamRecvRef.current = partial.slice(midx + 17).trimStart();
+        }
+        // No marker yet: keep streamRecvRef empty so drain shows nothing (hides thinking bullets)
       }, setAiUsage, 'chat', controller.signal);
       streamRecvRef.current = stripAIThinking(reply);
       streamDoneRef.current = true;

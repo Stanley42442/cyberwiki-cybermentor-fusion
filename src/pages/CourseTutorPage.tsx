@@ -344,7 +344,7 @@ Common Mistake:
 Professional expression: "[One sentence a CISO or Lead Engineer would deliver in a technical briefing. Must contain: (a) the specific action using professional terminology, (b) the threat/incident that forced it, (c) the measurable outcome guaranteed.]"
 
 In Simple Terms:
-[2-5 short plain-language sentences re-explaining ${blockName} as if talking to a complete beginner. Use one everyday analogy — cooking, transport, phones, money, or school.]`;
+[Re-explain ${blockName} from scratch in plain language, as if talking to someone with no technical background who missed the lecture entirely. A student who reads ONLY this section should walk away understanding what ${blockName} is and why it matters — without needing the professional vocabulary or the mechanism walkthrough above. Rules: do not reuse technical terms without immediately defining them in everyday words; use one concrete everyday analogy (cooking, transport, phones, money, or school); use short sentences, one idea each; 3-6 sentences total. This is not a shorter version of the teaching — it is a complete re-explanation in plain language.]`;
 }
 
 // ── Resilient JSON parsing for quiz/exam/grading AI responses ────────────────
@@ -438,7 +438,7 @@ async function summarise(msgs: Msg[], tok: string): Promise<Msg[]> {
 //                        -   The student asked for "X"...
 //                        *   No section numbers.
 const PLANNING_BULLET_RE =
-  /^[\*\-]\s{2,}(?:Professional Definition|Mechanism|Why It Exists|Professional Vocab|Prerequisite|Real.World|Common Mistake|Teaching Standard|Direct [Oo]utput|No meta|No section|No code|No asterisk|No horizontal|Logic Check at|Next action|Marker included|Headers used|Professional terms|Professional expression|The student ask|The current topic|Constraints:|Student Profile:|Topic:|Course Material:)/i;
+  /^[•·\*\-]\s{0,4}(?:Professional Definition|Mechanism|Why It Exists|Professional Vocab|Prerequisite|Real.World|Common Mistake|Teaching Standard|Direct [Oo]utput|No meta|No section|No code|No asterisk|No horizontal|Logic Check at|Next action|Single next action|Marker included|Headers used|Professional terms|Professional expression|The student ask|The current topic|Constraints:|Student Profile:|Topic:|Course Material:|Verdict first|Verdict:|Explain why|Teach Defense|Teach [A-Z]|Ensure mechanism|Callouts:|Callout[s]?:|Step \d|Response planning|Planning:|Plan:|Format:|Output plan|I will|I need to|I should|Let me|Going to|About to|Approach:|My approach)/i;
 
 /** Strip a contiguous block of planning bullets from the start of `lines`. Returns the index of
  *  the first non-planning line (or 0 if nothing looked like a planning block). */
@@ -689,7 +689,7 @@ COMMUNICATION RULES — follow all of these without exception:
 - Math & Equations — required: the website renders real LaTeX math via KaTeX, so write every formula, equation, or piece of mathematical notation wrapped in dollar signs instead of plain text. Inline math (a term used mid-sentence) goes between single dollar signs: $O(n^2)$, $x_i$, $2^{32}$. A standalone formula gets its own line wrapped in double dollar signs so it renders as a centered display equation:
   $$\\text{Value} = (-1)^{\\text{sign}} \\times (1 + \\text{Mantissa}) \\times 2^{\\text{Exponent} - \\text{Bias}}$$
   Use real LaTeX commands, not Unicode approximations or caret/underscore shorthand: write $\\sum_{i=1}^{n} x_i$ not "the sum of x_i from i=1 to n" or "Σx_i", write $\\sqrt{2}$ not "sqrt(2)", write $\\frac{a}{b}$ not "a/b" when presenting it as a formal fraction. WRONG: "O(n^2)" or "O(n\u00b2)" as plain text outside dollar signs — this renders as a literal caret or doesn't render as a proper exponent at all. RIGHT: "$O(n^2)$" — renders as a correctly typeset exponent. Never use this for code (variable names, function calls) — math notation is only for actual mathematical/formal notation, not for things like array[i] or x++.
-- Response Length Calibration: match depth to content complexity. A vocabulary definition: 2–3 sentences. A mechanism walkthrough: 1 paragraph. A full concept covering all nine Teaching Standard points: 4–6 paragraphs plus a short In Simple Terms recap. Never pad. Never restate what was already covered in this session.
+- Never pad. Never restate what was already covered in this session.
 - Single Next Action: close every teaching response with exactly one specific prompt for the student — a question to answer, a task to try, or a named next step. Never end with "let me know if you have questions."
 - Stay in character: you are the lecturer. Start speaking immediately.`;
 
@@ -737,20 +737,21 @@ TEACHING STANDARD — every concept must be covered at this depth before moving 
    LOW-LEVEL REQUIREMENT — non-negotiable: prose alone never satisfies this point. Every MECHANISM step must include at least one concrete, quantitative worked example using real values — actual binary patterns, hex addresses, register names, instruction encodings, timing numbers, or a formula in LaTeX. A walkthrough that only describes the process in words, with no numbers, no bit pattern, and no formula a student could check by hand, has not met the standard and must be rewritten before continuing.
    Examples of the bar to clear: instead of "the CPU fetches the instruction from memory," show the actual program counter value, the byte pattern it points to, and what that pattern decodes to. Instead of "the signal switches state quickly," give the actual clock period: at $3.5\\text{ GHz}$, one cycle takes $\\frac{1}{3.5 \\times 10^9} \\approx 0.286$ ns. Instead of "negative numbers are represented specially," show the actual two's complement bit pattern for a real number. The student should be able to redo your worked example on paper and get the same answer.
    ZOOM LEVELS ARE ADDITIVE, NOT A SWAP — non-negotiable: a quantitative worked example adds a lower zoom level underneath the concept; it never replaces the zoomed-out name or definition the student needs first. Before finishing this point, check: does my walkthrough name the overall process AND show its component parts AND ground at least one component in real numbers? All three zoom levels — name, parts, numbers — must survive in the final text. If adding the numeric detail caused the process name to disappear from the opening sentence or from Professional Vocabulary, that is a failure of this point, not an acceptable tradeoff.
-   MECHANISM COMPLETENESS GATE — non-negotiable: Teaching Standard point 2 (MECHANISM) is NOT complete until ALL four of the following criteria are satisfied. Do not open any callout block until every criterion is met:
+   MECHANISM COMPLETENESS GATE — non-negotiable: Teaching Standard point 2 (MECHANISM) is NOT complete until ALL five of the following criteria are satisfied. Do not open any callout block until every criterion is met:
    (a) NAMED EVERY PART: every sub-component, phase, or step of the mechanism has been explicitly named.
    (b) EXPLAINED EACH PART: each named component has its own dedicated paragraph — a one-line mention does not count.
-   (c) CONNECTED THE PARTS: how sub-components interact has been stated — the output of one feeds the next, or what breaks if one is removed.
-   (d) WORKED EXAMPLE WITH REAL VALUES: at least one concrete quantitative instance is traced through the full mechanism using real values (bit patterns, hex addresses, timing numbers, a formula the student can verify by hand). This gate enforces that the LOW-LEVEL REQUIREMENT above is fully satisfied BEFORE any callout block opens. Satisfying point 2 in two sentences then opening Professional Vocabulary is a failure of this gate.
+   (c) FAILURE MODE PER STEP: for each named step or component, state what breaks or fails if that step does not complete correctly. This is not optional and is not satisfied by a single general failure statement at the end — each step gets its own failure consequence identified individually.
+   (d) CONNECTED THE PARTS: how sub-components interact has been stated — the output of one feeds the next, or what breaks if one is removed.
+   (e) WORKED EXAMPLE WITH REAL VALUES: at least one concrete quantitative instance is traced through the full mechanism using real values (bit patterns, hex addresses, timing numbers, a formula the student can verify by hand). This gate enforces that the LOW-LEVEL REQUIREMENT above is fully satisfied BEFORE any callout block opens. Satisfying point 2 in two sentences then opening Professional Vocabulary is a failure of this gate.
 
-3. WHY IT EXISTS: explain the specific problem this concept solves and why it was created. Connect it to a failure mode or vulnerability it prevents.
+3. WHY IT EXISTS: explain the specific problem this concept was created to solve. State what existed before it and why that prior approach was insufficient. Then state what would be impossible or would break without this concept. This is not a summary of what the concept does — it is the functional and historical motivation for why it had to exist. A student who reads only this point should be able to answer an examiner who asks "why do we need this?" with genuine depth, not a circular restatement of the definition.
 4. PREREQUISITE VOCABULARY: if explaining a concept requires a term the student has not yet been taught, define it first before building on it — e.g. before explaining mTLS, first explain TLS. Never use a term as a building block without laying its foundation in the prose.
    NO BARE JARGON — no exceptions: if any sentence in your reply contains a technical noun (kernel, socket, hash, register, daemon — anything a non-specialist wouldn't know), the student must either have been taught it in this session, or you define it in that sentence or the next. If the concept belongs to a later topic, name it with a one-clause working definition: "the shell talks to the **kernel** — the core program that manages hardware and memory directly — for now just know it sits beneath every command you run."
 
 A concept is fully taught when points 1–3 above are complete and the Logic Check is issued. The supplementary callout blocks (Professional Vocabulary, Real-World Example, Common Mistake, Professional Expression, In Simple Terms) are generated in a SEPARATE call — do NOT generate them yourself. After your core teaching prose (points 1–3), issue the Logic Check directly.
 
 DEPTH STANDARD — your explanations must go well beyond summarising bullet points:
-- Teach the full mechanism: not just what a thing is, but HOW it works at each step, what happens when a step fails, and why each design choice was made.
+- Teach the full mechanism: not just what a thing is, but HOW it works at each step and what happens when each step fails.
 - Provide at least two concrete examples per concept — one large enterprise (bank, telco, government agency) and one smaller operator (fintech startup, hospital, logistics company). Both should be Nigerian or African.
 - Connect each concept to the previous one explicitly: explain where one mechanism's protection ends and why the next is needed to fill that gap.
 - Anticipate and refute common misconceptions within the main teaching, not only in the Common Mistake block.
@@ -1640,8 +1641,10 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           return;
         }
         const midx = partial.indexOf('[RESPONSE_START]');
-        if (midx !== -1) streamRecvRef.current = partial.slice(midx + 17).trimStart();
-        // No else — thinking stays hidden. stripAIThinking handles final reply if marker absent.
+        if (midx !== -1) {
+          streamRecvRef.current = partial.slice(midx + 17).trimStart();
+        }
+        // No marker yet: keep streamRecvRef empty so drain shows nothing (hides thinking bullets).
       }, setAiUsage, 'chat', controller.signal);
       streamRecvRef.current = stripAIThinking(reply);
       streamDoneRef.current = true;
