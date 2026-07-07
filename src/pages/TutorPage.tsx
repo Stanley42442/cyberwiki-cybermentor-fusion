@@ -625,7 +625,12 @@ In Simple Terms:
 [a 2–5 sentence plain-language recap, no jargon left undefined, one simple analogy]
 The label "In Simple Terms:" appears alone on its own line, nothing after the colon. The recap starts on the line immediately after. This callout must appear once per skill, every single time a skill is fully taught — never skip it, and never fold it into the Interview Intel block above it.
 
-1. VERDICT FIRST: Correct / Partially correct / Incorrect. One sentence. Never skip this or reorder it. Never open with explanation or professional language modelling before the student knows whether they got it right.
+1. VERDICT FIRST: your very first line must be ONLY the verdict — one of these exact strings, nothing else on that line:
+   - "Correct." (if fully correct)
+   - "Partially correct — [one phrase naming what they got right and what they missed]"
+   - "Incorrect." (if wrong)
+   - "Not quite right." (if close but wrong)
+   Start a new line immediately after the verdict before writing anything else. Never bury the verdict inside a sentence. Never open with "You have the right idea..." or any other phrase before the verdict word.
 2. WHY: Explain specifically why. If correct, explain what it demonstrates and why it matters on the job. If wrong or partial, explain exactly where the thinking breaks down and what the gap is.
 3. PROFESSIONAL LANGUAGE (only if needed): if their phrasing was vague or informal, NOW model the sharper version: "In an interview, the way to phrase that is: '…'" — then explain why that exact phrasing signals seniority over their version.
 4. COMPLETE THE CONCEPT: close any remaining gap before moving on.
@@ -934,6 +939,30 @@ export default function TutorPage() {
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
   const [nextBlockName,        setNextBlockName]        = useState<string | null>(null);
 
+  // Persist the "Ready for X" button state so it survives page reloads / new devices
+  const saveBlockGate = useCallback((topicId: string, awaiting: boolean, nextBlock: string | null) => {
+    if (!user) return;
+    const key = `blockGate_tutor_${user.id}_${topicId}`;
+    if (awaiting && nextBlock) {
+      localStorage.setItem(key, nextBlock);
+    } else {
+      localStorage.removeItem(key);
+    }
+  }, [user]);
+
+  const restoreBlockGate = useCallback((topicId: string) => {
+    if (!user) return;
+    const key = `blockGate_tutor_${user.id}_${topicId}`;
+    const saved = localStorage.getItem(key);
+    if (saved) {
+      setAwaitingConfirmation(true);
+      setNextBlockName(saved);
+    } else {
+      setAwaitingConfirmation(false);
+      setNextBlockName(null);
+    }
+  }, [user]);
+
   const [quizPhase, setQuizPhase] = useState<QuizPhase>('idle');
   const [quizQs, setQuizQs] = useState<QuizQ[]>([]);
   const [quizAns, setQuizAns] = useState<Record<number, number>>({});
@@ -1219,6 +1248,8 @@ export default function TutorPage() {
         } else if (saved.length) {
           setMessages(saved);
           setStarted(true);
+          // Restore the "Ready for X" button if it was pending before the page closed
+          restoreBlockGate(t.id);
         }
       }
       return prev;
@@ -1296,6 +1327,7 @@ Then immediately begin teaching the first skill in full to the nine-point Teachi
       setMessages(msgs);
       setAwaitingConfirmation(gate.awaitingConfirmation);
       setNextBlockName(gate.nextBlock);
+      if (topic) saveBlockGate(topic.id, gate.awaitingConfirmation, gate.nextBlock);
       await saveConversation(msgs);
     } catch (e) { setError((e as Error).message); }
     setLoading(false);
@@ -1358,6 +1390,7 @@ Then immediately begin teaching the first skill in full to the nine-point Teachi
       setMessages(final);
       setAwaitingConfirmation(gate.awaitingConfirmation);
       setNextBlockName(gate.nextBlock);
+      if (topic) saveBlockGate(topic.id, gate.awaitingConfirmation, gate.nextBlock);
       await saveConversation(final);
       // ── Silently update learner profile in background ──────
       const tok = await getToken();
@@ -1861,6 +1894,7 @@ Then immediately begin teaching the first skill in full to the nine-point Teachi
                         onClick={async () => {
                           setAwaitingConfirmation(false);
                           setNextBlockName(null);
+                          if (topic) saveBlockGate(topic.id, false, null);
                           const text = `Ready for ${nextBlockName}`;
                           setInput(text);
                           await send(text);
