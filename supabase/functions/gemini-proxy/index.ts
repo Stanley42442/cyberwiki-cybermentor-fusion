@@ -782,6 +782,14 @@ async function callOpenRouterStream(
                   ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: afterMarker })}\n\n`));
                   forwardedAny = true;
                 }
+              } else if (rawAccum.length >= 1500) {
+                // Early-forward: same logic as Gemma path
+                markerFound = true;
+                switchToInactivityMode();
+                const earlyPayload = rawAccum.length > chunk.length ? rawAccum : chunk;
+                ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: "[RESPONSE_START]\n" + earlyPayload })}\n\n`));
+                forwardedAny = true;
+                console.info(`[proxy] OpenRouter/${modelId} key …${key.slice(-4)}: early-forward at ${rawAccum.length} chars — forwarding accumulated + live`);
               }
             }
           } catch { /* skip malformed SSE lines */ }
@@ -970,8 +978,22 @@ async function callGeminiStream(
                 ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: afterMarker })}\n\n`));
                 forwardedAny = true;
               }
+            } else if (rawAccum.length >= 1500) {
+              // Early-forward: model has streamed 1500+ chars without emitting the
+              // marker. It's not going to. Inject the marker synthetically, discard
+              // the accumulated thinking preamble, and forward this chunk and all
+              // subsequent ones live. Student sees content after ~5-10s instead of
+              // waiting 60-80s for the entire response to complete first.
+              markerFound = true;
+              switchToInactivityMode();
+              // Forward rawAccum so no teaching content is lost; stripAIThinking on the
+              // frontend will strip any thinking bullets that were inside it.
+              const earlyPayload = rawAccum.length > t.length ? rawAccum : t;
+              ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: "[RESPONSE_START]\n" + earlyPayload })}\n\n`));
+              forwardedAny = true;
+              console.info(`[proxy] ${modelId} key …${key.slice(-4)}: early-forward triggered at ${rawAccum.length} chars — forwarding accumulated + live`);
             }
-            // else: marker not yet found — drop this chunk (it's pre-marker thinking)
+            // else: marker not yet found and under threshold — drop this chunk (pre-marker thinking)
           } catch { /* skip malformed SSE lines */ }
         }
       }
@@ -1231,6 +1253,14 @@ async function callNvidiaStream(
                   ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: afterMarker })}\n\n`));
                   forwardedAny = true;
                 }
+              } else if (rawAccum.length >= 1500) {
+                // Early-forward: same logic as Gemma path
+                markerFound = true;
+                switchToInactivityMode();
+                const earlyPayload = rawAccum.length > chunk.length ? rawAccum : chunk;
+                ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ text: "[RESPONSE_START]\n" + earlyPayload })}\n\n`));
+                forwardedAny = true;
+                console.info(`[proxy] NVIDIA key …${key.slice(-4)}: early-forward at ${rawAccum.length} chars — forwarding accumulated + live`);
               }
             }
           } catch { /* skip malformed SSE lines */ }

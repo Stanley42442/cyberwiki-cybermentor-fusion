@@ -13,7 +13,7 @@ const PROXY = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/gemini-proxy`;
 const ANON_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string;
 
 // How many AI message exchanges before we attempt a profile update
-const UPDATE_EVERY_N_MESSAGES = 6;
+const UPDATE_EVERY_N_MESSAGES = 12;
 
 export interface LearnerProfile {
   profileText: string;
