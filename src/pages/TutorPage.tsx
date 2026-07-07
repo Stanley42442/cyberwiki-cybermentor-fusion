@@ -956,8 +956,9 @@ export default function TutorPage() {
   const streamDoneRef  = useRef<boolean>(false);
   const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // ── TTS state ──────────────────────────────────────────────────────────────
-  const [ttsIndex,  setTtsIndex]  = useState<number | null>(null);
-  const [ttsPaused, setTtsPaused] = useState(false);
+  const [ttsIndex,      setTtsIndex]      = useState<number | null>(null);
+  const [ttsPaused,     setTtsPaused]     = useState(false);
+  const [ttsChunkState, setTtsChunkState] = useState<number>(0); // reactive chunk idx for highlight
   const ttsChunksRef    = useRef<string[]>([]);
   const ttsChunkIdxRef  = useRef<number>(0);
   const ttsPausedRef    = useRef<boolean>(false);
@@ -979,8 +980,9 @@ export default function TutorPage() {
     const speakNext = () => {
       if (!ttsActiveRef.current) return;
       if (ttsChunkIdxRef.current >= ttsChunksRef.current.length) {
-        setTtsIndex(null); setTtsPaused(false); ttsActiveRef.current = false; return;
+        setTtsIndex(null); setTtsPaused(false); setTtsChunkState(0); ttsActiveRef.current = false; return;
       }
+      setTtsChunkState(ttsChunkIdxRef.current);
       const utt = new SpeechSynthesisUtterance(ttsChunksRef.current[ttsChunkIdxRef.current]);
       utt.lang  = 'en-US';
       utt.rate  = 0.92;
@@ -994,7 +996,7 @@ export default function TutorPage() {
       };
       utt.onerror = (e) => {
         if (e.error === 'interrupted' || e.error === 'canceled') return;
-        setTtsIndex(null); setTtsPaused(false); ttsActiveRef.current = false;
+        setTtsIndex(null); setTtsPaused(false); setTtsChunkState(0); ttsActiveRef.current = false;
       };
       synth.speak(utt);
     };
@@ -1818,6 +1820,17 @@ Then immediately begin teaching the first skill in full to the nine-point Teachi
                               : <><Volume2 className="w-3 h-3" /><span>Read aloud</span></>
                             }
                           </button>
+                          {ttsIndex === i && ttsChunksRef.current.length > 0 && (
+                            <div className="mt-2 px-3 py-2 rounded-lg bg-primary/8 border border-primary/20 text-xs leading-relaxed text-foreground/90 transition-all">
+                              <span className="text-primary/50 font-mono mr-1.5 select-none">▶</span>
+                              <span className="tts-highlight-sentence">
+                                {ttsChunksRef.current[ttsChunkState] ?? ''}
+                              </span>
+                              <span className="text-primary/30 text-[10px] font-mono ml-2 select-none">
+                                {ttsChunkState + 1}/{ttsChunksRef.current.length}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <div className="min-w-0 max-w-[85%] tutor-bubble-user">
