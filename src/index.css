@@ -14,19 +14,19 @@
     --card-foreground: 214 28% 88%;
     --popover: 220 58% 9%;
     --popover-foreground: 214 28% 88%;
-    --primary: 220 92% 58%;
+    --primary: 214 89% 57%;
     --primary-foreground: 220 65% 6%;
     --secondary: 220 50% 14%;
     --secondary-foreground: 214 22% 78%;
     --muted: 220 50% 12%;
     --muted-foreground: 218 22% 48%;
-    --accent: 220 92% 58%;
+    --accent: 214 89% 57%;
     --accent-foreground: 220 65% 6%;
     --destructive: 0 84% 60%;
     --destructive-foreground: 210 40% 98%;
     --border: 220 45% 16%;
     --input: 220 45% 16%;
-    --ring: 220 92% 58%;
+    --ring: 214 89% 57%;
     --radius: 0.75rem;
     --gold: 40 90% 52%;
     --gold-foreground: 220 65% 6%;
@@ -35,16 +35,16 @@
     /* Sidebar */
     --sidebar-background: 220 65% 5%;
     --sidebar-foreground: 214 28% 88%;
-    --sidebar-primary: 220 92% 58%;
+    --sidebar-primary: 214 89% 57%;
     --sidebar-primary-foreground: 220 65% 6%;
     --sidebar-accent: 220 50% 12%;
     --sidebar-accent-foreground: 214 28% 88%;
     --sidebar-border: 220 45% 14%;
-    --sidebar-ring: 220 92% 58%;
+    --sidebar-ring: 214 89% 57%;
 
     /* ── Study note heading palette (dark mode) ── */
-    --md-h1-color: 220 92% 70%;
-    --md-h1-bar: 220 92% 58%;
+    --md-h1-color: 214 89% 72%;
+    --md-h1-bar: 214 89% 57%;
     --md-h2-color: 192 100% 60%;
     --md-h2-border: 192 100% 50%;
     --md-h3-color: 40 90% 62%;
@@ -738,76 +738,6 @@ html.light .md-h-chapter {
   background: hsl(192 90% 38% / 0.8);
 }
 
-/* ── Wide-gamut display fix ───────────────────────────────────────────────────
-   On P3-capable displays (many laptops, iPhones, newer Androids), Chrome and
-   Brave render CSS hsl() values in the display's wider colour space rather
-   than sRGB.  At 92% saturation, hsl(220 92% 58%) overflows the sRGB blue
-   gamut and the excess chroma folds back as violet/purple.  Firefox renders
-   in sRGB regardless of the display, which is why the same screen can show
-   blue in Firefox and purple in Chrome.
-
-   The @media (color-gamut: p3) block reduces saturation so the perceived blue
-   on a P3 display matches what sRGB displays render.  P3's blue gamut is
-   ~28% wider than sRGB's, so 92% × (1/1.28) ≈ 72% gives the same chroma.  */
-@media (color-gamut: p3) {
-  :root {
-    --primary:         220 72% 57%;
-    --sidebar-primary: 220 72% 57%;
-    --ring:            220 72% 57%;
-  }
 }
 
 
-/* ── Primary colour: sRGB-locked overrides ───────────────────────────────────
-   hsl(var(--primary)) is interpreted in the browser's active colour space.
-   On P3-capable displays Chrome and Brave render it in P3, shifting the
-   220° blue ~45° toward violet.  Hex literals are ALWAYS treated as sRGB
-   regardless of display profile — so we override every primary-colour class
-   with the exact sRGB equivalent of hsl(220 92% 58%) = #3173f6.
-   color-mix(in srgb, ...) keeps opacity variants in sRGB too.
-   These rules have the same specificity as Tailwind's but sit later in the
-   sheet, so they win without needing !important.                             */
-
-:root {
-  --p: #3173f6;   /* sRGB equivalent of hsl(220 92% 58%) */
-}
-
-/* ── Solid fills ── */
-.bg-primary,
-.hover\:bg-primary:hover         { background-color: var(--p); }
-
-/* ── Text ── */
-.text-primary,
-.hover\:text-primary:hover        { color: var(--p); }
-.text-primary\/30                 { color: color-mix(in srgb, var(--p) 30%, transparent); }
-.text-primary\/60                 { color: color-mix(in srgb, var(--p) 60%, transparent); }
-.text-primary\/70                 { color: color-mix(in srgb, var(--p) 70%, transparent); }
-.text-primary\/80                 { color: color-mix(in srgb, var(--p) 80%, transparent); }
-.text-primary\/90                 { color: color-mix(in srgb, var(--p) 90%, transparent); }
-
-/* ── Borders ── */
-.border-primary,
-.hover\:border-primary:hover      { border-color: var(--p); }
-.border-l-primary                 { border-left-color: var(--p); }
-.border-primary\/10               { border-color: color-mix(in srgb, var(--p) 10%, transparent); }
-.border-primary\/15               { border-color: color-mix(in srgb, var(--p) 15%, transparent); }
-.border-primary\/20               { border-color: color-mix(in srgb, var(--p) 20%, transparent); }
-.border-primary\/25               { border-color: color-mix(in srgb, var(--p) 25%, transparent); }
-.border-primary\/30               { border-color: color-mix(in srgb, var(--p) 30%, transparent); }
-.border-primary\/40               { border-color: color-mix(in srgb, var(--p) 40%, transparent); }
-.border-primary\/50               { border-color: color-mix(in srgb, var(--p) 50%, transparent); }
-.border-primary\/60               { border-color: color-mix(in srgb, var(--p) 60%, transparent); }
-
-/* ── Opacity fills ── */
-.bg-primary\/5                    { background-color: color-mix(in srgb, var(--p)  5%, transparent); }
-.bg-primary\/10                   { background-color: color-mix(in srgb, var(--p) 10%, transparent); }
-.bg-primary\/15                   { background-color: color-mix(in srgb, var(--p) 15%, transparent); }
-.bg-primary\/20                   { background-color: color-mix(in srgb, var(--p) 20%, transparent); }
-.bg-primary\/25                   { background-color: color-mix(in srgb, var(--p) 25%, transparent); }
-.bg-primary\/60                   { background-color: color-mix(in srgb, var(--p) 60%, transparent); }
-.bg-primary\/70                   { background-color: color-mix(in srgb, var(--p) 70%, transparent); }
-/* Button hover (shadcn default variant uses hover:bg-primary/90) */
-.hover\:bg-primary\/90:hover      { background-color: color-mix(in srgb, var(--p) 90%, transparent); }
-
-/* ── Shadow ── */
-.shadow-primary\/10               { --tw-shadow-color: color-mix(in srgb, var(--p) 10%, transparent); }
