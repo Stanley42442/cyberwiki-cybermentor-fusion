@@ -124,6 +124,9 @@ const CALLOUT_STYLES: Record<string, CalloutStyle> = {
   'excellent':               { border:'border-orange-400/60',  bg:'bg-orange-400/5',  label:'🔥 EXCELLENT',             labelColor:'text-orange-400'  },
   'in-simple-terms':         { border:'border-amber-400/60',   bg:'bg-amber-400/5',   label:'💬 IN SIMPLE TERMS',       labelColor:'text-amber-400'   },
   'tutor-feedback':          { border:'border-primary/50',     bg:'bg-primary/5',     label:'📋 FEEDBACK',              labelColor:'text-primary'     },
+  'tutor-feedback:correct':  { border:'border-emerald-400/60', bg:'bg-emerald-400/5', label:'✓ CORRECT',                labelColor:'text-emerald-400' },
+  'tutor-feedback:partial':  { border:'border-amber-400/60',   bg:'bg-amber-400/5',   label:'◑ PARTIALLY CORRECT',      labelColor:'text-amber-400'   },
+  'tutor-feedback:incorrect':{ border:'border-red-400/60',     bg:'bg-red-400/5',     label:'✗ INCORRECT',              labelColor:'text-red-400'     },
   // ── Career tutor callout styles ───────────────────────────────────────────
   // career-check: same visual weight as logic-check (both are Socratic checks)
   'career-check':            { border:'border-blue-500/60',    bg:'bg-blue-500/5',    label:'🏆 CAREER CHECK',          labelColor:'text-blue-400'    },
@@ -182,25 +185,8 @@ function renderInline(text: string): React.ReactNode {
 }
 
 // ── CalloutCard ───────────────────────────────────────────────────────────────
-function resolveTutorFeedbackStyle(body: string): CalloutStyle {
-  const first = body.trim().slice(0, 80).toLowerCase();
-  if (/^correct[.!\s—–]|^exactly[.!\s]|^well done|^you'?ve got it|^you are correct|^you got it right/.test(first)) {
-    return { border: 'border-emerald-400/60', bg: 'bg-emerald-400/5', label: '✓ CORRECT',           labelColor: 'text-emerald-400' };
-  }
-  if (/^partially correct|^close[,!.\s]|^almost[,!.\s]/.test(first)) {
-    return { border: 'border-amber-400/60',   bg: 'bg-amber-400/5',   label: '◑ PARTIALLY CORRECT', labelColor: 'text-amber-400'   };
-  }
-  if (/^incorrect|^not quite|^that'?s not quite|^that'?s incorrect|^that'?s wrong/.test(first)) {
-    return { border: 'border-red-400/60',     bg: 'bg-red-400/5',     label: '✗ INCORRECT',         labelColor: 'text-red-400'     };
-  }
-  // fallback — neutral
-  return { border: 'border-primary/50', bg: 'bg-primary/5', label: '📋 FEEDBACK', labelColor: 'text-primary' };
-}
-
 function CalloutCard({ type, body }: { type: string; body: string }) {
-  const style = type === 'tutor-feedback'
-    ? resolveTutorFeedbackStyle(body)
-    : (CALLOUT_STYLES[type] ?? CALLOUT_STYLES['professional-expression']);
+  const style = CALLOUT_STYLES[type] ?? CALLOUT_STYLES['professional-expression'];
   const paragraphs = body.split(/\n\n+/).map(p => p.trim()).filter(Boolean);
   return (
     <div className={`my-4 rounded-r-lg border-l-4 ${style.border} ${style.bg} px-4 py-3`}>
@@ -386,7 +372,20 @@ function segmentContent(text: string): Segment[] {
 
   const pushCallout = (calloutType: string, body: string) => {
     flushText();
-    result.push({ kind: 'callout', calloutType, body: stripCalloutTrigger(body) });
+    // For tutor-feedback, resolve the verdict from the RAW body before stripping,
+    // and encode it as a subtype so CalloutCard can pick the right colour/label.
+    let finalType = calloutType;
+    if (calloutType === 'tutor-feedback') {
+      const first = body.trim().slice(0, 80).toLowerCase();
+      if (/^correct[.!\s—–]|^exactly[.!\s]|^well done|^you'?ve got it|^you are correct|^you got it right/.test(first)) {
+        finalType = 'tutor-feedback:correct';
+      } else if (/^partially correct|^close[,!.\s]|^almost[,!.\s]/.test(first)) {
+        finalType = 'tutor-feedback:partial';
+      } else if (/^incorrect|^not quite|^that'?s not quite|^that'?s incorrect|^that'?s wrong/.test(first)) {
+        finalType = 'tutor-feedback:incorrect';
+      }
+    }
+    result.push({ kind: 'callout', calloutType: finalType, body: stripCalloutTrigger(body) });
   };
 
   while (i < lines.length) {
@@ -439,7 +438,7 @@ function segmentContent(text: string): Segment[] {
     if (patternEntry) {
       const blockLines: string[] = [raw];
       i++;
-      const isMultiPara = ['logic-check', 'scenario', 'career-check', 'interview-intel', 'common-mistake', 'rookie-mistake', 'hint', 'exam-tip', 'professional-expression', 'professional-vocabulary', 'real-world-example', 'nigerian-context', 'in-simple-terms', 'tutor-feedback'].includes(patternEntry.type);
+      const isMultiPara = ['logic-check', 'scenario', 'career-check', 'interview-intel', 'common-mistake', 'rookie-mistake', 'hint', 'exam-tip', 'professional-expression', 'professional-vocabulary', 'real-world-example', 'nigerian-context', 'in-simple-terms', 'tutor-feedback', 'tutor-feedback:correct', 'tutor-feedback:partial', 'tutor-feedback:incorrect'].includes(patternEntry.type);
       let blankRun = 0;
       while (i < lines.length) {
         const nt = lines[i].trim();
