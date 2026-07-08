@@ -1531,11 +1531,15 @@ Deno.serve(async (req: Request) => {
       // a single shared Supabase function wall-clock.
       //
       // Tier map:
-      //   1 → gemma-4-31b-it                 (Google,      70s/80s — slow start, best quality)
-      //   2 → gemini-3.1-flash-lite           (Google,      8s/18s  — fast + reliable)
-      //   3 → nvidia/nemotron-3-ultra-550b    (NVIDIA NIM,  30s     — large model, 40 RPM shared)
-      //   4 → nvidia/nemotron-3-ultra-550b-a55b:free   (OpenRouter,  30s — OR NVIDIA relay, no cap)
-      //   5 → nvidia/nemotron-3-super-120b-a12b:free  (OpenRouter,  20s — OR NVIDIA smaller, fast-bail on 5xx)
+      //   1 → gemma-4-31b-it                          (Google AI Studio,  70s/80s — best quality, 2 keys)
+      //   2 → google/gemma-4-31b-it:free              (OpenRouter,        70s     — separate OR quota)
+      //   3 → meta-llama/llama-3.3-70b-instruct:free  (OpenRouter,        30s     — separate OR bucket)
+      //   4 → deepseek/deepseek-v3:free               (OpenRouter,        30s     — separate OR bucket)
+      //   5 → nvidia/nemotron-3-ultra-550b-a55b:free  (OpenRouter,        30s     — separate OR bucket)
+      //   6 → nvidia/nemotron-3-super-49b-v1.5:free   (OpenRouter,        20s     — separate OR bucket)
+      //   7 → gemini-3.1-flash-lite                   (Google AI Studio,  8s/18s  — fast, reliable)
+      //   8 → nvidia/nemotron-3-ultra-550b-a55b        (NVIDIA NIM direct, 12s     — shared pool)
+      //   9 → nvidia/llama-3.3-nemotron-super-49b-v1.5 (NVIDIA NIM direct, 12s    — last resort)
       const startTier: number = ((body as Record<string, unknown>).startTier as number) ?? 1;
       const enc = new TextEncoder();
       const stream = new ReadableStream<Uint8Array>({
@@ -1553,7 +1557,7 @@ Deno.serve(async (req: Request) => {
           try {
             switch (startTier) {
               case 1: {
-                // Google/Gemma-4-31B: AI Studio 256K ctx, proven 6.1s — primary Google model
+                // Google/Gemma-4-31B: AI Studio 256K ctx — primary, best quality
                 try {
                   await callGeminiStream('gemma-4-31b-it', body, ctrl, enc, 70_000, 70_000, sb);
                   streamed = true;
@@ -1564,7 +1568,7 @@ Deno.serve(async (req: Request) => {
                 break;
               }
               case 2: {
-                // OpenRouter/Gemma-4-31B: same model, separate OpenRouter quota — independent fallback
+                // OpenRouter/Gemma-4-31B: same model, independent OpenRouter quota
                 try {
                   await callOpenRouterStream('google/gemma-4-31b-it:free', body, ctrl, enc, 70_000, 70_000, sb);
                   streamed = true;
@@ -1575,48 +1579,81 @@ Deno.serve(async (req: Request) => {
                 break;
               }
               case 3: {
-                // Google/Flash-lite: benchmark 534ms, marker-perfect, 1M ctx — AI Studio fallback
+                // OpenRouter/Llama-3.3-70B: separate OR rate-limit bucket from Gemma
                 try {
-                  await callGeminiStream('gemini-3.1-flash-lite', body, ctrl, enc, 70_000, 70_000, sb);
+                  await callOpenRouterStream('meta-llama/llama-3.3-70b-instruct:free', body, ctrl, enc, 30_000, 70_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by Google/Flash-lite (tier 3)');
+                  console.log('[proxy] served by OpenRouter/Llama-3.3-70B (tier 3)');
                 } catch (e) {
                   emitNextTier(4, (e as Error).message);
                 }
                 break;
               }
               case 4: {
-                // NIM/Llama-3.3-70B: 70B, 19M calls — 12s TTFT fast-fail if NIM queue is full
+                // OpenRouter/DeepSeek-V3: separate OR bucket, strong instruction-following
                 try {
-                  await callNvidiaStream('meta/llama-3.3-70b-instruct', body, ctrl, enc, 12_000, 70_000, sb);
+                  await callOpenRouterStream('deepseek/deepseek-v3:free', body, ctrl, enc, 30_000, 70_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by NIM/Llama-3.3-70B (tier 4)');
+                  console.log('[proxy] served by OpenRouter/DeepSeek-V3 (tier 4)');
                 } catch (e) {
                   emitNextTier(5, (e as Error).message);
                 }
                 break;
               }
               case 5: {
-                // NIM/Nemotron-Ultra-550B: 550B/55B active, 1M ctx — 12s TTFT fast-fail
+                // OpenRouter/Nemotron-Ultra-550B: separate OR bucket, 1M ctx
                 try {
-                  await callNvidiaStream('nvidia/nemotron-3-ultra-550b-a55b', body, ctrl, enc, 12_000, 70_000, sb);
+                  await callOpenRouterStream('nvidia/nemotron-3-ultra-550b-a55b:free', body, ctrl, enc, 30_000, 70_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by NIM/Nemotron-Ultra-550B (tier 5)');
+                  console.log('[proxy] served by OpenRouter/Nemotron-Ultra-550B (tier 5)');
                 } catch (e) {
                   emitNextTier(6, (e as Error).message);
                 }
                 break;
               }
-              case 6:
+              case 6: {
+                // OpenRouter/Nemotron-Super-49B: separate OR bucket, instruction-optimised
+                try {
+                  await callOpenRouterStream('nvidia/llama-3.3-nemotron-super-49b-v1.5:free', body, ctrl, enc, 20_000, 70_000, sb);
+                  streamed = true;
+                  console.log('[proxy] served by OpenRouter/Nemotron-Super-49B (tier 6)');
+                } catch (e) {
+                  emitNextTier(7, (e as Error).message);
+                }
+                break;
+              }
+              case 7: {
+                // Google/Flash-lite: fast AI Studio fallback before hitting shared NIM pool
+                try {
+                  await callGeminiStream('gemini-3.1-flash-lite', body, ctrl, enc, 8_000, 18_000, sb);
+                  streamed = true;
+                  console.log('[proxy] served by Google/Flash-lite (tier 7)');
+                } catch (e) {
+                  emitNextTier(8, (e as Error).message);
+                }
+                break;
+              }
+              case 8: {
+                // NIM/Nemotron-Ultra-550B: direct NIM, shared pool — 12s TTFT fast-fail
+                try {
+                  await callNvidiaStream('nvidia/nemotron-3-ultra-550b-a55b', body, ctrl, enc, 12_000, 70_000, sb);
+                  streamed = true;
+                  console.log('[proxy] served by NIM/Nemotron-Ultra-550B (tier 8)');
+                } catch (e) {
+                  emitNextTier(9, (e as Error).message);
+                }
+                break;
+              }
+              case 9:
               default: {
-                // NIM/Nemotron-49B-v1.5: 49B, instruction-following optimised — last resort NIM
+                // NIM/Nemotron-49B-v1.5: direct NIM, last resort
                 try {
                   await callNvidiaStream('nvidia/llama-3.3-nemotron-super-49b-v1.5', body, ctrl, enc, 12_000, 70_000, sb);
                   streamed = true;
-                  console.log('[proxy] served by NIM/Nemotron-49B-v1.5 (tier 6)');
+                  console.log('[proxy] served by NIM/Nemotron-49B-v1.5 (tier 9)');
                 } catch (e) {
                   const msg = (e as Error).message;
-                  console.error('[proxy] ALL tiers failed — tier 6 error:', msg);
+                  console.error('[proxy] ALL tiers failed — tier 9 error:', msg);
                   ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ error: `All AI backends failed (started at tier ${startTier}): ${msg}` })}\n\n`));
                 }
                 break;
@@ -1645,7 +1682,7 @@ Deno.serve(async (req: Request) => {
       });
 
     } else {
-      // ── Non-streaming chat: 6-tier ────────────────────────────────────────────
+      // ── Non-streaming chat: 9-tier ────────────────────────────────────────────
 
       // 1 — Google/Gemma-4-31B (AI Studio, 256K ctx — primary)
       try {
@@ -1661,35 +1698,59 @@ Deno.serve(async (req: Request) => {
         } catch (e) { errs.push(`or-gemma4: ${(e as Error).message}`); }
       }
 
-      // 3 — Google/Flash-lite (AI Studio, benchmark 534ms, marker-perfect)
+      // 3 — OpenRouter/Llama-3.3-70B (separate OR bucket from Gemma)
+      if (!text) {
+        try {
+          text = await callOpenRouter('meta-llama/llama-3.3-70b-instruct:free', body, 30_000, 70_000);
+          if (text) console.log('[proxy] served by OpenRouter/Llama-3.3-70B (tier 3 non-stream)');
+        } catch (e) { errs.push(`or-llama33: ${(e as Error).message}`); }
+      }
+
+      // 4 — OpenRouter/DeepSeek-V3 (separate OR bucket, strong instruction-following)
+      if (!text) {
+        try {
+          text = await callOpenRouter('deepseek/deepseek-v3:free', body, 30_000, 70_000);
+          if (text) console.log('[proxy] served by OpenRouter/DeepSeek-V3 (tier 4 non-stream)');
+        } catch (e) { errs.push(`or-deepseek-v3: ${(e as Error).message}`); }
+      }
+
+      // 5 — OpenRouter/Nemotron-Ultra-550B (separate OR bucket, 1M ctx)
+      if (!text) {
+        try {
+          text = await callOpenRouter('nvidia/nemotron-3-ultra-550b-a55b:free', body, 30_000, 70_000);
+          if (text) console.log('[proxy] served by OpenRouter/Nemotron-Ultra-550B (tier 5 non-stream)');
+        } catch (e) { errs.push(`or-nemotron-ultra: ${(e as Error).message}`); }
+      }
+
+      // 6 — OpenRouter/Nemotron-Super-49B (separate OR bucket, instruction-optimised)
+      if (!text) {
+        try {
+          text = await callOpenRouter('nvidia/llama-3.3-nemotron-super-49b-v1.5:free', body, 20_000, 70_000);
+          if (text) console.log('[proxy] served by OpenRouter/Nemotron-Super-49B (tier 6 non-stream)');
+        } catch (e) { errs.push(`or-nemotron49: ${(e as Error).message}`); }
+      }
+
+      // 7 — Google/Flash-lite (AI Studio, fast fallback before shared NIM pool)
       if (!text) {
         try {
           text = await callGoogle('gemini-3.1-flash-lite', body, 70_000, 70_000);
-          if (text) console.log('[proxy] served by Google/Flash-lite (tier 3 non-stream)');
+          if (text) console.log('[proxy] served by Google/Flash-lite (tier 7 non-stream)');
         } catch (e) { errs.push(`flash-lite: ${(e as Error).message}`); }
       }
 
-      // 4 — NIM/Llama-3.3-70B (70B, 19M calls, 12s TTFT fast-fail)
-      if (!text) {
-        try {
-          text = await callNvidia('meta/llama-3.3-70b-instruct', body, 12_000, 70_000);
-          if (text) console.log('[proxy] served by NIM/Llama-3.3-70B (tier 4 non-stream)');
-        } catch (e) { errs.push(`nim-llama33: ${(e as Error).message}`); }
-      }
-
-      // 5 — NIM/Nemotron-Ultra-550B (550B MoE, 1M ctx, 12s TTFT)
+      // 8 — NIM/Nemotron-Ultra-550B (direct NIM, shared pool — 12s TTFT fast-fail)
       if (!text) {
         try {
           text = await callNvidia('nvidia/nemotron-3-ultra-550b-a55b', body, 12_000, 70_000);
-          if (text) console.log('[proxy] served by NIM/Nemotron-Ultra-550B (tier 5 non-stream)');
+          if (text) console.log('[proxy] served by NIM/Nemotron-Ultra-550B (tier 8 non-stream)');
         } catch (e) { errs.push(`nim-ultra: ${(e as Error).message}`); }
       }
 
-      // 6 — NIM/Nemotron-49B-v1.5 (49B instruction-following, 12s TTFT)
+      // 9 — NIM/Nemotron-49B-v1.5 (direct NIM, last resort)
       if (!text) {
         try {
           text = await callNvidia('nvidia/llama-3.3-nemotron-super-49b-v1.5', body, 12_000, 70_000);
-          if (text) console.log('[proxy] served by NIM/Nemotron-49B-v1.5 (tier 6 non-stream)');
+          if (text) console.log('[proxy] served by NIM/Nemotron-49B-v1.5 (tier 9 non-stream)');
         } catch (e) { errs.push(`nim-nemotron49: ${(e as Error).message}`); }
       }
     }
