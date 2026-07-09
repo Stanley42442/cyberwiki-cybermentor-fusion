@@ -1389,7 +1389,7 @@ Deno.serve(async (req: Request) => {
         runTier(3, 'NIM/DeepSeek-V4-Flash',
           () => callNvidia('deepseek-ai/deepseek-v4-flash', PROBE, DEADLINE, DEADLINE)),
         runTier(4, 'NIM/Nemotron-49B-v1.5',
-          () => callNvidia('nvidia/llama-3.3-nemotron-super-49b-v1.5', PROBE, DEADLINE, DEADLINE)),
+          () => callNvidia('nvidia/nemotron-3-super-120b-a12b', PROBE, DEADLINE, DEADLINE)),
         runTier(5, 'Google/Flash-lite',
           () => callGoogle('gemini-3.1-flash-lite', PROBE, DEADLINE, DEADLINE)),
         runTier(6, 'Google/Gemma-4-31B',
@@ -1534,12 +1534,12 @@ Deno.serve(async (req: Request) => {
       //   1 → gemma-4-31b-it                          (Google AI Studio,  70s/80s — best quality, 2 keys)
       //   2 → google/gemma-4-31b-it:free              (OpenRouter,        70s     — separate OR quota)
       //   3 → meta-llama/llama-3.3-70b-instruct:free  (OpenRouter,        30s     — separate OR bucket)
-      //   4 → deepseek/deepseek-v3:free               (OpenRouter,        30s     — separate OR bucket)
+      //   4 → nvidia/nemotron-3-super-120b-a12b:free  (OpenRouter,        30s     — separate OR bucket; DeepSeek free gone Jul 2026)
       //   5 → nvidia/nemotron-3-ultra-550b-a55b:free  (OpenRouter,        30s     — separate OR bucket)
-      //   6 → nvidia/nemotron-3-super-49b-v1.5:free   (OpenRouter,        20s     — separate OR bucket)
+      //   6 → nvidia/nemotron-3-nano-30b-a3b:free     (OpenRouter,        20s     — separate OR bucket; Nemotron Super 49B gone Jul 2026)
       //   7 → gemini-3.1-flash-lite                   (Google AI Studio,  8s/18s  — fast, reliable)
       //   8 → nvidia/nemotron-3-ultra-550b-a55b        (NVIDIA NIM direct, 12s     — shared pool)
-      //   9 → nvidia/llama-3.3-nemotron-super-49b-v1.5 (NVIDIA NIM direct, 12s    — last resort)
+      //   9 → nvidia/nemotron-3-super-120b-a12b        (NVIDIA NIM direct, 12s    — last resort)
       const startTier: number = ((body as Record<string, unknown>).startTier as number) ?? 1;
       const enc = new TextEncoder();
       const stream = new ReadableStream<Uint8Array>({
@@ -1592,7 +1592,7 @@ Deno.serve(async (req: Request) => {
               case 4: {
                 // OpenRouter/DeepSeek-V3: separate OR bucket, strong instruction-following
                 try {
-                  await callOpenRouterStream('deepseek/deepseek-v3:free', body, ctrl, enc, 30_000, 70_000, sb);
+                  await callOpenRouterStream('nvidia/nemotron-3-super-120b-a12b:free', body, ctrl, enc, 30_000, 70_000, sb);
                   streamed = true;
                   console.log('[proxy] served by OpenRouter/DeepSeek-V3 (tier 4)');
                 } catch (e) {
@@ -1614,7 +1614,7 @@ Deno.serve(async (req: Request) => {
               case 6: {
                 // OpenRouter/Nemotron-Super-49B: separate OR bucket, instruction-optimised
                 try {
-                  await callOpenRouterStream('nvidia/llama-3.3-nemotron-super-49b-v1.5:free', body, ctrl, enc, 20_000, 70_000, sb);
+                  await callOpenRouterStream('nvidia/nemotron-3-nano-30b-a3b:free', body, ctrl, enc, 20_000, 70_000, sb);
                   streamed = true;
                   console.log('[proxy] served by OpenRouter/Nemotron-Super-49B (tier 6)');
                 } catch (e) {
@@ -1648,7 +1648,7 @@ Deno.serve(async (req: Request) => {
               default: {
                 // NIM/Nemotron-49B-v1.5: direct NIM, last resort
                 try {
-                  await callNvidiaStream('nvidia/llama-3.3-nemotron-super-49b-v1.5', body, ctrl, enc, 12_000, 70_000, sb);
+                  await callNvidiaStream('nvidia/nemotron-3-super-120b-a12b', body, ctrl, enc, 12_000, 70_000, sb);
                   streamed = true;
                   console.log('[proxy] served by NIM/Nemotron-49B-v1.5 (tier 9)');
                 } catch (e) {
@@ -1709,9 +1709,9 @@ Deno.serve(async (req: Request) => {
       // 4 — OpenRouter/DeepSeek-V3 (separate OR bucket, strong instruction-following)
       if (!text) {
         try {
-          text = await callOpenRouter('deepseek/deepseek-v3:free', body, 30_000, 70_000);
+          text = await callOpenRouter('nvidia/nemotron-3-super-120b-a12b:free', body, 30_000, 70_000);
           if (text) console.log('[proxy] served by OpenRouter/DeepSeek-V3 (tier 4 non-stream)');
-        } catch (e) { errs.push(`or-deepseek-v3: ${(e as Error).message}`); }
+        } catch (e) { errs.push(`or-nemotron-super-120b: ${(e as Error).message}`); }
       }
 
       // 5 — OpenRouter/Nemotron-Ultra-550B (separate OR bucket, 1M ctx)
@@ -1725,7 +1725,7 @@ Deno.serve(async (req: Request) => {
       // 6 — OpenRouter/Nemotron-Super-49B (separate OR bucket, instruction-optimised)
       if (!text) {
         try {
-          text = await callOpenRouter('nvidia/llama-3.3-nemotron-super-49b-v1.5:free', body, 20_000, 70_000);
+          text = await callOpenRouter('nvidia/nemotron-3-nano-30b-a3b:free', body, 20_000, 70_000);
           if (text) console.log('[proxy] served by OpenRouter/Nemotron-Super-49B (tier 6 non-stream)');
         } catch (e) { errs.push(`or-nemotron49: ${(e as Error).message}`); }
       }
@@ -1749,7 +1749,7 @@ Deno.serve(async (req: Request) => {
       // 9 — NIM/Nemotron-49B-v1.5 (direct NIM, last resort)
       if (!text) {
         try {
-          text = await callNvidia('nvidia/llama-3.3-nemotron-super-49b-v1.5', body, 12_000, 70_000);
+          text = await callNvidia('nvidia/nemotron-3-super-120b-a12b', body, 12_000, 70_000);
           if (text) console.log('[proxy] served by NIM/Nemotron-49B-v1.5 (tier 9 non-stream)');
         } catch (e) { errs.push(`nim-nemotron49: ${(e as Error).message}`); }
       }
