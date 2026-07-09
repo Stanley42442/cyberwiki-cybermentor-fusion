@@ -349,11 +349,13 @@ const PLANNING_BULLET_RE_TUTOR =
 
 function findPlanningEndTutor(lines: string[]): number {
   let lastPlanLine = -1;
+  let misses = 0;
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i].trim();
-    if (!t) continue;
-    if (PLANNING_BULLET_RE_TUTOR.test(t)) { lastPlanLine = i; }
-    else break;
+    if (!t) continue; // blank lines never break the block
+    if (PLANNING_BULLET_RE_TUTOR.test(t)) { lastPlanLine = i; misses = 0; }
+    else if (/^[•·\*\-]\s/.test(t) && misses < 1) { misses++; } // tolerate one unrecognised bullet mid-block
+    else break; // non-bullet line, or second consecutive unrecognised bullet — end scan
   }
   return lastPlanLine >= 2 ? lastPlanLine + 1 : 0;
 }

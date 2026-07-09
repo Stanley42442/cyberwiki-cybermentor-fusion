@@ -444,13 +444,15 @@ const PLANNING_BULLET_RE =
  *  the first non-planning line (or 0 if nothing looked like a planning block). */
 function findPlanningEnd(lines: string[]): number {
   let lastPlanLine = -1;
+  let misses = 0;
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i].trim();
-    if (!t) continue; // blank lines don't break the block
-    if (PLANNING_BULLET_RE.test(t)) { lastPlanLine = i; }
-    else break; // first non-plan, non-blank line ends the scan
+    if (!t) continue; // blank lines never break the block
+    if (PLANNING_BULLET_RE.test(t)) { lastPlanLine = i; misses = 0; }
+    else if (/^[•·\*\-]\s/.test(t) && misses < 1) { misses++; } // tolerate one unrecognised bullet mid-block
+    else break; // non-bullet line, or second consecutive unrecognised bullet — end scan
   }
-  return lastPlanLine >= 2 ? lastPlanLine + 1 : 0; // only strip if ≥3 planning lines found
+  return lastPlanLine >= 2 ? lastPlanLine + 1 : 0;
 }
 
 function stripAIThinking(raw: string): string {
