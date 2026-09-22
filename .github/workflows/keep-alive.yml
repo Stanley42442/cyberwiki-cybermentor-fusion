@@ -2,7 +2,7 @@ name: Supabase Keep-Alive
 
 on:
   schedule:
-    - cron: "0 8 */3 * *"
+    - cron: '0 8 */3 * *'
   workflow_dispatch:
 
 jobs:
@@ -10,17 +10,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping Supabase REST API
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
-            "${SUPABASE_URL}/rest/v1/" \
-            -H "apikey: ${SUPABASE_ANON_KEY}" \
-            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}")
+            "https://edksbqtouccmbvlrtnsw.supabase.co/rest/v1/" \
+            -H "apikey: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVka3NicXRvdWNjbWJ2bHJ0bnN3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY0NjY2NDYsImV4cCI6MjA5MjA0MjY0Nn0.lMfTqLKP3SWf_duWTQ-tFxfG2PsJktRJvZup0W3JthA" \
+            -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVka3NicXRvdWNjbWJ2bHJ0bnN3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY0NjY2NDYsImV4cCI6MjA5MjA0MjY0Nn0.lMfTqLKP3SWf_duWTQ-tFxfG2PsJktRJvZup0W3JthA")
+
           echo "Response status: $STATUS"
+
           if [ "$STATUS" -lt 200 ] || [ "$STATUS" -gt 299 ]; then
             echo "Ping failed with status $STATUS"
             exit 1
           fi
+
           echo "Supabase is alive."
