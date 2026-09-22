@@ -1,4 +1,3 @@
-cat > .github/workflows/keep-alive.yml << 'EOF'
 name: Supabase Keep-Alive
 
 on:
@@ -28,8 +27,3 @@ jobs:
           fi
 
           echo "Supabase is alive."
-EOF
-
-git add .github/workflows/keep-alive.yml
-git commit -m "fix: pass Supabase secrets via env vars"
-git push
