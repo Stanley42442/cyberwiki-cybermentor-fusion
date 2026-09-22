@@ -1,21 +1,24 @@
+cat > .github/workflows/keep-alive.yml << 'EOF'
 name: Supabase Keep-Alive
 
 on:
   schedule:
-    # Runs every 3 days at 08:00 UTC
     - cron: '0 8 */3 * *'
-  workflow_dispatch: # Allow manual trigger
+  workflow_dispatch:
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
       - name: Ping Supabase REST API
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
-            "${{ secrets.SUPABASE_URL }}/rest/v1/" \
-            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
-            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}")
+            "${SUPABASE_URL}/rest/v1/" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}")
 
           echo "Response status: $STATUS"
 
@@ -25,3 +28,8 @@ jobs:
           fi
 
           echo "Supabase is alive."
+EOF
+
+git add .github/workflows/keep-alive.yml
+git commit -m "fix: pass Supabase secrets via env vars"
+git push
