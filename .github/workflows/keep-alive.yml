@@ -2,14 +2,14 @@ name: Keep CyberMentor Alive
 
 on:
   schedule:
-    - cron: '0 5 */3 * *'
+    - cron: '0 5 * * *'
   workflow_dispatch:
 
 jobs:
   ping:
     name: Ping all services
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Ping Supabase via keep-alive edge function
@@ -39,10 +39,10 @@ jobs:
             echo "Management API restore → HTTP $RESTORE_HTTP"
             cat /tmp/restore_body.txt 2>/dev/null || true
 
-            # Poll every 20s for up to 4 minutes (12 attempts)
+            # Poll every 20s for up to 5 minutes (15 attempts)
             RESTORED=false
-            for i in $(seq 1 12); do
-              echo "Waiting 20s before re-check attempt $i/12..."
+            for i in $(seq 1 15); do
+              echo "Waiting 20s before re-check attempt $i/15..."
               sleep 20
 
               RECHECK=$(curl -s -o /tmp/recheck_body.txt -w "%{http_code}" \
@@ -60,7 +60,7 @@ jobs:
             done
 
             if [ "$RESTORED" != "true" ]; then
-              echo "::error::Supabase still not responding after 4 minutes. Manual intervention needed."
+              echo "::error::Supabase still not responding after 5 minutes. Manual intervention needed."
               exit 1
             fi
 
