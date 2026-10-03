@@ -13,33 +13,33 @@ jobs:
 
     steps:
       - name: Ping Supabase via keep-alive edge function
-        id: ping
         run: |
           PROJECT_REF="edksbqtouccmbvlrtnsw"
 
+          # || true prevents curl host-resolution failures (exit code 6)
+          # from killing the script before we can handle them
           HTTP=$(curl -s -o /tmp/sb_body.txt -w "%{http_code}" \
             --max-time 30 \
             -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
-            "${{ secrets.SUPABASE_URL }}/functions/v1/keep-alive")
+            "${{ secrets.SUPABASE_URL }}/functions/v1/keep-alive") || true
 
           echo "Supabase → HTTP $HTTP"
-          cat /tmp/sb_body.txt
-          echo "http_code=$HTTP" >> "$GITHUB_OUTPUT"
+          cat /tmp/sb_body.txt 2>/dev/null || true
 
           if [ "$HTTP" = "200" ]; then
             echo "Supabase is alive."
           else
-            echo "::warning::keep-alive function returned $HTTP — project may be paused. Attempting restore..."
+            echo "::warning::keep-alive returned '$HTTP' — project is paused or unreachable. Attempting restore..."
 
             RESTORE_HTTP=$(curl -s -o /tmp/restore_body.txt -w "%{http_code}" \
               -X POST \
               --max-time 30 \
               -H "Authorization: Bearer ${{ secrets.SUPABASE_ACCESS_TOKEN }}" \
               -H "Content-Type: application/json" \
-              "https://api.supabase.com/v1/projects/${PROJECT_REF}/restore")
+              "https://api.supabase.com/v1/projects/${PROJECT_REF}/restore") || true
 
             echo "Management API restore → HTTP $RESTORE_HTTP"
-            cat /tmp/restore_body.txt
+            cat /tmp/restore_body.txt 2>/dev/null || true
 
             echo "Waiting 90s for project to come back online..."
             sleep 90
@@ -47,10 +47,10 @@ jobs:
             RECHECK=$(curl -s -o /tmp/recheck_body.txt -w "%{http_code}" \
               --max-time 30 \
               -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
-              "${{ secrets.SUPABASE_URL }}/functions/v1/keep-alive")
+              "${{ secrets.SUPABASE_URL }}/functions/v1/keep-alive") || true
 
             echo "Re-check → HTTP $RECHECK"
-            cat /tmp/recheck_body.txt
+            cat /tmp/recheck_body.txt 2>/dev/null || true
 
             if [ "$RECHECK" != "200" ]; then
               echo "::error::Supabase still not responding after restore (HTTP $RECHECK). Manual intervention needed."
@@ -68,7 +68,7 @@ jobs:
             --retry-delay 5 \
             -o /dev/null \
             -w "%{http_code}" \
-            "${{ secrets.FRONTEND_URL }}")
+            "${{ secrets.FRONTEND_URL }}") || true
           echo "Vercel → HTTP $HTTP"
           if [ "$HTTP" != "200" ]; then
             echo "::warning::Vercel returned $HTTP"
