@@ -188,8 +188,11 @@ class Logger {
       // Persist
       try { localStorage.setItem(this.config.storageKey, JSON.stringify(this.buffer)); } catch { /**/ }
 
-      // Queue for remote flush
-      if (this.config.remoteFlushUrl) {
+      // Queue for remote flush — exclude noise levels (network, debug, trace)
+      // to prevent: (a) routine API polls flooding the queue, and
+      // (b) flushRemote's own fetch call self-logging → perpetual flush loop.
+      const REMOTE_LEVELS = new Set(['info', 'warn', 'error', 'fatal']);
+      if (this.config.remoteFlushUrl && REMOTE_LEVELS.has(level)) {
         this.remotePending.push(entry);
       }
 
@@ -360,6 +363,7 @@ class Logger {
     if (this.config.enableNetworkInterception) {
       try {
         const origFetch = window.fetch.bind(window);
+        (window as unknown as Record<string, unknown>).__origFetch = origFetch;
         const self = this;
         window.fetch = async function (...args: Parameters<typeof fetch>) {
           const input = args[0];
