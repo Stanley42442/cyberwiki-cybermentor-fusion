@@ -101,13 +101,13 @@ function rowToUser(row: Record<string, unknown>): UserProfile {
 }
 
 // Supabase query with timeout — prevents infinite hang
-// 10 s is enough: if the DB hasn't responded in 10 s it's a cold-start or
-// network issue. We fall back to the localStorage cache immediately and
-// schedule a background retry so the profile refreshes once the DB recovers.
-// (Previous value was 25 s — too long for users to wait on a cold connection.)
+// 20 s gives cold-start enough headroom to succeed on first attempt instead of
+// timing out, logging an error, falling back to cache, and retrying.
+// Safe to increase because setLoading(false) fires before loadProfile runs —
+// the user already sees the page from cache, so a longer timeout costs them nothing.
 // Accept PromiseLike<T> so Supabase PostgREST builders (which only implement .then(),
 // not the full Promise interface) are valid arguments.
-async function withTimeout<T>(promise: PromiseLike<T>, ms = 10000): Promise<T> {
+async function withTimeout<T>(promise: PromiseLike<T>, ms = 20000): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(`Query timed out after ${ms}ms`)), ms);
