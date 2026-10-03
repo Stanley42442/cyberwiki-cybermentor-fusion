@@ -13,10 +13,16 @@ type HealthState = 'checking' | 'alive' | 'waking';
 
 async function probeSupabase(): Promise<boolean> {
   try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/`, {
-      headers: { apikey: SUPABASE_KEY },
-      signal: AbortSignal.timeout(8000),
-    });
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/keep_alive_log?select=last_ping&limit=1`,
+      {
+        headers: {
+          apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${SUPABASE_KEY}`,
+        },
+        signal: AbortSignal.timeout(8000),
+      }
+    );
     return res.ok;
   } catch {
     return false;
@@ -26,7 +32,9 @@ async function probeSupabase(): Promise<boolean> {
 // ── Waking-up screen ────────────────────────────────────────────────────────
 
 function WakingUpScreen({ attempt }: { attempt: number }) {
-  const dots = '.'.repeat((attempt % 3) + 1).padEnd(3, '\u00a0');
+  const ellipsis = ['   ', '.  ', '.. ', '...'][attempt % 4];
+  const elapsedSeconds = attempt * (POLL_INTERVAL_MS / 1000);
+  const showExtraNote = elapsedSeconds >= 60;
 
   return (
     <div style={{
@@ -38,17 +46,16 @@ function WakingUpScreen({ attempt }: { attempt: number }) {
       justifyContent: 'center',
       padding: '2rem',
       fontFamily: "'JetBrains Mono', 'Space Grotesk', monospace",
-      color: 'hsl(192, 100%, 50%)',
       textAlign: 'center',
-      gap: '1rem',
+      gap: '1.25rem',
     }}>
-      {/* Animated pulse ring */}
-      <div style={{ position: 'relative', width: 64, height: 64, marginBottom: '0.5rem' }}>
+      {/* Spinner */}
+      <div style={{ position: 'relative', width: 72, height: 72, marginBottom: '0.25rem' }}>
         <div style={{
           position: 'absolute', inset: 0,
           borderRadius: '50%',
           border: '2px solid hsl(192, 100%, 50%)',
-          opacity: 0.25,
+          opacity: 0.15,
         }} />
         <div style={{
           position: 'absolute', inset: 4,
@@ -60,38 +67,63 @@ function WakingUpScreen({ attempt }: { attempt: number }) {
         <div style={{
           position: 'absolute', inset: 0,
           display: 'flex', alignItems: 'center', justifyContent: 'center',
-          fontSize: '1.5rem',
+          fontSize: '1.75rem',
         }}>
           ⚡
         </div>
       </div>
 
+      {/* Heading */}
       <h1 style={{
-        fontSize: '1.25rem',
+        fontSize: '1.3rem',
         letterSpacing: '0.06em',
         color: 'hsl(192, 100%, 50%)',
         margin: 0,
       }}>
-        Waking up{dots}
+        We're waking up{ellipsis}
       </h1>
 
+      {/* Apology */}
       <p style={{
-        color: 'hsl(210, 25%, 70%)',
-        maxWidth: 380,
-        fontSize: '0.875rem',
-        lineHeight: 1.6,
+        color: 'hsl(210, 25%, 75%)',
+        maxWidth: 400,
+        fontSize: '0.9rem',
+        lineHeight: 1.7,
         margin: 0,
       }}>
-        CyberWiki is starting up after a period of inactivity.
-        This usually takes under a minute — hang tight.
+        We're really sorry for the wait. CyberWiki went to sleep after a period
+        of inactivity and is now starting back up. This usually takes{' '}
+        <span style={{ color: 'hsl(192, 100%, 70%)', fontWeight: 600 }}>
+          less than a minute
+        </span>
+        {' '}— we appreciate your patience.
       </p>
 
+      {/* Extra note after 60 seconds */}
+      {showExtraNote && (
+        <p style={{
+          color: 'hsl(38, 92%, 65%)',
+          maxWidth: 400,
+          fontSize: '0.82rem',
+          lineHeight: 1.6,
+          margin: 0,
+          padding: '0.75rem 1rem',
+          border: '1px solid hsl(38, 92%, 35%)',
+          borderRadius: '0.5rem',
+          background: 'hsl(38, 92%, 8%)',
+        }}>
+          Still starting up — this is taking a little longer than usual.
+          Please don't close the tab; we'll get you in as soon as possible.
+        </p>
+      )}
+
+      {/* Retry indicator */}
       <p style={{
-        color: 'hsl(215, 20%, 45%)',
+        color: 'hsl(215, 20%, 40%)',
         fontSize: '0.75rem',
         margin: 0,
       }}>
-        Retrying automatically{dots}
+        Checking again automatically{ellipsis}
       </p>
 
       <style>{`
@@ -106,7 +138,7 @@ function WakingUpScreen({ attempt }: { attempt: number }) {
 // ── Gate ────────────────────────────────────────────────────────────────────
 
 export function SupabaseHealthGate({ children }: { children: React.ReactNode }) {
-  const [health, setHealth] = useState<HealthState>('waking');
+  const [health, setHealth] = useState<HealthState>('checking');
   const [attempt, setAttempt] = useState(0);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -134,7 +166,24 @@ export function SupabaseHealthGate({ children }: { children: React.ReactNode }) 
     };
   }, [health, check]);
 
-  if (health === 'checking') return null; // brief flash before first probe resolves
-  if (health === 'waking')   return <WakingUpScreen attempt={attempt} />;
+  if (health === 'checking') return (
+    <div style={{
+      minHeight: '100vh',
+      background: 'hsl(217, 62%, 8%)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+    }}>
+      <div style={{
+        width: 36, height: 36,
+        borderRadius: '50%',
+        border: '2px solid transparent',
+        borderTopColor: 'hsl(192, 100%, 50%)',
+        animation: 'spin 1s linear infinite',
+      }} />
+      <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+    </div>
+  );
+  if (health === 'waking') return <WakingUpScreen attempt={attempt} />;
   return <>{children}</>;
 }
