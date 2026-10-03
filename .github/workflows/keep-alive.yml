@@ -2,7 +2,8 @@ name: Keep CyberMentor Alive
 
 on:
   schedule:
-    - cron: '0 5 * * *'
+    - cron: '37 8 * * *'   # 08:37 UTC — morning run
+    - cron: '14 19 * * *'  # 19:14 UTC — evening run
   workflow_dispatch:
 
 jobs:
@@ -12,7 +13,8 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - name: Ping Supabase via keep-alive edge function
+      - name: Ping Supabase via keep-alive edge function (primary)
+        id: primary
         run: |
           PROJECT_REF="edksbqtouccmbvlrtnsw"
 
@@ -21,51 +23,68 @@ jobs:
             -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
             "${{ secrets.SUPABASE_URL }}/functions/v1/keep-alive") || true
 
-          echo "Supabase → HTTP $HTTP"
+          echo "Primary (edge function) → HTTP $HTTP"
           cat /tmp/sb_body.txt 2>/dev/null || true
+          echo "http_code=$HTTP" >> "$GITHUB_OUTPUT"
 
-          if [ "$HTTP" = "200" ]; then
-            echo "Supabase is alive."
-          else
-            echo "::warning::keep-alive returned '$HTTP' — project is paused or unreachable. Attempting restore..."
+      - name: Fallback — REST ping if primary failed
+        if: steps.primary.outputs.http_code != '200'
+        id: fallback
+        run: |
+          echo "::warning::Primary ping returned '${{ steps.primary.outputs.http_code }}' — trying REST fallback..."
 
-            RESTORE_HTTP=$(curl -s -o /tmp/restore_body.txt -w "%{http_code}" \
-              -X POST \
+          HTTP=$(curl -s -o /tmp/fb_body.txt -w "%{http_code}" \
+            --max-time 30 \
+            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
+            "${{ secrets.SUPABASE_URL }}/rest/v1/profiles?select=id&limit=1") || true
+
+          echo "Fallback (REST) → HTTP $HTTP"
+          cat /tmp/fb_body.txt 2>/dev/null || true
+          echo "http_code=$HTTP" >> "$GITHUB_OUTPUT"
+
+      - name: Last resort — Management API restore if both failed
+        if: steps.primary.outputs.http_code != '200' && steps.fallback.outputs.http_code != '200'
+        run: |
+          PROJECT_REF="edksbqtouccmbvlrtnsw"
+          echo "::warning::Both pings failed — project is likely paused. Attempting restore..."
+
+          RESTORE_HTTP=$(curl -s -o /tmp/restore_body.txt -w "%{http_code}" \
+            -X POST \
+            --max-time 30 \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_ACCESS_TOKEN }}" \
+            -H "Content-Type: application/json" \
+            "https://api.supabase.com/v1/projects/${PROJECT_REF}/restore") || true
+
+          echo "Management API restore → HTTP $RESTORE_HTTP"
+          cat /tmp/restore_body.txt 2>/dev/null || true
+
+          # Poll every 20s for up to 5 minutes (15 attempts)
+          RESTORED=false
+          for i in $(seq 1 15); do
+            echo "Waiting 20s before re-check attempt $i/15..."
+            sleep 20
+
+            RECHECK=$(curl -s -o /tmp/recheck_body.txt -w "%{http_code}" \
               --max-time 30 \
-              -H "Authorization: Bearer ${{ secrets.SUPABASE_ACCESS_TOKEN }}" \
-              -H "Content-Type: application/json" \
-              "https://api.supabase.com/v1/projects/${PROJECT_REF}/restore") || true
+              -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
+              "${{ secrets.SUPABASE_URL }}/functions/v1/keep-alive") || true
 
-            echo "Management API restore → HTTP $RESTORE_HTTP"
-            cat /tmp/restore_body.txt 2>/dev/null || true
+            echo "Re-check $i → HTTP $RECHECK"
+            cat /tmp/recheck_body.txt 2>/dev/null || true
 
-            # Poll every 20s for up to 5 minutes (15 attempts)
-            RESTORED=false
-            for i in $(seq 1 15); do
-              echo "Waiting 20s before re-check attempt $i/15..."
-              sleep 20
-
-              RECHECK=$(curl -s -o /tmp/recheck_body.txt -w "%{http_code}" \
-                --max-time 30 \
-                -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
-                "${{ secrets.SUPABASE_URL }}/functions/v1/keep-alive") || true
-
-              echo "Re-check $i → HTTP $RECHECK"
-              cat /tmp/recheck_body.txt 2>/dev/null || true
-
-              if [ "$RECHECK" = "200" ]; then
-                RESTORED=true
-                break
-              fi
-            done
-
-            if [ "$RESTORED" != "true" ]; then
-              echo "::error::Supabase still not responding after 5 minutes. Manual intervention needed."
-              exit 1
+            if [ "$RECHECK" = "200" ]; then
+              RESTORED=true
+              break
             fi
+          done
 
-            echo "Project restored and confirmed alive."
+          if [ "$RESTORED" != "true" ]; then
+            echo "::error::Supabase still not responding after 5 minutes. Manual intervention needed."
+            exit 1
           fi
+
+          echo "Project restored and confirmed alive."
 
       - name: Ping Vercel
         run: |
