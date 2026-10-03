@@ -16,8 +16,6 @@ jobs:
         run: |
           PROJECT_REF="edksbqtouccmbvlrtnsw"
 
-          # || true prevents curl host-resolution failures (exit code 6)
-          # from killing the script before we can handle them
           HTTP=$(curl -s -o /tmp/sb_body.txt -w "%{http_code}" \
             --max-time 30 \
             -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
@@ -41,19 +39,28 @@ jobs:
             echo "Management API restore → HTTP $RESTORE_HTTP"
             cat /tmp/restore_body.txt 2>/dev/null || true
 
-            echo "Waiting 90s for project to come back online..."
-            sleep 90
+            # Poll every 20s for up to 4 minutes (12 attempts)
+            RESTORED=false
+            for i in $(seq 1 12); do
+              echo "Waiting 20s before re-check attempt $i/12..."
+              sleep 20
 
-            RECHECK=$(curl -s -o /tmp/recheck_body.txt -w "%{http_code}" \
-              --max-time 30 \
-              -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
-              "${{ secrets.SUPABASE_URL }}/functions/v1/keep-alive") || true
+              RECHECK=$(curl -s -o /tmp/recheck_body.txt -w "%{http_code}" \
+                --max-time 30 \
+                -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
+                "${{ secrets.SUPABASE_URL }}/functions/v1/keep-alive") || true
 
-            echo "Re-check → HTTP $RECHECK"
-            cat /tmp/recheck_body.txt 2>/dev/null || true
+              echo "Re-check $i → HTTP $RECHECK"
+              cat /tmp/recheck_body.txt 2>/dev/null || true
 
-            if [ "$RECHECK" != "200" ]; then
-              echo "::error::Supabase still not responding after restore (HTTP $RECHECK). Manual intervention needed."
+              if [ "$RECHECK" = "200" ]; then
+                RESTORED=true
+                break
+              fi
+            done
+
+            if [ "$RESTORED" != "true" ]; then
+              echo "::error::Supabase still not responding after 4 minutes. Manual intervention needed."
               exit 1
             fi
 
