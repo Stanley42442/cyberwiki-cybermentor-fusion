@@ -13,11 +13,14 @@ type HealthState = 'checking' | 'alive' | 'waking';
 
 async function probeSupabase(): Promise<boolean> {
   try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/`, {
+    // ANY HTTP response means the server is up and responding.
+    // Only a network error or timeout means the project is paused/down.
+    // We do NOT check res.ok — a 401 (bad/missing key) still means Supabase is alive.
+    await fetch(`${SUPABASE_URL}/rest/v1/`, {
       headers: { apikey: SUPABASE_KEY },
       signal: AbortSignal.timeout(8000),
     });
-    return res.ok;
+    return true;
   } catch {
     return false;
   }
