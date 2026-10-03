@@ -13,16 +13,10 @@ type HealthState = 'checking' | 'alive' | 'waking';
 
 async function probeSupabase(): Promise<boolean> {
   try {
-    const res = await fetch(
-      `${SUPABASE_URL}/rest/v1/keep_alive_log?select=last_ping&limit=1`,
-      {
-        headers: {
-          apikey: SUPABASE_KEY,
-          Authorization: `Bearer ${SUPABASE_KEY}`,
-        },
-        signal: AbortSignal.timeout(8000),
-      }
-    );
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/`, {
+      headers: { apikey: SUPABASE_KEY },
+      signal: AbortSignal.timeout(8000),
+    });
     return res.ok;
   } catch {
     return false;
@@ -116,6 +110,23 @@ function WakingUpScreen({ attempt }: { attempt: number }) {
           Please don't close the tab; we'll get you in as soon as possible.
         </p>
       )}
+
+      {/* Manual refresh */}
+      <button
+        onClick={() => window.location.reload()}
+        style={{
+          background: 'transparent',
+          border: '1px solid hsl(192, 100%, 30%)',
+          borderRadius: '0.4rem',
+          color: 'hsl(192, 100%, 60%)',
+          cursor: 'pointer',
+          fontSize: '0.8rem',
+          padding: '0.4rem 1rem',
+          margin: 0,
+        }}
+      >
+        Refresh now
+      </button>
 
       {/* Retry indicator */}
       <p style={{
