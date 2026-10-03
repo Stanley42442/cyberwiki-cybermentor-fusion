@@ -106,7 +106,7 @@ function WakingUpScreen({ attempt }: { attempt: number }) {
 // ── Gate ────────────────────────────────────────────────────────────────────
 
 export function SupabaseHealthGate({ children }: { children: React.ReactNode }) {
-  const [health, setHealth] = useState<HealthState>('checking');
+  const [health, setHealth] = useState<HealthState>('waking');
   const [attempt, setAttempt] = useState(0);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
