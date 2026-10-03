@@ -13,6 +13,7 @@ import { CoursesProvider } from "@/lib/courses-context";
 import { ContributionsProvider } from "@/lib/contributions-context";
 import posthog from "posthog-js";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { SupabaseHealthGate } from "@/components/SupabaseHealthGate";
 import Index from "./pages/Index";
 import Browse from "./pages/Browse";
 import YearLevel from "./pages/YearLevel";
@@ -117,13 +118,15 @@ const App = () => (
           <BrowserRouter>
             <PostHogPageTracker />
             <ScrollToTop />
-            <AuthProvider>
-              <CoursesProvider>
-                <ContributionsProvider>
-                  <AnimatedRoutes />
-                </ContributionsProvider>
-              </CoursesProvider>
-            </AuthProvider>
+            <SupabaseHealthGate>
+              <AuthProvider>
+                <CoursesProvider>
+                  <ContributionsProvider>
+                    <AnimatedRoutes />
+                  </ContributionsProvider>
+                </CoursesProvider>
+              </AuthProvider>
+            </SupabaseHealthGate>
           </BrowserRouter>
         </TooltipProvider>
       </ThemeProvider>
