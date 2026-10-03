@@ -382,7 +382,10 @@ class Logger {
           try {
             const res = await origFetch(...args);
             const duration = Date.now() - start;
-            self.write(res.ok ? 'network' : 'error', 'network',
+            // 2xx → 'network' (normal), 4xx → 'warn' (expected client errors),
+            // 5xx → 'error' (real server problems). Never treat 4xx as errors.
+            const level = res.ok ? 'network' : res.status >= 500 ? 'error' : 'warn';
+            self.write(level, 'network',
               `${method} ${res.status} ${safeUrl}`,
               { status: res.status, ok: res.ok, ms: duration, statusText: res.statusText });
             return res;
