@@ -9,19 +9,55 @@ jobs:
   ping:
     name: Ping all services
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
 
     steps:
-      - name: Ping Supabase
+      - name: Ping Supabase via keep-alive edge function
+        id: ping
         run: |
+          PROJECT_REF="edksbqtouccmbvlrtnsw"
+
           HTTP=$(curl -s -o /tmp/sb_body.txt -w "%{http_code}" \
-            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
+            --max-time 30 \
             -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
-            "${{ secrets.SUPABASE_URL }}/rest/v1/profiles?select=id&limit=1")
+            "${{ secrets.SUPABASE_URL }}/functions/v1/keep-alive")
+
           echo "Supabase → HTTP $HTTP"
           cat /tmp/sb_body.txt
-          if [ "$HTTP" != "200" ]; then
-            echo "::warning::Supabase returned $HTTP"
+          echo "http_code=$HTTP" >> "$GITHUB_OUTPUT"
+
+          if [ "$HTTP" = "200" ]; then
+            echo "Supabase is alive."
+          else
+            echo "::warning::keep-alive function returned $HTTP — project may be paused. Attempting restore..."
+
+            RESTORE_HTTP=$(curl -s -o /tmp/restore_body.txt -w "%{http_code}" \
+              -X POST \
+              --max-time 30 \
+              -H "Authorization: Bearer ${{ secrets.SUPABASE_ACCESS_TOKEN }}" \
+              -H "Content-Type: application/json" \
+              "https://api.supabase.com/v1/projects/${PROJECT_REF}/restore")
+
+            echo "Management API restore → HTTP $RESTORE_HTTP"
+            cat /tmp/restore_body.txt
+
+            echo "Waiting 90s for project to come back online..."
+            sleep 90
+
+            RECHECK=$(curl -s -o /tmp/recheck_body.txt -w "%{http_code}" \
+              --max-time 30 \
+              -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
+              "${{ secrets.SUPABASE_URL }}/functions/v1/keep-alive")
+
+            echo "Re-check → HTTP $RECHECK"
+            cat /tmp/recheck_body.txt
+
+            if [ "$RECHECK" != "200" ]; then
+              echo "::error::Supabase still not responding after restore (HTTP $RECHECK). Manual intervention needed."
+              exit 1
+            fi
+
+            echo "Project restored and confirmed alive."
           fi
 
       - name: Ping Vercel
@@ -34,6 +70,9 @@ jobs:
             -w "%{http_code}" \
             "${{ secrets.FRONTEND_URL }}")
           echo "Vercel → HTTP $HTTP"
+          if [ "$HTTP" != "200" ]; then
+            echo "::warning::Vercel returned $HTTP"
+          fi
 
       - name: Done
         run: echo "Keep-alive complete — $(date -u '+%Y-%m-%d %H:%M UTC')"
