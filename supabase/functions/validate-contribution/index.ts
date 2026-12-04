@@ -4,6 +4,7 @@
 // Signals isFastTrack auto-approval for trusted_contributor and admin tiers.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { checkContributionAccess } from '../_shared/contribution-access.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -138,7 +139,7 @@ Deno.serve(async (req) => {
       .select('tier')
       .eq('id', user.id)
       .maybeSingle();
-    const callerIsAdmin = callerProfile?.tier === 'admin';
+    const callerTier = callerProfile?.tier;
 
     // The service-role client bypasses RLS. Bind every persisted validation
     // result to the authenticated owner (or an administrator), and use the
@@ -158,12 +159,19 @@ Deno.serve(async (req) => {
           status: 404, headers: { ...cors, 'Content-Type': 'application/json' },
         });
       }
-      if (contribution.author_id !== user.id && !callerIsAdmin) {
+      const access = checkContributionAccess(
+        user.id,
+        callerTier,
+        contribution.author_id,
+        contribution.status,
+        'validate',
+      );
+      if (access === 'forbidden') {
         return new Response(JSON.stringify({ error: 'Forbidden' }), {
           status: 403, headers: { ...cors, 'Content-Type': 'application/json' },
         });
       }
-      if (!callerIsAdmin && !['under_review', 'ai_rejected'].includes(contribution.status)) {
+      if (access === 'invalid_status') {
         return new Response(JSON.stringify({ error: 'Contribution is not in a reviewable state' }), {
           status: 409, headers: { ...cors, 'Content-Type': 'application/json' },
         });
