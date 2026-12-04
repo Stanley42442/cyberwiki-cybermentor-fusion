@@ -3,6 +3,7 @@
 // Auto-expands the course from URL param (:id) on first load
 // Conversations keyed by topic_id + mode (course-learn, course-quiz, etc.)
 
+import { fetchMemoryContext, trackQuiz } from '@/lib/conceptMemory';
 import { extractJson } from '@/lib/aiJson';
 import { callJsonV2 } from '@/lib/tutorV2';
 import { useState, useEffect, useRef, useCallback } from 'react';
@@ -1072,6 +1073,7 @@ export default function CourseTutorPage() {
   // Chat
   const [messages,    setMessages]    = useState<Msg[]>([]);
   const [streamingContent, setStreamingContent] = useState<string | null>(null);
+  const [memoryCtx, setMemoryCtx] = useState('');  // v2: this student's weak/strong concepts
   const [askMode, setAskMode] = useState(false);   // v2: look the question up in the bubble map
   const [input,       setInput]       = useState('');
   const [loading,     setLoading]     = useState(false);
@@ -1498,9 +1500,17 @@ export default function CourseTutorPage() {
     return buildPrompt(
       course?.code ?? '', course?.title ?? '',
       activeTopic?.name ?? '', activeTopic?.description ?? '',
-      noteCtx, profileContext, m,
+      noteCtx, profileContext + (m === 'learn' ? memoryCtx : ''), m,
     );
-  }, [courses, activeCourseId, activeTopic, ragContext, studyNote, profileContext, mode]);
+  }, [courses, activeCourseId, activeTopic, ragContext, studyNote, profileContext, memoryCtx, mode]);
+
+  useEffect(() => {
+    setMemoryCtx('');
+    if (!AI_V2 || !user || !activeCourseId) return;
+    let live = true;
+    fetchMemoryContext(user.id, activeCourseId).then(c => { if (live) setMemoryCtx(c); }).catch(() => {});
+    return () => { live = false; };
+  }, [user?.id, activeCourseId, activeTopic?.id]);
 
   // ── Select topic ─────────────────────────────────────────────────────────────
   const selectTopic = useCallback(async (cid: string, topic: CourseTopic) => {
@@ -1856,6 +1866,11 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       }], setAiUsage);
       const parsed = parseAIJson<QuizResult>(raw, 'Quiz grading');
       setQuizResult(parsed);
+      if (AI_V2 && user && activeCourseId) {
+        // Scored from our own answer key, not the model's marking
+        trackQuiz(user.id, activeCourseId, quizQs.map((q, i) => ({ question: `${q.q} ${q.opts[q.a]}`, correct: quizAns[i] === q.a })))
+          .catch(e => console.warn('[v2] concept tracking failed:', (e as Error).message));
+      }
       if (user && activeTopic) {
         await supabase.from('quiz_results').insert({
           user_id: user.id, topic_id: activeTopic.id,

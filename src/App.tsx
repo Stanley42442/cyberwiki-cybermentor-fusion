@@ -34,6 +34,9 @@ import PastQuestionsPage from "./pages/PastQuestionsPage";
 import DeptLandingPage from "./pages/DeptLandingPage";
 import IssuesPage from "./pages/IssuesPage";
 import NotFound from "./pages/NotFound";
+import PlacementPage from "./pages/PlacementPage";
+import PlacementPrompt from "./components/PlacementPrompt";
+import { AI_V2 } from "./lib/featureFlags";
 import SubscribePage from "./pages/SubscribePage";
 import SessionPage from "./pages/SessionPage";
 import ResetPassword from "./pages/ResetPassword";
@@ -101,6 +104,7 @@ function AnimatedRoutes() {
           <Route path="/about"                       element={<AboutUs />} />
           <Route path="/notifications"               element={<NotificationsPage />} />
           <Route path="/my-submissions"               element={<MySubmissionsPage />} />
+          {AI_V2 && <Route path="/placement" element={<PlacementPage />} />}
           <Route path="*"                          element={<NotFound />} />
         </Routes>
       </motion.div>
@@ -125,6 +129,7 @@ const App = () => (
                 <CoursesProvider>
                   <ContributionsProvider>
                     <AnimatedRoutes />
+                    {AI_V2 && <PlacementPrompt />}
                   </ContributionsProvider>
                 </CoursesProvider>
               </AuthProvider>

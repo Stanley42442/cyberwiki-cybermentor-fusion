@@ -1,3 +1,4 @@
+import { AI_V2 } from '@/lib/featureFlags';
 import { useState, useRef, useCallback, useEffect } from "react";
 import { FONT_SIZES, type FontSizeKey, getSavedFontSize, applyFontSize } from "@/lib/font-size";
 import AvatarCropModal from "@/components/AvatarCropModal";
@@ -422,6 +423,11 @@ const Profile = () => {
           onConfirm={handleCropConfirm}
           onCancel={handleCropCancel}
         />
+      )}
+      {AI_V2 && (
+        <div className="container mx-auto px-4 pb-8 text-center">
+          <Link to="/placement" className="text-sm text-primary hover:underline">Tutor personalisation settings</Link>
+        </div>
       )}
     </Layout>
   );
