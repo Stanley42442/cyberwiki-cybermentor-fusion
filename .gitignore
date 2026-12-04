@@ -40,3 +40,4 @@ supabase/.branches/
 supabase/.temp/
 .envrc
 test-models.mjs
+.envrc
