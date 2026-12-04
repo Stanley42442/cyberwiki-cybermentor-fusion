@@ -12,7 +12,7 @@ The `extract-concepts` function uses the Supabase service-role client, which byp
 - permits only the stored `author_id` or a profile with `tier = 'admin'`;
 - takes the title and content from the stored contribution, not request-body content;
 - bounds the extraction batch offset and size before slicing;
-- performs privileged updates only after those checks.
+- allows extraction for valid pending/rejected contributions and approved contributions owned by the caller; performs privileged updates only after those checks.
 
 The `validate-contribution` function now verifies the caller, loads any referenced contribution, checks the same author/admin condition, and uses the stored title/content for validation and persisted status changes. Requests without a contribution ID may still validate transient content, but do not persist a contribution status update.
 
