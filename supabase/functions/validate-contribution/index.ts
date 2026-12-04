@@ -35,11 +35,11 @@ async function callGemini(keys: string[], prompt: string, system: string): Promi
           }
         );
         if (r.status === 429) {
-          console.warn(`[validate] ${modelId} rate-limited on key …${key.slice(-4)}, trying next`);
+          console.warn(`[validate] ${modelId} rate-limited on configured key, trying next`);
           continue;
         }
         if (!r.ok) {
-          console.warn(`[validate] ${modelId} HTTP ${r.status} on key …${key.slice(-4)}`);
+          console.warn(`[validate] ${modelId} HTTP ${r.status} on configured key`);
           break;
         }
         const text = (await r.json())?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
@@ -47,7 +47,7 @@ async function callGemini(keys: string[], prompt: string, system: string): Promi
       } catch (e) {
         const msg = String((e as Error)?.message ?? '');
         if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
-          console.warn(`[validate] ${modelId} rate-limit exception on key …${key.slice(-4)}`);
+          console.warn(`[validate] ${modelId} rate-limit exception on configured key`);
           continue;
         }
         console.warn(`[validate] ${modelId} threw:`, msg);
@@ -127,11 +127,42 @@ Deno.serve(async (req) => {
     const {
       contributionId,
       title,
-      content,
+      content: submittedContent,
       contentType,
       courseTitle,
       courseCode,
     } = await req.json();
+
+    const { data: callerProfile } = await sbAuth
+      .from('profiles')
+      .select('tier')
+      .eq('id', user.id)
+      .maybeSingle();
+    const callerIsAdmin = callerProfile?.tier === 'admin';
+
+    // The service-role client bypasses RLS. Bind every persisted validation
+    // result to the authenticated owner (or an administrator), and use the
+    // database copy as the authoritative source of content.
+    let content = submittedContent;
+    if (contributionId) {
+      const { data: contribution, error: contributionError } = await sbAuth
+        .from('contributions')
+        .select('id, author_id, title, content, content_type')
+        .eq('id', contributionId)
+        .maybeSingle();
+
+      if (contributionError || !contribution) {
+        return new Response(JSON.stringify({ error: 'Contribution not found' }), {
+          status: 404, headers: { ...cors, 'Content-Type': 'application/json' },
+        });
+      }
+      if (contribution.author_id !== user.id && !callerIsAdmin) {
+        return new Response(JSON.stringify({ error: 'Forbidden' }), {
+          status: 403, headers: { ...cors, 'Content-Type': 'application/json' },
+        });
+      }
+      content = contribution.content;
+    }
 
     if (!title || !content) {
       return new Response(JSON.stringify({ error: 'Missing title or content' }), {
@@ -261,7 +292,7 @@ Respond ONLY with valid JSON, no markdown fences:
     const allIssues = [...hardIssues, ...aiIssues];
 
     // ── Fast-track: auto-approve trusted contributors and admins ─────────────
-    const tier = await getContributorTier(user.id);
+    const tier = callerProfile?.tier ?? null;
     const isFastTrack = tier === 'trusted_contributor' || tier === 'admin';
     const finalStatus = isValid && isFastTrack ? 'admin_approved' : isValid ? 'ai_accepted' : 'ai_rejected';
 
