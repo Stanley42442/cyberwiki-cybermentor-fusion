@@ -160,6 +160,9 @@ Deno.serve(async (req) => {
     if (caller?.tier !== 'admin') return json({ error: 'Forbidden' }, 403);
 
     const requestBody = await req.json();
+    if (!requestBody || typeof requestBody !== 'object' || Array.isArray(requestBody)) {
+      return json({ error: 'Request body must be a JSON object' }, 400);
+    }
     const { courseId, topicId } = requestBody;
     let regenerate = false;
     try {
