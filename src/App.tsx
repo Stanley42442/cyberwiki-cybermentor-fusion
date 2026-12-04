@@ -26,6 +26,7 @@ import Profile from "./pages/Profile";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import AdminDashboard from "./pages/AdminDashboard";
+import LessonCardsAdmin from "./pages/LessonCardsAdmin";
 import TutorPage from "./pages/TutorPage";
 import TutorSelectPage from "./pages/TutorSelectPage";
 import CourseTutorPage from "./pages/CourseTutorPage";
@@ -88,6 +89,7 @@ function AnimatedRoutes() {
           <Route path="/signup"                    element={<Signup />} />
           <Route path="/reset-password"            element={<ResetPassword />} />
           <Route path="/admin"                     element={<AdminDashboard />} />
+          <Route path="/admin/lesson-cards"        element={<LessonCardsAdmin />} />
           <Route path="/issues"                    element={<IssuesPage />} />
           <Route path="/tutor"                     element={<TutorSelectPage />} />
           <Route path="/tutor/career"              element={<TutorPage />} />

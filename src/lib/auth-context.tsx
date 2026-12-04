@@ -348,7 +348,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) {
       if (error.message.includes('Email not confirmed'))
-        throw new Error('Please verify your email before signing in. Check your inbox for the verification link.');
+        throw new Error('Please verify your email before signing in. Check your inbox (and your spam or junk folder) for the verification link.');
       if (error.message.includes('Invalid login credentials'))
         throw new Error('Wrong matriculation number or password.');
       throw new Error(error.message);
