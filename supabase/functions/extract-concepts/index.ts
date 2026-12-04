@@ -157,7 +157,7 @@ Deno.serve(async (req) => {
         status: 403, headers: { ...cors, 'Content-Type': 'application/json' },
       });
     }
-    if (!isAdmin && !['under_review', 'ai_rejected'].includes(contribution.status)) {
+    if (!isAdmin && !['under_review', 'ai_rejected', 'ai_accepted', 'admin_approved'].includes(contribution.status)) {
       return new Response(JSON.stringify({ error: 'Contribution is not in an extractable review state' }), {
         status: 409, headers: { ...cors, 'Content-Type': 'application/json' },
       });
