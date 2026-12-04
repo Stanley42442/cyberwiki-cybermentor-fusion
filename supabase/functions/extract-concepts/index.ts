@@ -136,7 +136,7 @@ Deno.serve(async (req) => {
     // supplied content as the source for a privileged write.
     const { data: contribution, error: contributionError } = await sb
       .from('contributions')
-      .select('id, author_id, title, content, course_id')
+      .select('id, author_id, title, content, course_id, status')
       .eq('id', contributionId)
       .maybeSingle();
 
@@ -155,6 +155,11 @@ Deno.serve(async (req) => {
     if (contribution.author_id !== user.id && !isAdmin) {
       return new Response(JSON.stringify({ error: 'Forbidden' }), {
         status: 403, headers: { ...cors, 'Content-Type': 'application/json' },
+      });
+    }
+    if (!isAdmin && !['under_review', 'ai_rejected'].includes(contribution.status)) {
+      return new Response(JSON.stringify({ error: 'Contribution is not in an extractable review state' }), {
+        status: 409, headers: { ...cors, 'Content-Type': 'application/json' },
       });
     }
 
