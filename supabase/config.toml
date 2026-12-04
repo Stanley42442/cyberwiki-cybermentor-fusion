@@ -1,3 +1,9 @@
+[functions.extract-concepts]
+verify_jwt = true
+
+[functions.validate-contribution]
+verify_jwt = true
+
 project_id = "upkbwcjtkigdsluihwyf"
 [functions.ingest-logs]
 enabled = true
