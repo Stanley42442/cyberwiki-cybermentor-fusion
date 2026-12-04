@@ -41,3 +41,4 @@ supabase/.temp/
 .envrc
 test-models.mjs
 .envrc
+*.zip
