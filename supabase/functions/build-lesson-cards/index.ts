@@ -11,6 +11,7 @@
 // offline, so speed does not matter here).
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { hasApprovedLessonCards, parseRegenerateFlag } from '../_shared/lesson-card-policy.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -158,8 +159,17 @@ Deno.serve(async (req) => {
     const { data: caller } = await sb.from('profiles').select('tier').eq('id', user.id).maybeSingle();
     if (caller?.tier !== 'admin') return json({ error: 'Forbidden' }, 403);
 
-    const { courseId, topicId, regenerate } = await req.json();
-    if (!courseId || !topicId) return json({ error: 'courseId and topicId required' }, 400);
+    const requestBody = await req.json();
+    const { courseId, topicId } = requestBody;
+    let regenerate = false;
+    try {
+      regenerate = parseRegenerateFlag(requestBody.regenerate);
+    } catch {
+      return json({ error: 'regenerate must be a boolean when supplied' }, 400);
+    }
+    if (!courseId || typeof courseId !== 'string' || !topicId || typeof topicId !== 'string') {
+      return json({ error: 'courseId and topicId are required strings' }, 400);
+    }
 
     const { data: topics } = await sb.from('course_topics')
       .select('id, name, description, source_section, topic_order')
@@ -169,11 +179,19 @@ Deno.serve(async (req) => {
     const topic = topics![idx];
     const next = topics![idx + 1] ?? null;
 
-    // Skip if cards already exist and caller did not ask to regenerate
-    const { count: existing } = await sb.from('lesson_cards')
-      .select('id', { count: 'exact', head: true }).eq('topic_id', topicId);
-    if ((existing ?? 0) > 0 && !regenerate)
+    // Inspect existing cards before generation. Never allow a regenerate request
+    // to remove student-visible approved content.
+    const { data: existingCards, error: existingError } = await sb.from('lesson_cards')
+      .select('id, status').eq('topic_id', topicId);
+    if (existingError) throw new Error(`Could not inspect existing lesson cards: ${existingError.message}`);
+    const existing = existingCards?.length ?? 0;
+    if (existing > 0 && !regenerate)
       return json({ success: true, skipped: true, reason: 'cards already exist', existing });
+    if (regenerate && hasApprovedLessonCards(existingCards ?? [])) {
+      return json({
+        error: 'Cannot regenerate this topic while approved lesson cards exist. Preserve the published cards and create a separate revision.',
+      }, 409);
+    }
 
     const { data: note } = await sb.from('study_notes').select('content').eq('course_id', courseId).maybeSingle();
     if (!note?.content) return json({ error: 'No study note for this course' }, 404);
@@ -190,8 +208,12 @@ Deno.serve(async (req) => {
       .filter(s => s.title?.trim() && (s.content?.trim().length ?? 0) > 80);
     if (!subs.length) return json({ error: 'Model returned no usable subtopics', raw: raw.slice(0, 400), model }, 500);
 
-    // Replace this topic's cards (regenerate wipes approved ones too; default only reaches here when none exist)
-    await sb.from('lesson_cards').delete().eq('topic_id', topicId);
+    // Replace drafts only. Approved cards are protected above and are never deleted.
+    if (regenerate) {
+      const { error: deleteError } = await sb.from('lesson_cards')
+        .delete().eq('topic_id', topicId).eq('status', 'draft');
+      if (deleteError) throw new Error(`Could not replace draft lesson cards: ${deleteError.message}`);
+    }
 
     const { data: top, error: topErr } = await sb.from('lesson_cards').insert({
       course_id: courseId, topic_id: topicId, parent_id: null, level: 'topic',
