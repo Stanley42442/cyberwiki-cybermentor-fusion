@@ -16,6 +16,7 @@
 // the admin if they click Force Generate before extraction finishes.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { checkContributionAccess } from '../_shared/contribution-access.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -151,13 +152,19 @@ Deno.serve(async (req) => {
       .select('tier')
       .eq('id', user.id)
       .maybeSingle();
-    const isAdmin = profile?.tier === 'admin';
-    if (contribution.author_id !== user.id && !isAdmin) {
+    const access = checkContributionAccess(
+      user.id,
+      profile?.tier,
+      contribution.author_id,
+      contribution.status,
+      'extract',
+    );
+    if (access === 'forbidden') {
       return new Response(JSON.stringify({ error: 'Forbidden' }), {
         status: 403, headers: { ...cors, 'Content-Type': 'application/json' },
       });
     }
-    if (!isAdmin && !['under_review', 'ai_rejected', 'ai_accepted', 'admin_approved'].includes(contribution.status)) {
+    if (access === 'invalid_status') {
       return new Response(JSON.stringify({ error: 'Contribution is not in an extractable review state' }), {
         status: 409, headers: { ...cors, 'Content-Type': 'application/json' },
       });
