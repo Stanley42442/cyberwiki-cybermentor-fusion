@@ -119,12 +119,10 @@ Deno.serve(async (req) => {
 
     const {
       contributionId,
-      trustedTitle,
-      trustedContent,
       courseCode,
       courseTitle,
-      batchOffset = 0,
-      batchSize = 2,
+      batchOffset: requestedBatchOffset = 0,
+      batchSize: requestedBatchSize = 2,
     } = await req.json();
 
     if (!contributionId) {
@@ -162,8 +160,17 @@ Deno.serve(async (req) => {
 
     const trustedContent = contribution.content;
     const trustedTitle = contribution.title;
+    const batchOffset = Number.isInteger(requestedBatchOffset) && requestedBatchOffset >= 0
+      ? requestedBatchOffset : 0;
+    const batchSize = Number.isInteger(requestedBatchSize)
+      ? Math.min(2, Math.max(1, requestedBatchSize)) : 2;
     const allChunks = chunkText(trustedContent);
     const totalChunks = allChunks.length;
+    if (batchOffset >= totalChunks) {
+      return new Response(JSON.stringify({ error: 'Invalid batchOffset' }), {
+        status: 400, headers: { ...cors, 'Content-Type': 'application/json' },
+      });
+    }
     const batch = allChunks.slice(batchOffset, batchOffset + batchSize);
     const isFirstBatch = batchOffset === 0;
     const isLastBatch = batchOffset + batchSize >= totalChunks;
