@@ -1341,7 +1341,7 @@ Deno.serve(async (req: Request) => {
       const bearer = req.headers.get('Authorization')?.replace('Bearer ', '');
       
       // ADD THIS LINE:
-      console.log("Auth Debug -> Bearer length:", bearer?.length, "| SR length:", srKey?.length, "| Bearer ends with:", bearer?.slice(-10), "| SR ends with:", srKey?.slice(-10));
+      // Never log bearer or service-role token lengths or fragments.
       
       if (bearer !== srKey) return errRes('Unauthorised', 401);
 
