@@ -4,9 +4,15 @@ import {
 } from "./lesson-card-policy.ts";
 
 Deno.test("regenerate defaults to false and accepts explicit booleans", () => {
-  if (parseRegenerateFlag(undefined) !== false) throw new Error("default must be false");
-  if (parseRegenerateFlag(true) !== true) throw new Error("true must be accepted");
-  if (parseRegenerateFlag(false) !== false) throw new Error("false must be accepted");
+  if (parseRegenerateFlag(undefined) !== false) {
+    throw new Error("default must be false");
+  }
+  if (parseRegenerateFlag(true) !== true) {
+    throw new Error("true must be accepted");
+  }
+  if (parseRegenerateFlag(false) !== false) {
+    throw new Error("false must be accepted");
+  }
 });
 
 Deno.test("regenerate rejects truthy strings and other non-boolean values", () => {
@@ -17,7 +23,9 @@ Deno.test("regenerate rejects truthy strings and other non-boolean values", () =
     } catch {
       rejected = true;
     }
-    if (!rejected) throw new Error(`Expected rejection for ${String(value)}`);
+    if (!rejected) {
+      throw new Error(`Expected rejection for ${String(value)}`);
+    }
   }
 });
 
