@@ -128,7 +128,7 @@ Deno.serve(async (req) => {
       contributionId,
       title: submittedTitle,
       content: submittedContent,
-      contentType,
+      contentType: submittedContentType,
       courseTitle,
       courseCode,
     } = await req.json();
@@ -145,6 +145,7 @@ Deno.serve(async (req) => {
     // database copy as the authoritative source of content.
     let title = submittedTitle;
     let content = submittedContent;
+    let contentType = submittedContentType;
     if (contributionId) {
       const { data: contribution, error: contributionError } = await sbAuth
         .from('contributions')
@@ -169,6 +170,7 @@ Deno.serve(async (req) => {
       }
       title = contribution.title;
       content = contribution.content;
+      contentType = contribution.content_type;
     }
 
     if (!title || !content) {
