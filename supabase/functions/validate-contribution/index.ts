@@ -148,7 +148,7 @@ Deno.serve(async (req) => {
     if (contributionId) {
       const { data: contribution, error: contributionError } = await sbAuth
         .from('contributions')
-        .select('id, author_id, title, content, content_type')
+        .select('id, author_id, title, content, content_type, status')
         .eq('id', contributionId)
         .maybeSingle();
 
@@ -160,6 +160,11 @@ Deno.serve(async (req) => {
       if (contribution.author_id !== user.id && !callerIsAdmin) {
         return new Response(JSON.stringify({ error: 'Forbidden' }), {
           status: 403, headers: { ...cors, 'Content-Type': 'application/json' },
+        });
+      }
+      if (!callerIsAdmin && !['under_review', 'ai_rejected'].includes(contribution.status)) {
+        return new Response(JSON.stringify({ error: 'Contribution is not in a reviewable state' }), {
+          status: 409, headers: { ...cors, 'Content-Type': 'application/json' },
         });
       }
       title = contribution.title;
