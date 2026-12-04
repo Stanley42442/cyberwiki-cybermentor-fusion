@@ -21,6 +21,8 @@ import { useUsageEscalation } from '@/hooks/useUsageEscalation';
 import UsageLimitModal from '@/components/UsageLimitModal';
 import { useLearnerProfile } from '@/lib/learner-profile';
 import { log } from '@/lib/logger';
+import { AI_V2 } from '@/lib/featureFlags';
+import { TUTOR_V2_URL, fetchCardContext } from '@/lib/tutorV2';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -243,7 +245,7 @@ async function callAI(
   return d.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
 }
 
-async function callAIStream(
+async function callAIStreamCore(
   sys: string,
   history: Msg[],
   onChunk: (partial: string) => void,
@@ -251,6 +253,7 @@ async function callAIStream(
   task: 'chat' | 'system' = 'chat',
   signal?: AbortSignal,
   startTier: number = 1,  // which proxy tier to start from (1–5); >1 on client-side reconnect
+  engine: 'v2' | 'legacy' = 'legacy',
 ): Promise<string> {
   const tok  = await getToken();
   const safe = history.length > HISTORY_LIMIT ? history.slice(-HISTORY_LIMIT) : history;
@@ -263,7 +266,7 @@ async function callAIStream(
     contents          : safe.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
     generationConfig  : { maxOutputTokens: 32768, temperature: 0.4, topP: 0.95 },
   });
-  const doFetch = (bearer: string) => fetch(PROXY, {
+  const doFetch = (bearer: string) => fetch(engine === 'v2' ? TUTOR_V2_URL : PROXY, {
     method : 'POST',
     headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${bearer}` },
     signal,
@@ -299,13 +302,37 @@ async function callAIStream(
         // gets a fresh 150s Supabase clock instead of sharing our depleted budget.
         // The abort signal carries over so user cancellation still works.
         if (signal?.aborted) return fullText;
-        return callAIStream(sys, history, onChunk, onUsage, task, signal, j.nextTier as number);
+        return callAIStreamCore(sys, history, onChunk, onUsage, task, signal, j.nextTier as number, engine);
       }
       if (j.usage && onUsage) onUsage(j.usage as AIUsage);
       if (j.text) { fullText += j.text as string; onChunk(fullText); }
     }
   }
   return fullText;
+}
+
+
+// v2: try the fast tutor-v2 endpoint first; on any failure (not a user abort) fall back to the
+// existing gemini-proxy chain so a v2 problem never leaves a student without an answer.
+async function callAIStream(
+  sys: string,
+  history: Msg[],
+  onChunk: (partial: string) => void,
+  onUsage?: (u: AIUsage) => void,
+  task: 'chat' | 'system' = 'chat',
+  signal?: AbortSignal,
+  startTier: number = 1,
+): Promise<string> {
+  if (AI_V2 && task === 'chat') {
+    try {
+      return await callAIStreamCore(sys, history, onChunk, onUsage, task, signal, 1, 'v2');
+    } catch (e) {
+      if ((e as Error).name === 'AbortError' || signal?.aborted) throw e;
+      console.warn('[v2] tutor-v2 failed, falling back to legacy proxy:', (e as Error).message);
+      onChunk(''); // wipe any partial text before the legacy stream starts
+    }
+  }
+  return callAIStreamCore(sys, history, onChunk, onUsage, task, signal, startTier, 'legacy');
 }
 
 
@@ -1379,6 +1406,11 @@ export default function CourseTutorPage() {
     topicName: string,
     m: Mode,
   ): Promise<string> => {
+    if (AI_V2) {
+      // v2: pre-built lesson cards replace the RAG fetch (one DB read, no embedding call).
+      try { const cards = await fetchCardContext(courseId, topicName); if (cards) return cards; }
+      catch (e) { console.warn('[v2] card fetch failed, using RAG:', (e as Error).message); }
+    }
     try {
       const tok = await getToken();
       const res = await fetch(RAG_SEARCH_URL, {
