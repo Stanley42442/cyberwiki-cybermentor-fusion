@@ -1616,7 +1616,31 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // intros through a path with no NVIDIA/groq-120b fallback and a prompt-size
       // ceiling too small for real teaching prompts — confirmed root cause of the
       // "AI unavailable" 503s during a Google flash-lite outage.
-      const reply = await callAI(sessionPrompt, [{ role: 'user', content: intro }], setAiUsage, 'chat');
+      let reply: string;
+      if (AI_V2) {
+        // v2: stream the intro through tutor-v2 so the first words appear in 1-2s instead of
+        // waiting for the whole reply (the old non-streaming call took 70s in testing).
+        streamRecvRef.current = ''; streamDispRef.current = ''; streamDoneRef.current = false;
+        setStreamingContent('');
+        const drainDone = startDrain();
+        try {
+          reply = await callAIStream(sessionPrompt, [{ role: 'user', content: intro }], (partial) => {
+            if (partial === '') { streamRecvRef.current = ''; streamDispRef.current = ''; return; }
+            const midx = partial.indexOf('[RESPONSE_START]');
+            if (midx !== -1) streamRecvRef.current = partial.slice(midx + 17).trimStart();
+          }, setAiUsage, 'chat');
+        } catch (streamErr) {
+          if (streamTimerRef.current) { clearInterval(streamTimerRef.current); streamTimerRef.current = null; }
+          setStreamingContent(null);
+          throw streamErr;
+        }
+        streamRecvRef.current = stripAIThinking(reply);
+        streamDoneRef.current = true;
+        await drainDone;
+        setStreamingContent(null);
+      } else {
+        reply = await callAI(sessionPrompt, [{ role: 'user', content: intro }], setAiUsage, 'chat');
+      }
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
       const msgs: Msg[] = [{ role: 'assistant', content: stripAIThinking(gate.reply) || gate.reply.trim() }];
       setMessages(msgs);
