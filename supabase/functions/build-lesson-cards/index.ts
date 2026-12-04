@@ -7,8 +7,10 @@
 //   - Cards are saved as status='draft'; nothing reaches students until approved.
 //   - Never touches study_notes, course_topics or any live table.
 //
-// Model chain: gemma-4-31b-it → gemini-3.1-flash-lite (quality first; this runs
-// offline, so speed does not matter here).
+// Model chain: gemini-3.1-flash-lite → gemma-4-31b-it. One call plans the cards, then each
+// card is expanded by its own call, so all of them must fit in the function's time limit.
+//
+// Scheduled runs: send header x-cron-secret (= CRON_SECRET) to build ONE topic that has no cards.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -60,7 +62,7 @@ async function callGoogle(modelId: string, system: string, user: string, maxToke
 
 async function generate(system: string, user: string): Promise<{ text: string; model: string }> {
   const errs: string[] = [];
-  for (const model of ['gemma-4-31b-it', 'gemini-3.1-flash-lite']) {
+  for (const model of ['gemini-3.1-flash-lite', 'gemma-4-31b-it']) {
     try {
       return { text: await callGoogle(model, system, user, 8192), model };
     } catch (e) {
@@ -142,6 +144,21 @@ ${section}`;
 }
 
 type Sub = { title?: string; content?: string; key_points?: string[] };
+
+// Second pass: each card gets its own output budget. Keeps the short draft if a call fails.
+async function expandCards(subs: Sub[], section: string, deadline: number): Promise<void> {
+  for (let i = 0; i < subs.length && Date.now() < deadline; i += 3) {
+    await Promise.all(subs.slice(i, i + 3).map(async s => {
+      try {
+        const { text } = await generate(
+          'You are a curriculum designer. Return only Markdown for the lesson card, with no preamble.',
+          `Expand the lesson card "${s.title}" to 700-1000 words: precise definition, mechanism step by step, a fully worked example, why it exists, and common confusions. Use only facts present in the material.\n\nCURRENT DRAFT:\n${s.content}\n\nMATERIAL:\n${section}`,
+        );
+        if (text.trim().length > (s.content?.length ?? 0)) s.content = text.trim();
+      } catch (e) { console.warn(`[build-lesson-cards] expand failed for ${s.title}: ${(e as Error).message}`); }
+    }));
+  }
+}
 type Concept = { label?: string; summary?: string };
 type Edge = { from?: string; to?: string; relation?: string };
 
@@ -150,16 +167,35 @@ Deno.serve(async (req) => {
   try {
     const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 
-    // Admin-only
-    const auth = req.headers.get('Authorization');
-    if (!auth?.startsWith('Bearer ')) return json({ error: 'Unauthorised' }, 401);
-    const { data: { user }, error: authErr } = await sb.auth.getUser(auth.replace('Bearer ', ''));
-    if (authErr || !user) return json({ error: 'Unauthorised' }, 401);
-    const { data: caller } = await sb.from('profiles').select('tier').eq('id', user.id).maybeSingle();
-    if (caller?.tier !== 'admin') return json({ error: 'Forbidden' }, 403);
+    const started = Date.now();
+    const cronSecret = Deno.env.get('CRON_SECRET');
+    const isCron = !!cronSecret && req.headers.get('x-cron-secret') === cronSecret;
+    let courseId: string, topicId: string, regenerate = false;
 
-    const { courseId, topicId, regenerate } = await req.json();
-    if (!courseId || !topicId) return json({ error: 'courseId and topicId required' }, 400);
+    if (isCron) {
+      // Pick a random topic without cards, so one that keeps failing cannot block the rest
+      const [{ data: all }, { data: notes }, { data: done }] = await Promise.all([
+        sb.from('course_topics').select('id, course_id'),
+        sb.from('study_notes').select('course_id'),
+        sb.from('lesson_cards').select('topic_id').eq('level', 'topic'),
+      ]);
+      const withNote = new Set((notes ?? []).map(n => n.course_id));
+      const built = new Set((done ?? []).map(c => c.topic_id));
+      const todo = (all ?? []).filter(t => withNote.has(t.course_id) && !built.has(t.id));
+      if (!todo.length) return json({ success: true, skipped: true, reason: 'nothing to build' });
+      const pick = todo[Math.floor(Math.random() * todo.length)];
+      courseId = pick.course_id; topicId = pick.id;
+    } else {
+      // Admin-only
+      const auth = req.headers.get('Authorization');
+      if (!auth?.startsWith('Bearer ')) return json({ error: 'Unauthorised' }, 401);
+      const { data: { user }, error: authErr } = await sb.auth.getUser(auth.replace('Bearer ', ''));
+      if (authErr || !user) return json({ error: 'Unauthorised' }, 401);
+      const { data: caller } = await sb.from('profiles').select('tier').eq('id', user.id).maybeSingle();
+      if (caller?.tier !== 'admin') return json({ error: 'Forbidden' }, 403);
+      ({ courseId, topicId, regenerate } = await req.json());
+      if (!courseId || !topicId) return json({ error: 'courseId and topicId required' }, 400);
+    }
 
     const { data: topics } = await sb.from('course_topics')
       .select('id, name, description, source_section, topic_order')
@@ -189,6 +225,8 @@ Deno.serve(async (req) => {
     const subs = ((parsed?.subtopics as Sub[] | undefined) ?? [])
       .filter(s => s.title?.trim() && (s.content?.trim().length ?? 0) > 80);
     if (!subs.length) return json({ error: 'Model returned no usable subtopics', raw: raw.slice(0, 400), model }, 500);
+
+    await expandCards(subs, section, started + 90_000);
 
     // Replace this topic's cards (regenerate wipes approved ones too; default only reaches here when none exist)
     await sb.from('lesson_cards').delete().eq('topic_id', topicId);

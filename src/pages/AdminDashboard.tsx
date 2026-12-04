@@ -1,4 +1,6 @@
 // src/pages/AdminDashboard.tsx
+import { AI_V2 } from '@/lib/featureFlags';
+import { Link } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import { Navigate } from 'react-router-dom';
 import { Download, AlertCircle, RefreshCw, Plus, Edit2, Check, X, ArchiveRestore, Archive, Eye, EyeOff, Flag, Calendar, Trash2, ExternalLink, ChevronDown, ChevronUp, MessageSquare, CheckCircle2, Clock } from 'lucide-react';
@@ -358,6 +360,11 @@ const AdminDashboard = () => {
       <div className="container mx-auto px-4 py-8 max-w-5xl">
         <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
           <h1 className="text-3xl font-bold text-foreground">Admin Dashboard</h1>
+          {AI_V2 && (
+            <Link to="/admin/lesson-cards" className="px-4 py-2 rounded-xl border border-border text-sm text-muted-foreground hover:border-primary hover:text-primary">
+              Lesson cards
+            </Link>
+          )}
           <button onClick={() => log.download()}
             className="flex items-center gap-2 px-4 py-2 rounded-xl border border-border text-sm text-muted-foreground hover:border-primary hover:text-primary transition-colors font-mono">
             <Download className="h-4 w-4" /> Download Log

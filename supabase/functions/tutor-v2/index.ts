@@ -115,6 +115,33 @@ function geminiKeys(): string[] {
   return (Deno.env.get('GEMINI_API_KEYS') ?? '').split(',').map(k => k.trim()).filter(Boolean);
 }
 
+// One streamed continuation/follow-up call. Returns the finishReason.
+async function complete(key: string, payload: unknown, onText: (t: string) => void): Promise<string> {
+  const r = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:streamGenerateContent?key=${key}&alt=sse`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(45_000) },
+  );
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const reader = r.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = '', finish = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) return finish;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split('\n');
+    buf = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue;
+      let j; try { j = JSON.parse(line.slice(6)); } catch { continue; }
+      finish = j.candidates?.[0]?.finishReason ?? finish;
+      const text = ((j.candidates?.[0]?.content?.parts ?? []) as Array<{ text?: string; thought?: boolean }>)
+        .filter(p => p.text && !p.thought).map(p => p.text).join('');
+      if (text) onText(text);
+    }
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return errRes('POST only', 405);
@@ -136,6 +163,8 @@ Deno.serve(async (req) => {
       contents: { role: string; parts: { text: string }[] }[];
       generationConfig?: { maxOutputTokens?: number; temperature?: number; topP?: number };
       v2?: { courseId?: string; mode?: 'teach' | 'ask' };
+      json?: boolean;                  // quiz / exam / marking
+      followup?: { system?: string };  // callouts, streamed after the teaching, same charge
     };
     if (!body.contents?.length) return errRes('contents array required', 400);
     if (JSON.stringify(body).length > 200_000) return errRes('Payload too large', 413);
@@ -161,6 +190,31 @@ Deno.serve(async (req) => {
     const keys = geminiKeys();
     if (!keys.length) return errRes('No Gemini API keys configured', 500);
     const dbMs = Date.now() - t0;
+
+    // ── JSON mode: validate first, charge only if the student gets usable JSON ──
+    if (body.json) {
+      const errs: string[] = [];
+      for (const key of keys.slice(0, 4)) {
+        try {
+          const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${key}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...payload, generationConfig: { ...payload.generationConfig, maxOutputTokens: MAX_OUTPUT, responseMimeType: 'application/json' } }),
+            signal: AbortSignal.timeout(60_000),
+          });
+          if (!r.ok) { errs.push(`HTTP ${r.status}`); continue; }
+          const d = await r.json();
+          const text = ((d.candidates?.[0]?.content?.parts ?? []) as Array<{ text?: string; thought?: boolean }>)
+            .filter(p => p.text && !p.thought).map(p => p.text).join('');
+          JSON.parse(text); // throws on truncated or malformed output
+          await sb.rpc('increment_ai_call_count', { p_user_id: user.id, p_bucket: rl.bucket });
+          return new Response(JSON.stringify({ text, usage: { today: rl.today + 1, limit: rl.limit } }),
+            { headers: { ...cors, 'Content-Type': 'application/json' } });
+        } catch (e) { errs.push((e as Error).message); }
+      }
+      console.warn(`[tutor-v2] json mode failed: ${errs.join(' | ')}`);
+      return errRes('Could not generate a valid response. You have not been charged for this attempt.', 502);
+    }
 
     const enc = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
@@ -192,6 +246,8 @@ Deno.serve(async (req) => {
               const reader = r.body!.getReader();
               const dec = new TextDecoder();
               let buf = '';
+              let full = '';
+              let finish = '';
               while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
@@ -201,6 +257,7 @@ Deno.serve(async (req) => {
                 for (const line of lines) {
                   if (!line.startsWith('data: ')) continue;
                   let j; try { j = JSON.parse(line.slice(6)); } catch { continue; }
+                  finish = j.candidates?.[0]?.finishReason ?? finish;
                   const parts = j.candidates?.[0]?.content?.parts as Array<{ text?: string; thought?: boolean }> | undefined;
                   const chunk = parts?.filter(p => p.text && !p.thought).map(p => p.text).join('') ?? '';
                   if (!chunk) continue;
@@ -212,11 +269,35 @@ Deno.serve(async (req) => {
                     sentAny = true;
                   }
                   rearm(SILENCE_MS);
+                  full += chunk;
                   send({ text: chunk });
                 }
               }
               if (timer) clearTimeout(timer);
               if (!sentAny) { errs.push(`…${key.slice(-4)} empty stream`); continue; }
+
+              // Cut off at the output ceiling: continue where it stopped (max 2 more calls)
+              for (let n = 0; n < 2 && finish === 'MAX_TOKENS'; n++) {
+                const more = await complete(key, {
+                  ...payload,
+                  contents: [...payload.contents,
+                    { role: 'model', parts: [{ text: full }] },
+                    { role: 'user', parts: [{ text: 'Continue exactly where you stopped. Do not repeat anything or add a preamble.' }] }],
+                }, chunk => { full += chunk; send({ text: chunk }); });
+                finish = more;
+              }
+
+              // Callouts: a second call with its own output budget. A failure here is not fatal;
+              // the client then generates them the old way.
+              if (body.followup?.system) {
+                try {
+                  await complete(key, {
+                    system_instruction: { parts: [{ text: body.followup.system.replace('{{TEACHING}}', () => full.slice(0, 6000)) }] },
+                    contents: [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
+                    generationConfig: { ...payload.generationConfig, maxOutputTokens: 4096 },
+                  }, chunk => send({ callout: chunk }));
+                } catch (e) { console.warn('[tutor-v2] callouts failed:', (e as Error).message); }
+              }
 
               // Success: charge exactly one message, report usage
               await sb.rpc('increment_ai_call_count', { p_user_id: user.id, p_bucket: rl.bucket });

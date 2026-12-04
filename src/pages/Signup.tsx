@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import Layout from "@/components/Layout";
 import { useAuth } from "@/lib/auth-context";
 import { toast } from "sonner";
+import ResendVerification from "@/components/ResendVerification";
 
 const Signup = () => {
   const [name,     setName]     = useState("");
@@ -88,6 +89,7 @@ const Signup = () => {
             >
               Go to Sign In
             </Link>
+            <ResendVerification email={pendingEmail} />
 
             <div className="mt-5 rounded-xl border border-border bg-background/60 p-4 text-left">
               <p className="text-xs font-semibold text-foreground mb-2">Can't find the email?</p>

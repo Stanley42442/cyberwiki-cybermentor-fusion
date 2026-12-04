@@ -1,3 +1,6 @@
+import { extractJson } from '@/lib/aiJson';
+import { callJsonV2 } from '@/lib/tutorV2';
+import { AI_V2 } from '@/lib/featureFlags';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { Menu, X, Send, Square, ChevronRight, ExternalLink, RotateCcw, AlertCircle, RefreshCw, WifiOff , Volume2, Pause, Play } from 'lucide-react';
@@ -233,6 +236,18 @@ async function callAI(
   return data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
 }
 
+async function callJSON(
+  sys: string,
+  history: { role: string; content: string }[],
+  onUsage?: (u: AIUsage) => void,
+): Promise<string> {
+  if (AI_V2) {
+    try { return await callJsonV2(sys, history, await getToken(), onUsage); }
+    catch (e) { console.warn('[v2] JSON call failed, falling back to legacy proxy:', (e as Error).message); }
+  }
+  return callAI(sys, history as Parameters<typeof callAI>[1], onUsage);
+}
+
 // ── Resilient JSON parsing for quiz/exam/grading AI responses ────────────────
 // The model is instructed to "Return ONLY raw JSON", but in practice can:
 //   (a) wrap it in ```json fences (already stripped before this runs),
@@ -248,23 +263,15 @@ async function callAI(
 // the raw response (truncated) to the existing structured logger so it shows
 // up in the Log Viewer / ingest-logs table instead of vanishing.
 function parseAIJson<T = any>(raw: string, context: string): T {
-  const stripped = raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
   try {
-    return JSON.parse(stripped) as T;
-  } catch (firstErr) {
-    const start = stripped.search(/[[{]/);
-    const end = Math.max(stripped.lastIndexOf('}'), stripped.lastIndexOf(']'));
-    if (start !== -1 && end > start) {
-      try {
-        return JSON.parse(stripped.slice(start, end + 1)) as T;
-      } catch { /* fall through to logging below */ }
-    }
+    return extractJson(raw) as T;
+  } catch (err) {
     log.error('ai-json', `${context}: failed to parse AI JSON response`, {
-      error: (firstErr as Error).message,
+      error: (err as Error).message,
       rawLength: raw.length,
       rawPreview: raw.slice(0, 1500),
     });
-    throw new Error(`${context} returned invalid JSON: ${(firstErr as Error).message}`);
+    throw new Error(`${context} returned invalid JSON: ${(err as Error).message}`);
   }
 }
 
@@ -1284,7 +1291,7 @@ export default function TutorPage() {
       setQuizPhase('loading'); setLoading(true);
       try {
         const sys = buildPrompt(career, level, topic, weakAreas, 'quiz', courseContext, profileContext);
-        const raw = await callAI(sys, [{ role: 'user', content: `Generate 10 quiz questions on "${topic.title}". Return ONLY the JSON array.` }], setAiUsage);
+        const raw = await callJSON(sys, [{ role: 'user', content: `Generate 10 quiz questions on "${topic.title}". Return ONLY the JSON array.` }], setAiUsage);
         const parsed = parseAIJson<QuizQ[]>(raw, 'Quiz generation');
         setQuizQs(parsed); setQuizAns({}); setQuizPhase('form'); setStarted(true);
       } catch (e) { setError('Quiz generation failed: ' + (e as Error).message); setQuizPhase('idle'); }
@@ -1294,7 +1301,7 @@ export default function TutorPage() {
       setExamPhase('loading'); setLoading(true);
       try {
         const sys = buildPrompt(career, level, topic, weakAreas, 'exam', courseContext, profileContext);
-        const raw = await callAI(sys, [{ role: 'user', content: 'Generate exam JSON now.' }], setAiUsage);
+        const raw = await callJSON(sys, [{ role: 'user', content: 'Generate exam JSON now.' }], setAiUsage);
         const parsed = parseAIJson<{ sections?: ExamSection[] }>(raw, 'Exam generation');
         setExamSecs(parsed.sections ?? []); setExamAns({}); setExamPhase('form');
         setExamTimer(2700); setTimerOn(true); setStarted(true); setExamQIdx(0);
@@ -1456,7 +1463,7 @@ Then immediately begin teaching the first skill in full to the nine-point Teachi
     try {
       const sys = buildGradingPrompt(career?.title ?? '', topic?.title ?? '');
       const answersText = quizQs.map((q, i) => `Q${i + 1}: ${q.q}\nChosen: ${q.opts[quizAns[i] ?? -1] ?? 'Not answered'}\nCorrect: ${q.opts[q.a]}`).join('\n\n');
-      const raw = await callAI(sys, [{ role: 'user', content: `Grade these quiz answers. Return ONLY raw JSON: {"score":N,"results":[{"q":"...","chosen":"...","correct":"...","is_correct":true/false,"explanation":"..."}],"weak_areas":["..."],"overall_feedback":"..."}\n\nAnswers:\n${answersText}` }], setAiUsage);
+      const raw = await callJSON(sys, [{ role: 'user', content: `Grade these quiz answers. Return ONLY raw JSON: {"score":N,"results":[{"q":"...","chosen":"...","correct":"...","is_correct":true/false,"explanation":"..."}],"weak_areas":["..."],"overall_feedback":"..."}\n\nAnswers:\n${answersText}` }], setAiUsage);
       const parsed = parseAIJson(raw, 'Quiz grading');
       setQuizResult(parsed);
       if (user && topic) {
@@ -1483,7 +1490,7 @@ Then immediately begin teaching the first skill in full to the nine-point Teachi
       const answersText = examSecs.map((sec, si) =>
         `${sec.name}:\n` + sec.questions.map((q, qi) => `Q${qi + 1} [${q.marks}m]: ${q.q}\nAnswer: ${examAns[`${si}_${qi}`] ?? '(no answer)'}`).join('\n\n')
       ).join('\n\n---\n\n');
-      const raw = await callAI(sys, [{ role: 'user', content: `Mark this exam. Return ONLY raw JSON: {"score":N,"grade":"A/B/C/D/F","overall_feedback":"...","sections":[{"name":"...","marks_awarded":N,"marks_total":N,"feedback":"..."}],"improvement":["...]}\n\nExam answers:\n${answersText}` }], setAiUsage);
+      const raw = await callJSON(sys, [{ role: 'user', content: `Mark this exam. Return ONLY raw JSON: {"score":N,"grade":"A/B/C/D/F","overall_feedback":"...","sections":[{"name":"...","marks_awarded":N,"marks_total":N,"feedback":"..."}],"improvement":["...]}\n\nExam answers:\n${answersText}` }], setAiUsage);
       const parsed = parseAIJson(raw, 'Exam marking');
       setExamResult(parsed);
       if (user && topic) {

@@ -37,3 +37,29 @@ export async function fetchCardContext(courseId: string, topicName: string): Pro
   ].filter(Boolean);
   return parts.join('\n\n').slice(0, 24000);
 }
+
+/** Non-streaming JSON generation (quiz / exam / marking). The server charges only for valid JSON. */
+export async function callJsonV2(
+  system: string,
+  history: { role: string; content: string }[],
+  token: string,
+  onUsage?: (u: { today: number; limit: number }) => void,
+): Promise<string> {
+  const res = await fetch(TUTOR_V2_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string,
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      json: true,
+      system_instruction: { parts: [{ text: system }] },
+      contents: history.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+    }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.text) throw new Error(data?.error?.message ?? `tutor-v2 ${res.status}`);
+  if (data.usage) onUsage?.(data.usage);
+  return data.text as string;
+}

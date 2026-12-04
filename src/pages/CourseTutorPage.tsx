@@ -3,6 +3,8 @@
 // Auto-expands the course from URL param (:id) on first load
 // Conversations keyed by topic_id + mode (course-learn, course-quiz, etc.)
 
+import { extractJson } from '@/lib/aiJson';
+import { callJsonV2 } from '@/lib/tutorV2';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import {
@@ -254,10 +256,13 @@ async function callAIStreamCore(
   signal?: AbortSignal,
   startTier: number = 1,  // which proxy tier to start from (1–5); >1 on client-side reconnect
   engine: 'v2' | 'legacy' = 'legacy',
+  extras?: V2Extras,
 ): Promise<string> {
   const tok  = await getToken();
   const safe = history.length > HISTORY_LIMIT ? history.slice(-HISTORY_LIMIT) : history;
   const payload = JSON.stringify({
+    ...(engine === 'v2' && extras?.v2 ? { v2: extras.v2 } : {}),
+    ...(engine === 'v2' && extras?.followup ? { followup: { system: extras.followup } } : {}),
     ...(task === 'system' ? { task: 'system' } : {}),
     stream            : true,
     startTier,
@@ -302,15 +307,32 @@ async function callAIStreamCore(
         // gets a fresh 150s Supabase clock instead of sharing our depleted budget.
         // The abort signal carries over so user cancellation still works.
         if (signal?.aborted) return fullText;
-        return callAIStreamCore(sys, history, onChunk, onUsage, task, signal, j.nextTier as number, engine);
+        return callAIStreamCore(sys, history, onChunk, onUsage, task, signal, j.nextTier as number, engine, extras);
       }
       if (j.usage && onUsage) onUsage(j.usage as AIUsage);
+      if (j.callout) extras?.onCallout?.(j.callout as string);
       if (j.text) { fullText += j.text as string; onChunk(fullText); }
     }
   }
   return fullText;
 }
 
+
+interface V2Extras {
+  v2?: { courseId: string; mode: 'teach' | 'ask' };
+  followup?: string;                 // callout prompt; '{{TEACHING}}' is filled in server-side
+  onCallout?: (chunk: string) => void;
+  onReset?: () => void;
+}
+
+// Callouts sit between the teaching prose and its Logic Check.
+function insertCallouts(teaching: string, blocks: string): string {
+  if (!blocks.trim()) return teaching;
+  const i = teaching.search(/\nLogic Check:/);
+  return i > 0
+    ? `${teaching.slice(0, i)}\n\n${blocks.trim()}\n${teaching.slice(i)}`
+    : `${teaching}\n\n${blocks.trim()}`;
+}
 
 // v2: try the fast tutor-v2 endpoint first; on any failure (not a user abort) fall back to the
 // existing gemini-proxy chain so a v2 problem never leaves a student without an answer.
@@ -322,14 +344,16 @@ async function callAIStream(
   task: 'chat' | 'system' = 'chat',
   signal?: AbortSignal,
   startTier: number = 1,
+  extras?: V2Extras,
 ): Promise<string> {
   if (AI_V2 && task === 'chat') {
     try {
-      return await callAIStreamCore(sys, history, onChunk, onUsage, task, signal, 1, 'v2');
+      return await callAIStreamCore(sys, history, onChunk, onUsage, task, signal, 1, 'v2', extras);
     } catch (e) {
       if ((e as Error).name === 'AbortError' || signal?.aborted) throw e;
       console.warn('[v2] tutor-v2 failed, falling back to legacy proxy:', (e as Error).message);
       onChunk(''); // wipe any partial text before the legacy stream starts
+      extras?.onReset?.();
     }
   }
   return callAIStreamCore(sys, history, onChunk, onUsage, task, signal, startTier, 'legacy');
@@ -374,6 +398,18 @@ In Simple Terms:
 [Re-explain ${blockName} from scratch in plain language, as if talking to someone with no technical background who missed the lecture entirely. A student who reads ONLY this section should walk away understanding what ${blockName} is and why it matters — without needing the professional vocabulary or the mechanism walkthrough above. Rules: do not reuse technical terms without immediately defining them in everyday words; use one concrete everyday analogy (cooking, transport, phones, money, or school); use short sentences, one idea each; 3-6 sentences total. This is not a shorter version of the teaching — it is a complete re-explanation in plain language.]`;
 }
 
+async function callJSON(
+  sys: string,
+  history: { role: string; content: string }[],
+  onUsage?: (u: AIUsage) => void,
+): Promise<string> {
+  if (AI_V2) {
+    try { return await callJsonV2(sys, history, await getToken(), onUsage); }
+    catch (e) { console.warn('[v2] JSON call failed, falling back to legacy proxy:', (e as Error).message); }
+  }
+  return callAI(sys, history as Parameters<typeof callAI>[1], onUsage);
+}
+
 // ── Resilient JSON parsing for quiz/exam/grading AI responses ────────────────
 // The model is instructed to "Return ONLY raw JSON", but in practice can:
 //   (a) wrap it in ```json fences (already stripped before this runs),
@@ -389,23 +425,15 @@ In Simple Terms:
 // the raw response (truncated) to the existing structured logger so it shows
 // up in the Log Viewer / ingest-logs table instead of vanishing.
 function parseAIJson<T = any>(raw: string, context: string): T {
-  const stripped = raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
   try {
-    return JSON.parse(stripped) as T;
-  } catch (firstErr) {
-    const start = stripped.search(/[[{]/);
-    const end = Math.max(stripped.lastIndexOf('}'), stripped.lastIndexOf(']'));
-    if (start !== -1 && end > start) {
-      try {
-        return JSON.parse(stripped.slice(start, end + 1)) as T;
-      } catch { /* fall through to logging below */ }
-    }
+    return extractJson(raw) as T;
+  } catch (err) {
     log.error('ai-json', `${context}: failed to parse AI JSON response`, {
-      error: (firstErr as Error).message,
+      error: (err as Error).message,
       rawLength: raw.length,
       rawPreview: raw.slice(0, 1500),
     });
-    throw new Error(`${context} returned invalid JSON: ${(firstErr as Error).message}`);
+    throw new Error(`${context} returned invalid JSON: ${(err as Error).message}`);
   }
 }
 
@@ -1044,6 +1072,7 @@ export default function CourseTutorPage() {
   // Chat
   const [messages,    setMessages]    = useState<Msg[]>([]);
   const [streamingContent, setStreamingContent] = useState<string | null>(null);
+  const [askMode, setAskMode] = useState(false);   // v2: look the question up in the bubble map
   const [input,       setInput]       = useState('');
   const [loading,     setLoading]     = useState(false);
   const [summarising, setSummarising] = useState(false);
@@ -1689,6 +1718,25 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       streamRecvRef.current = ''; streamDispRef.current = ''; streamDoneRef.current = false;
       setStreamingContent('');
       const drainDone = startDrain();
+      const courseCode = courses.find(c => c.id === activeCourseId)?.code ?? '';
+      let callouts = '';
+      let teachingSoFar = '';
+      const extras: V2Extras | undefined = !AI_V2 ? undefined : {
+        v2: { courseId: activeCourseId, mode: askMode ? 'ask' : 'teach' },
+        followup: isTeachingBlock && teachingBlockName
+          ? buildBlocksPrompt(teachingBlockName, '{{TEACHING}}', activeTopic.name, courseCode)
+          : undefined,
+        onReset: () => { callouts = ''; },
+        onCallout: (chunk) => {
+          if (!callouts) {
+            // Teaching is complete: show all of it at once, then stream callouts into place.
+            if (streamTimerRef.current) { clearInterval(streamTimerRef.current); streamTimerRef.current = null; }
+            teachingSoFar = stripAIThinking(parseBlockGate(streamRecvRef.current).reply);
+          }
+          callouts += chunk;
+          setStreamingContent(insertCallouts(teachingSoFar, callouts));
+        },
+      };
       const reply = await callAIStream(getPrompt(mode), condensed, (partial) => {
         if (partial === '') {
           // Reset signal from server — model failed after already streaming content.
@@ -1703,11 +1751,13 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           streamRecvRef.current = partial.slice(midx + 17).trimStart();
         }
         // No marker yet: keep streamRecvRef empty so drain shows nothing (hides thinking bullets).
-      }, setAiUsage, 'chat', controller.signal);
-      streamRecvRef.current = stripAIThinking(reply);
-      streamDoneRef.current = true;
-      await drainDone;
-      setStreamingContent(null);
+      }, setAiUsage, 'chat', controller.signal, 1, extras);
+      if (!callouts) {
+        streamRecvRef.current = stripAIThinking(reply);
+        streamDoneRef.current = true;
+        await drainDone;
+      }
+      // The streaming bubble stays on screen until the final message replaces it.
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
 
       // ── Supplementary blocks injection ────────────────────────────────────
@@ -1718,7 +1768,11 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // the student sees them in the correct reading order, while the main
       // teaching prose had the full token budget to itself.
       let teachingReply = stripAIThinking(gate.reply);
-      if (isTeachingBlock && teachingBlockName) {
+      if (callouts) {
+        teachingReply = insertCallouts(teachingReply, callouts);
+      } else if (isTeachingBlock && teachingBlockName) {
+        // Legacy path (or v2 callouts failed): keep the teaching visible while these generate.
+        setStreamingContent(teachingReply);
         try {
           const course = courses.find(c => c.id === activeCourseId);
           // A non-empty contents array is required — the proxy rejects contents:[]
@@ -1732,15 +1786,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             'system',
           );
           const blocks = blocksRaw.trim();
-          if (blocks) {
-            // Inject blocks before the Logic Check (or append if no Logic Check found)
-            const logicIdx = teachingReply.search(/\nLogic Check:/);
-            if (logicIdx > 0) {
-              teachingReply = teachingReply.slice(0, logicIdx) + '\n\n' + blocks + teachingReply.slice(logicIdx);
-            } else {
-              teachingReply += '\n\n' + blocks;
-            }
-          }
+          teachingReply = insertCallouts(teachingReply, blocks);
         } catch (blocksErr) {
           // Blocks call failed — log it so it's visible in the browser console, continue with teaching prose + Logic Check as-is
           console.warn('[blocks-call] supplementary blocks failed:', (blocksErr as Error).message);
@@ -1748,6 +1794,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       }
 
       const final: Msg[] = [...condensed, { role: 'assistant', content: teachingReply }];
+      setStreamingContent(null);
       setMessages(final);
       setAwaitingConfirmation(gate.awaitingConfirmation);
       setNextBlockName(gate.nextBlock);
@@ -1781,7 +1828,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     if (!activeTopic || !activeCourseId) return;
     setQuizPhase('loading'); setLoading(true);
     try {
-      const raw = await callAI(
+      const raw = await callJSON(
         getPrompt('quiz'),
         [{ role: 'user', content: `Generate 10 MCQs on "${activeTopic.name}" (UNIPORT exam style). Return ONLY the JSON array.` }],
         setAiUsage
@@ -1803,7 +1850,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         activeTopic!.name,
         courses.find(c => c.id === activeCourseId)?.code ?? ''
       );
-      const raw = await callAI(sys, [{
+      const raw = await callJSON(sys, [{
         role: 'user',
         content: `Grade these quiz answers. Return ONLY raw JSON: {"score":N,"results":[{"q":"...","chosen":"...","correct":"...","is_correct":true,"explanation":"..."}],"weak_areas":["..."],"overall_feedback":"..."}\n\nAnswers:\n${answersText}`
       }], setAiUsage);
@@ -1827,7 +1874,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     if (!activeTopic || !activeCourseId) return;
     setExamPhase('loading'); setLoading(true);
     try {
-      const raw = await callAI(
+      const raw = await callJSON(
         getPrompt('exam'),
         [{ role: 'user', content: 'Generate the exam JSON now.' }],
         setAiUsage
@@ -1855,7 +1902,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         courses.find(c => c.id === activeCourseId)?.code ?? '',
         studyNote.slice(0, 4000)
       );
-      const raw = await callAI(sys, [{
+      const raw = await callJSON(sys, [{
         role: 'user',
         content: `Mark this exam. Return ONLY raw JSON: {"score":N,"grade":"A/B/C/D/F","overall_feedback":"...","sections":[{"name":"...","marks_awarded":N,"marks_total":N,"feedback":"..."}],"improvement":["..."]}\n\nExam answers:\n${answersText}`
       }], setAiUsage);
@@ -2432,6 +2479,16 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                 </div>
 
                 <div className="border-t border-border bg-card/50 p-3 flex-shrink-0">
+                  {AI_V2 && mode === 'learn' && (
+                    <button
+                      type="button"
+                      aria-pressed={askMode}
+                      onClick={() => setAskMode(v => !v)}
+                      className={`mb-2 px-3 py-1 text-xs rounded-full border ${askMode ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground'}`}
+                    >
+                      Ask a question: {askMode ? 'on' : 'off'}
+                    </button>
+                  )}
                   {awaitingConfirmation && nextBlockName && mode === 'learn' && (
                     <button
                       onClick={async () => {
