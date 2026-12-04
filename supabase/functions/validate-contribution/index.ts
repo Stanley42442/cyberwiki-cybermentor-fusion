@@ -126,7 +126,7 @@ Deno.serve(async (req) => {
   try {
     const {
       contributionId,
-      title,
+      title: submittedTitle,
       content: submittedContent,
       contentType,
       courseTitle,
@@ -143,6 +143,7 @@ Deno.serve(async (req) => {
     // The service-role client bypasses RLS. Bind every persisted validation
     // result to the authenticated owner (or an administrator), and use the
     // database copy as the authoritative source of content.
+    let title = submittedTitle;
     let content = submittedContent;
     if (contributionId) {
       const { data: contribution, error: contributionError } = await sbAuth
@@ -161,6 +162,7 @@ Deno.serve(async (req) => {
           status: 403, headers: { ...cors, 'Content-Type': 'application/json' },
         });
       }
+      title = contribution.title;
       content = contribution.content;
     }
 
