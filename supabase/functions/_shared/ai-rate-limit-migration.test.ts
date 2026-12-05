@@ -24,7 +24,11 @@ Deno.test(
         );
       }
     }
-    if (!migration.includes("REVOKE ALL ON TABLE public.ai_rate_limits FROM anon")) {
+    if (
+      !migration.includes(
+        "REVOKE ALL ON TABLE public.ai_rate_limits FROM anon",
+      )
+    ) {
       throw new Error("Anonymous access must be revoked");
     }
   },
