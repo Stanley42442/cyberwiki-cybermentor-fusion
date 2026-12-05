@@ -18,11 +18,11 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - name: Format policy and tests
-        run: deno fmt --check supabase/functions/_shared/lesson-card-policy.ts supabase/functions/_shared/lesson-card-policy.test.ts
-      - name: Lint policy and tests
-        run: deno lint supabase/functions/_shared/lesson-card-policy.ts supabase/functions/_shared/lesson-card-policy.test.ts
-      - name: Test regeneration policy
-        run: deno test supabase/functions/_shared/lesson-card-policy.test.ts
+      - name: Format policy, migration test and tests
+        run: deno fmt --check supabase/functions/_shared/lesson-card-policy.ts supabase/functions/_shared/lesson-card-policy.test.ts supabase/functions/_shared/ai-rate-limit-migration.test.ts
+      - name: Lint policy, migration test and tests
+        run: deno lint supabase/functions/_shared/lesson-card-policy.ts supabase/functions/_shared/lesson-card-policy.test.ts supabase/functions/_shared/ai-rate-limit-migration.test.ts
+      - name: Test regeneration policy and rate-limit migration
+        run: deno test --allow-read=supabase/migrations supabase/functions/_shared/lesson-card-policy.test.ts supabase/functions/_shared/ai-rate-limit-migration.test.ts
       - name: Type-check AI v2 Edge Functions
         run: deno check supabase/functions/build-lesson-cards/index.ts supabase/functions/tutor-v2/index.ts
