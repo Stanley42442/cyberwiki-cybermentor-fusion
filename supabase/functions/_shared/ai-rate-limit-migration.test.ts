@@ -2,7 +2,10 @@ Deno.test(
   "AI rate limit migration tracks the per-user minute counter and secure RPC",
   () => {
     const migration = Deno.readTextFileSync(
-      new URL("../../migrations/20261205010000_ai_rate_limits.sql", import.meta.url),
+      new URL(
+        "../../migrations/20261205010000_ai_rate_limits.sql",
+        import.meta.url,
+      ),
     );
     const required = [
       /CREATE TABLE IF NOT EXISTS public\.ai_rate_limits/,
