@@ -16,7 +16,11 @@ Deno.test("AI rate limit migration tracks the per-user minute counter and secure
     /GRANT EXECUTE ON FUNCTION public\.increment_ai_call_count[\s\S]*TO service_role/,
   ];
   for (const pattern of required) {
-    if (!pattern.test(migration)) throw new Error("Migration missing required security statement: " + pattern);
+    if (!pattern.test(migration)) {
+      throw new Error(
+        "Migration missing required security statement: " + pattern,
+      );
+    }
   }
   if (!migration.includes("REVOKE ALL ON TABLE public.ai_rate_limits FROM anon")) {
     throw new Error("Anonymous access must be revoked");
