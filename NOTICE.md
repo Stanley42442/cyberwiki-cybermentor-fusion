@@ -1,8 +1,8 @@
 # Attribution and project ownership
 
-Copyright © 2026 Benjamin McLee Gillespie (@Stanley42442).
+Copyright © 2026 Gillespie B. M. Tobechukwu (@Stanley42442).
 
-This repository is an original project maintained by Benjamin McLee Gillespie.
+This repository is an original project maintained by Gillespie B. M. Tobechukwu.
 Please preserve the copyright and licence notices when copying or redistributing
 this project or substantial portions of its source code, as required by the MIT
 License.
@@ -13,7 +13,7 @@ https://github.com/Stanley42442
 
 Suggested attribution:
 
-> Based on work by Benjamin McLee Gillespie — https://github.com/Stanley42442
+> Based on work by Gillespie B. M. Tobechukwu — https://github.com/Stanley42442
 
 Third-party components remain the property of their respective authors and are
 governed by their own licences. This notice does not replace those licences.

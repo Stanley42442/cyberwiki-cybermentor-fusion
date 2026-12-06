@@ -42,7 +42,11 @@ You need your own Supabase project.
 2. Apply the SQL in `supabase/migrations/` in order (`supabase db push` with the Supabase CLI, after `supabase link --project-ref <your-project-ref>`).
 3. Set the edge function secrets listed below (`supabase secrets set NAME=value`).
 4. Deploy the functions in `supabase/functions/` (`supabase functions deploy`).
-5. Create your own first admin by editing `make_admin.sql` for your account. Do not reuse another person's account details.
+5. Sign up in the app, then promote your own account to admin once, in the Supabase SQL editor:
+
+   ```sql
+   update public.profiles set tier = 'admin', status = 'verified' where email = 'you@example.com';
+   ```
 
 Review the Row Level Security policies in the migrations for your own deployment before accepting real users. See [docs/security/edge-functions.md](docs/security/edge-functions.md) for how the edge functions authenticate callers.
 
@@ -84,7 +88,6 @@ You only need the AI providers you intend to use.
 ├── docs/security/          # Edge function authentication notes
 ├── .github/workflows/      # Edge function security tests, scheduled keep-alive
 ├── public/
-├── make_admin.sql          # Helper to promote your own account to admin
 └── vercel.json             # Security headers for Vercel
 ```
 
