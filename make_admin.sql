@@ -12,7 +12,7 @@ LIMIT 5;
 -- Step 2: Replace YOUR_UUID below with the id from step 1, then run:
 UPDATE public.profiles
 SET tier = 'admin', status = 'verified'
-WHERE mat_number = 'U2021/1234567';  -- ← change to YOUR mat number
+WHERE mat_number = 'YOUR_MAT_NUMBER';  -- ← change to YOUR mat number
 
 -- Confirm it worked:
 SELECT id, mat_number, tier, status FROM public.profiles WHERE tier = 'admin';
