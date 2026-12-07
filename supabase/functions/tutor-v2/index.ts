@@ -18,6 +18,7 @@
 //   student's last message and appends it to the system prompt. Costs two DB reads.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { blockedInput, looksLikeQuestion, redactSecrets, styleInstruction } from '../_shared/guard.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -46,22 +47,15 @@ function resolveLimit(tier: string | null, expiresAt: string | null): number {
 // deno-lint-ignore no-explicit-any
 type SB = any;
 
-async function checkRateLimit(userId: string, dayLimit: number, sb: SB) {
-  const now = new Date();
-  const bucket = new Date(Math.floor(now.getTime() / 60000) * 60000).toISOString();
-  const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
-  const { data: minRow, error: minuteError } = await sb.from('ai_rate_limits').select('call_count')
-    .eq('user_id', userId).eq('minute_bucket', bucket).maybeSingle();
-  if (minuteError) throw new Error('Could not verify the AI per-minute quota');
-  if ((minRow?.call_count ?? 0) >= RATE_PER_MINUTE)
-    return { ok: false, reason: `Too many requests — max ${RATE_PER_MINUTE} per minute.`, today: 0, limit: dayLimit, bucket };
-  const { data: dayRows, error: dailyError } = await sb.from('ai_rate_limits').select('call_count')
-    .eq('user_id', userId).gte('minute_bucket', dayStart);
-  if (dailyError) throw new Error('Could not verify the AI daily quota');
-  const today = (dayRows ?? []).reduce((s: number, r: { call_count: number }) => s + (r.call_count ?? 0), 0);
-  if (today >= dayLimit)
-    return { ok: false, reason: `Daily AI limit reached (${dayLimit} messages). ${dayLimit <= 20 ? 'Subscribe for 100/day.' : 'Resets at midnight.'}`, today, limit: dayLimit, bucket };
-  return { ok: true, today, limit: dayLimit, bucket };
+// Counts the message up front in one locked step; refunded if nothing usable comes back.
+async function reserveCall(userId: string, dayLimit: number, sb: SB) {
+  const { data, error } = await sb.rpc('reserve_ai_call', { p_user_id: userId, p_day_limit: dayLimit, p_minute_limit: RATE_PER_MINUTE });
+  const row = data?.[0];
+  if (error || !row) throw new Error('Could not verify the AI quota');
+  const reason = row.reason === 'minute'
+    ? `Too many requests — max ${RATE_PER_MINUTE} per minute.`
+    : `Daily AI limit reached (${dayLimit} messages). ${dayLimit <= 20 ? 'Subscribe for 100/day.' : 'Resets at midnight.'}`;
+  return { ok: row.ok as boolean, reason, today: row.today as number, limit: dayLimit, bucket: row.bucket as string };
 }
 
 const errRes = (msg: string, status: number) =>
@@ -157,9 +151,6 @@ Deno.serve(async (req) => {
     if (authErr || !user) return errRes('Unauthorised — invalid session', 401);
 
     const { data: profile } = await sb.from('profiles').select('tier, subscription_expires_at').eq('id', user.id).maybeSingle();
-    const rl = await checkRateLimit(user.id, resolveLimit(profile?.tier ?? null, profile?.subscription_expires_at ?? null), sb);
-    if (!rl.ok) return errRes(rl.reason ?? 'Rate limit exceeded', 429);
-
     const body = await req.json() as {
       system_instruction?: { parts: { text: string }[] };
       contents: { role: string; parts: { text: string }[] }[];
@@ -171,11 +162,25 @@ Deno.serve(async (req) => {
     if (!body.contents?.length) return errRes('contents array required', 400);
     if (JSON.stringify(body).length > 200_000) return errRes('Payload too large', 413);
 
+    const last = [...body.contents].reverse().find(c => c.role === 'user')?.parts?.map(p => p.text).join(' ') ?? '';
+    // Quiz and exam prompts are built by the app, so only chat messages are gated.
+    const refusal = body.json ? null : blockedInput(last);
+    if (refusal) {
+      return new Response(`data: ${JSON.stringify({ text: `[RESPONSE_START]\n${refusal}` })}\n\n`,
+        { headers: { ...cors, 'Content-Type': 'text/event-stream' } });
+    }
+
     let system = body.system_instruction?.parts?.map(p => p.text).join('\n') ?? '';
-    if (body.v2?.mode === 'ask' && body.v2.courseId) {
-      const last = [...body.contents].reverse().find(c => c.role === 'user')?.parts?.map(p => p.text).join(' ') ?? '';
-      try { system += await askContext(sb, body.v2.courseId, last); }
+    // Ask mode: the student's toggle, or a message that reads like their own question.
+    const ask = !!body.v2?.courseId && (body.v2.mode === 'ask' || looksLikeQuestion(last));
+    if (ask) {
+      try { system += await askContext(sb, body.v2!.courseId!, last); }
       catch (e) { console.warn('[tutor-v2] ask lookup failed, continuing without it:', (e as Error).message); }
+    }
+    if (!body.json) {
+      const { data: style } = await sb.from('student_learning_prefs')
+        .select('depth, tone, example_style').eq('user_id', user.id).maybeSingle();
+      system += styleInstruction(style);
     }
 
     const payload = {
@@ -185,13 +190,18 @@ Deno.serve(async (req) => {
         maxOutputTokens: Math.min(body.generationConfig?.maxOutputTokens ?? MAX_OUTPUT, MAX_OUTPUT),
         temperature: body.generationConfig?.temperature ?? 0.4,
         topP: body.generationConfig?.topP ?? 0.95,
-        thinkingConfig: { thinkingBudget: 0 },
+        // A little thinking for real questions only; teaching restyles cards and needs none.
+        thinkingConfig: { thinkingBudget: ask ? 512 : 0 },
       },
     };
 
     const keys = geminiKeys();
     if (!keys.length) return errRes('No Gemini API keys configured', 500);
     const dbMs = Date.now() - t0;
+
+    const rl = await reserveCall(user.id, resolveLimit(profile?.tier ?? null, profile?.subscription_expires_at ?? null), sb);
+    if (!rl.ok) return errRes(rl.reason, 429);
+    const refund = () => sb.rpc('refund_ai_call', { p_user_id: user.id, p_bucket: rl.bucket });
 
     // ── JSON mode: validate first, charge only if the student gets usable JSON ──
     if (body.json) {
@@ -209,12 +219,12 @@ Deno.serve(async (req) => {
           const text = ((d.candidates?.[0]?.content?.parts ?? []) as Array<{ text?: string; thought?: boolean }>)
             .filter(p => p.text && !p.thought).map(p => p.text).join('');
           JSON.parse(text); // throws on truncated or malformed output
-          await sb.rpc('increment_ai_call_count', { p_user_id: user.id, p_bucket: rl.bucket });
-          return new Response(JSON.stringify({ text, usage: { today: rl.today + 1, limit: rl.limit } }),
+          return new Response(JSON.stringify({ text, usage: { today: rl.today, limit: rl.limit } }),
             { headers: { ...cors, 'Content-Type': 'application/json' } });
         } catch (e) { errs.push((e as Error).message); }
       }
       console.warn(`[tutor-v2] json mode failed: ${errs.join(' | ')}`);
+      await refund();
       return errRes('Could not generate a valid response. You have not been charged for this attempt.', 502);
     }
 
@@ -272,7 +282,7 @@ Deno.serve(async (req) => {
                   }
                   rearm(SILENCE_MS);
                   full += chunk;
-                  send({ text: chunk });
+                  send({ text: redactSecrets(chunk) });
                 }
               }
               if (timer) clearTimeout(timer);
@@ -285,7 +295,7 @@ Deno.serve(async (req) => {
                   contents: [...payload.contents,
                     { role: 'model', parts: [{ text: full }] },
                     { role: 'user', parts: [{ text: 'Continue exactly where you stopped. Do not repeat anything or add a preamble.' }] }],
-                }, chunk => { full += chunk; send({ text: chunk }); });
+                }, chunk => { full += chunk; send({ text: redactSecrets(chunk) }); });
                 finish = more;
               }
 
@@ -296,14 +306,13 @@ Deno.serve(async (req) => {
                   await complete(key, {
                     system_instruction: { parts: [{ text: body.followup.system.replace('{{TEACHING}}', () => full.slice(0, 6000)) }] },
                     contents: [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
-                    generationConfig: { ...payload.generationConfig, maxOutputTokens: 4096 },
-                  }, chunk => send({ callout: chunk }));
+                    generationConfig: { ...payload.generationConfig, maxOutputTokens: 4096, thinkingConfig: { thinkingBudget: 512 } },
+                  }, chunk => send({ callout: redactSecrets(chunk) }));
                 } catch (e) { console.warn('[tutor-v2] callouts failed:', (e as Error).message); }
               }
 
-              // Success: charge exactly one message, report usage
-              await sb.rpc('increment_ai_call_count', { p_user_id: user.id, p_bucket: rl.bucket });
-              send({ usage: { today: rl.today + 1, limit: rl.limit } });
+              // Success: the reserved message stands
+              send({ usage: { today: rl.today, limit: rl.limit } });
               console.log(`[tutor-v2] done total=${Date.now() - t0}ms`);
               ctrl.close();
               return;
@@ -312,6 +321,7 @@ Deno.serve(async (req) => {
               errs.push(`…${key.slice(-4)} ${(e as Error).message}`);
               if (sentAny) {
                 // Mid-stream failure: do not mix two models' text; let the client fall back and reset.
+                await refund();
                 send({ error: `stream interrupted: ${(e as Error).message}` });
                 ctrl.close();
                 return;
@@ -319,8 +329,10 @@ Deno.serve(async (req) => {
             }
           }
           console.warn(`[tutor-v2] all keys failed after ${Date.now() - t0}ms: ${errs.join(' | ')}`);
+          await refund();
           send({ error: `tutor-v2 unavailable: ${errs.slice(-2).join(' | ')}` });
         } catch (unexpected) {
+          await refund();
           send({ error: `tutor-v2 unexpected error: ${(unexpected as Error).message}` });
         }
         ctrl.close();

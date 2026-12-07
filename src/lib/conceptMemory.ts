@@ -2,14 +2,19 @@
 import { supabase } from '@/integrations/supabase/client';
 
 export interface ConceptNode { id: string; course_id: string; label: string; summary: string }
-export interface Prefs { monitoring: boolean; placement_status: 'taken' | 'skipped' }
+export interface Prefs {
+  monitoring: boolean; placement_status: 'taken' | 'skipped';
+  depth?: 'foundation' | 'standard' | 'deep';
+  tone?: 'lecturer' | 'friendly' | 'direct';
+  example_style?: 'nigerian' | 'everyday' | 'technical';
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any; // v2 tables are not in the generated types yet
 
 export async function getPrefs(userId: string): Promise<Prefs | null | undefined> {
   const { data, error } = await db.from('student_learning_prefs')
-    .select('monitoring, placement_status').eq('user_id', userId).maybeSingle();
+    .select('monitoring, placement_status, depth, tone, example_style').eq('user_id', userId).maybeSingle();
   return error ? undefined : data; // undefined = could not check, null = never chose
 }
 

@@ -1,5 +1,5 @@
 import { extractJson } from '@/lib/aiJson';
-import { callJsonV2 } from '@/lib/tutorV2';
+import { callJsonV2, TUTOR_V2_URL } from '@/lib/tutorV2';
 import { AI_V2 } from '@/lib/featureFlags';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
@@ -276,6 +276,7 @@ function parseAIJson<T = any>(raw: string, context: string): T {
 }
 
 // ─── Streaming callAI ────────────────────────────────────────
+// v2 first for chat; any failure that is not a user abort falls back to the old proxy.
 async function callAIStream(
   systemPrompt: string,
   history: { role: string; content: string }[],
@@ -283,7 +284,28 @@ async function callAIStream(
   onUsage?: (u: AIUsage) => void,
   task: 'chat' | 'system' = 'chat',
   signal?: AbortSignal,
+): Promise<string> {
+  if (AI_V2 && task === 'chat') {
+    try {
+      return await callAIStreamCore(systemPrompt, history, onChunk, onUsage, task, signal, 1, TUTOR_V2_URL);
+    } catch (e) {
+      if ((e as Error).name === 'AbortError' || signal?.aborted) throw e;
+      console.warn('[v2] tutor-v2 failed, falling back to legacy proxy:', (e as Error).message);
+      onChunk('');
+    }
+  }
+  return callAIStreamCore(systemPrompt, history, onChunk, onUsage, task, signal, 1, PROXY);
+}
+
+async function callAIStreamCore(
+  systemPrompt: string,
+  history: { role: string; content: string }[],
+  onChunk: (partial: string) => void,
+  onUsage?: (u: AIUsage) => void,
+  task: 'chat' | 'system' = 'chat',
+  signal?: AbortSignal,
   startTier: number = 1,  // which proxy tier to start from (1–5); >1 on client-side reconnect
+  url: string = PROXY,
 ): Promise<string> {
   const tok = await getToken();
   const safeHistory = history.length > HISTORY_LIMIT ? history.slice(history.length - HISTORY_LIMIT) : history;
@@ -300,7 +322,7 @@ async function callAIStream(
     contents,
     generationConfig: { maxOutputTokens: 32768, temperature: 0.4, topP: 0.95 },
   });
-  const doFetch = (bearer: string) => fetch(PROXY, {
+  const doFetch = (bearer: string) => fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${bearer}` },
     signal,
@@ -336,7 +358,7 @@ async function callAIStream(
         // Proxy exhausted this tier's keys — reconnect with the next tier so it
         // gets a fresh 150s Supabase clock instead of sharing our depleted budget.
         if (signal?.aborted) return fullText;
-        return callAIStream(systemPrompt, history, onChunk, onUsage, task, signal, j.nextTier as number);
+        return callAIStreamCore(systemPrompt, history, onChunk, onUsage, task, signal, j.nextTier as number, url);
       }
       if (j.usage && onUsage) onUsage(j.usage as AIUsage);
       if (j.text) { fullText += j.text as string; onChunk(fullText); }

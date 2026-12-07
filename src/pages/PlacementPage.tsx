@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import Layout from '@/components/Layout';
 import { useAuth } from '@/lib/auth-context';
 import { useCourses } from '@/lib/courses-context';
+import LearningStyle from '@/components/LearningStyle';
 import { ConceptNode, deleteMemory, fetchNodes, getPrefs, recordResults, savePrefs } from '@/lib/conceptMemory';
 
 interface Q { node: ConceptNode; clue: string; options: string[] }
@@ -76,6 +77,8 @@ const PlacementPage = () => {
           <h1 className="text-2xl font-bold">Personalise your tutor</h1>
           <p className="text-sm text-muted-foreground mt-1">Both steps are optional. You can change your mind here at any time.</p>
         </div>
+
+        <LearningStyle userId={user.id} />
 
         <div className="rounded-lg border p-4 text-sm space-y-2">
           <p><strong>Starting test</strong> (up to 10 questions, uses no AI messages): tells the tutor which concepts to slow down on from your first lesson.</p>
