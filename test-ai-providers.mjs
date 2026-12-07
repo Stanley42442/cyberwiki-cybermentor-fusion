@@ -54,7 +54,7 @@ console.log('══════════════════════�
 
 console.log('── Key detection ───────────────────────────────────────');
 const keyStatus = (name, val) =>
-  `  ${name.padEnd(22)} ${val ? `✅ found (${val.slice(0, 8)}…)` : '❌ NOT FOUND'}`;
+  `  ${name.padEnd(22)} ${val ? '✅ found (value hidden)' : '❌ NOT FOUND'}`;
 console.log(keyStatus('GEMINI_API_KEY',     GEMINI_API_KEY));
 console.log(keyStatus('GROQ_API_KEY',       GROQ_API_KEY));
 console.log(keyStatus('OPENROUTER_API_KEY', OPENROUTER_API_KEY));

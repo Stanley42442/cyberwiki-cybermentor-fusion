@@ -16,6 +16,7 @@
 // the admin if they click Force Generate before extraction finishes.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { checkContributionAccess } from '../_shared/contribution-access.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -47,7 +48,7 @@ async function callGemma(keys: string[], prompt: string, systemText: string, max
             }),
           }
         );
-        if (r.status === 429) { console.warn(`[extract-concepts] ${modelId} rate-limited on key …${key.slice(-4)}, trying next key`); continue; }
+        if (r.status === 429) { console.warn(`[extract-concepts] ${modelId} rate-limited on configured key, trying next key`); continue; }
         if (!r.ok) { console.warn(`[extract-concepts] ${modelId} HTTP ${r.status}`); break; }
         const d = await r.json();
         const text = d.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
@@ -95,37 +96,99 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
   try {
+    // Edge gateway JWT validation only proves the caller is signed in. The
+    // service-role client below bypasses RLS, so enforce contribution ownership
+    // (or admin access) explicitly before processing or writing anything.
+    const authHeader = req.headers.get('Authorization') ?? '';
+    if (!authHeader.startsWith('Bearer ')) {
+      return new Response(JSON.stringify({ error: 'Unauthorised' }), {
+        status: 401, headers: { ...cors, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const admin = createClient(supabaseUrl, serviceKey);
+    const { data: { user }, error: authError } = await admin.auth.getUser(authHeader.slice(7));
+    if (authError || !user) {
+      return new Response(JSON.stringify({ error: 'Unauthorised' }), {
+        status: 401, headers: { ...cors, 'Content-Type': 'application/json' },
+      });
+    }
     const ALL_KEYS = parseGeminiKeys();
-    const sb = createClient(
-      Deno.env.get('SUPABASE_URL')!,
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-    );
+    const sb = admin;
 
     const {
       contributionId,
-      contributionTitle,
-      contributionContent,
       courseCode,
       courseTitle,
-      batchOffset = 0,
-      batchSize = 2,
+      batchOffset: requestedBatchOffset = 0,
+      batchSize: requestedBatchSize = 2,
     } = await req.json();
 
-    if (!contributionId || !contributionContent) {
+    if (!contributionId) {
       return new Response(
-        JSON.stringify({ error: 'contributionId and contributionContent are required' }),
+        JSON.stringify({ error: 'contributionId is required' }),
         { status: 400, headers: { ...cors, 'Content-Type': 'application/json' } }
       );
     }
 
-    const allChunks = chunkText(contributionContent);
+    // Read authoritative content from the database; never accept caller-
+    // supplied content as the source for a privileged write.
+    const { data: contribution, error: contributionError } = await sb
+      .from('contributions')
+      .select('id, author_id, title, content, course_id, status')
+      .eq('id', contributionId)
+      .maybeSingle();
+
+    if (contributionError || !contribution) {
+      return new Response(JSON.stringify({ error: 'Contribution not found' }), {
+        status: 404, headers: { ...cors, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const { data: profile } = await sb
+      .from('profiles')
+      .select('tier')
+      .eq('id', user.id)
+      .maybeSingle();
+    const access = checkContributionAccess(
+      user.id,
+      profile?.tier,
+      contribution.author_id,
+      contribution.status,
+      'extract',
+    );
+    if (access === 'forbidden') {
+      return new Response(JSON.stringify({ error: 'Forbidden' }), {
+        status: 403, headers: { ...cors, 'Content-Type': 'application/json' },
+      });
+    }
+    if (access === 'invalid_status') {
+      return new Response(JSON.stringify({ error: 'Contribution is not in an extractable review state' }), {
+        status: 409, headers: { ...cors, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const trustedContent = contribution.content;
+    const trustedTitle = contribution.title;
+    const batchOffset = Number.isInteger(requestedBatchOffset) && requestedBatchOffset >= 0
+      ? requestedBatchOffset : 0;
+    const batchSize = Number.isInteger(requestedBatchSize)
+      ? Math.min(2, Math.max(1, requestedBatchSize)) : 2;
+    const allChunks = chunkText(trustedContent);
     const totalChunks = allChunks.length;
+    if (batchOffset >= totalChunks) {
+      return new Response(JSON.stringify({ error: 'Invalid batchOffset' }), {
+        status: 400, headers: { ...cors, 'Content-Type': 'application/json' },
+      });
+    }
     const batch = allChunks.slice(batchOffset, batchOffset + batchSize);
     const isFirstBatch = batchOffset === 0;
     const isLastBatch = batchOffset + batchSize >= totalChunks;
 
     console.log(
-      `[extract-concepts] "${contributionTitle}" — batch offset ${batchOffset}, ` +
+      `[extract-concepts] "${trustedTitle}" — batch offset ${batchOffset}, ` +
       `processing ${batch.length} of ${totalChunks} chunks`
     );
 
@@ -135,7 +198,7 @@ Deno.serve(async (req) => {
     for (let i = 0; i < batch.length; i++) {
       const chunk = batch[i];
       const chunkIndex = batchOffset + i;
-      const label = `${contributionTitle} — chunk ${chunkIndex + 1}/${totalChunks}`;
+      const label = `${trustedTitle} — chunk ${chunkIndex + 1}/${totalChunks}`;
       console.log(`[extract-concepts] extracting chunk ${chunkIndex + 1}/${totalChunks}`);
 
       let extracted: string;
