@@ -28,13 +28,19 @@ function geminiKeys(): string[] {
   return (Deno.env.get('GEMINI_API_KEYS') ?? '').split(',').map(k => k.trim()).filter(Boolean);
 }
 
-async function callGoogle(modelId: string, system: string, user: string, maxTokens: number): Promise<string> {
+async function callGoogle(modelId: string, system: string, user: string, maxTokens: number, deadline: number): Promise<string> {
   const keys = geminiKeys();
   if (!keys.length) throw new Error('No Gemini API keys configured');
   const isFlash = modelId.includes('flash');
   let lastErr = '';
+  let failures = 0;
   for (const key of keys) {
-    const r = await fetch(
+    const left = deadline - Date.now();
+    if (left < 5_000) throw new Error(lastErr || `${modelId}: out of time`);
+    if (failures >= 2) break; // the model is struggling, move to the next one
+    let r: Response;
+    try {
+      r = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${key}`,
       {
         method: 'POST',
@@ -48,8 +54,11 @@ async function callGoogle(modelId: string, system: string, user: string, maxToke
             ...(isFlash ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
           },
         }),
+        signal: AbortSignal.timeout(Math.min(45_000, left)),
       },
     );
+    } catch (e) { lastErr = `${modelId} ${(e as Error).message}`; failures++; continue; }
+    if (r.status >= 500) failures++;
     if (r.status === 429) { lastErr = `${modelId} 429`; continue; }
     if (!r.ok) { lastErr = `${modelId} HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`; continue; }
     const d = await r.json();
@@ -61,11 +70,11 @@ async function callGoogle(modelId: string, system: string, user: string, maxToke
   throw new Error(lastErr || `${modelId}: all keys exhausted`);
 }
 
-async function generate(system: string, user: string): Promise<{ text: string; model: string }> {
+async function generate(system: string, user: string, deadline: number): Promise<{ text: string; model: string }> {
   const errs: string[] = [];
   for (const model of ['gemini-3.1-flash-lite', 'gemma-4-31b-it']) {
     try {
-      return { text: await callGoogle(model, system, user, 8192), model };
+      return { text: await callGoogle(model, system, user, 8192, deadline), model };
     } catch (e) {
       errs.push((e as Error).message);
       console.warn(`[build-lesson-cards] ${model} failed: ${(e as Error).message}`);
@@ -148,12 +157,13 @@ type Sub = { title?: string; content?: string; key_points?: string[] };
 
 // Second pass: each card gets its own output budget. Keeps the short draft if a call fails.
 async function expandCards(subs: Sub[], section: string, deadline: number): Promise<void> {
-  for (let i = 0; i < subs.length && Date.now() < deadline; i += 3) {
+  for (let i = 0; i < subs.length && Date.now() < deadline - 20_000; i += 3) {
     await Promise.all(subs.slice(i, i + 3).map(async s => {
       try {
         const { text } = await generate(
           'You are a curriculum designer. Return only Markdown for the lesson card, with no preamble.',
           `Expand the lesson card "${s.title}" to 700-1000 words: precise definition, mechanism step by step, a fully worked example, why it exists, and common confusions. Use only facts present in the material.\n\nCURRENT DRAFT:\n${s.content}\n\nMATERIAL:\n${section}`,
+          deadline,
         );
         if (text.trim().length > (s.content?.length ?? 0)) s.content = text.trim();
       } catch (e) { console.warn(`[build-lesson-cards] expand failed for ${s.title}: ${(e as Error).message}`); }
@@ -240,14 +250,15 @@ Deno.serve(async (req) => {
       return json({ error: `Could not locate enough material for "${topic.name}" in the study note` }, 422);
 
     const { data: course } = await sb.from('courses').select('code').eq('id', courseId).maybeSingle();
-    const { text: raw, model } = await generate(SYSTEM, buildPrompt(course?.code ?? '', topic.name, topic.description ?? '', section));
+    const { text: raw, model } = await generate(SYSTEM, buildPrompt(course?.code ?? '', topic.name, topic.description ?? '', section), started + 100_000);
 
     const parsed = parseObject(raw);
     const subs = ((parsed?.subtopics as Sub[] | undefined) ?? [])
       .filter(s => s.title?.trim() && (s.content?.trim().length ?? 0) > 80);
     if (!subs.length) return json({ error: 'Model returned no usable subtopics', raw: raw.slice(0, 400), model }, 500);
 
-    await expandCards(subs, section, started + 90_000);
+    // The platform kills the function at 150s, so every call has to finish well before that.
+    await expandCards(subs, section, started + 125_000);
 
     // Replace this topic's cards (regenerate wipes approved ones too; default only reaches here when none exist)
     const { error: deleteError } = await sb.from('lesson_cards')

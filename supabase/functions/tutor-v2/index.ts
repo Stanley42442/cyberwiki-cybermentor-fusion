@@ -19,6 +19,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { blockedInput, looksLikeQuestion, redactSecrets, styleInstruction } from '../_shared/guard.ts';
+import { streamGroq } from '../_shared/groq.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -333,6 +334,22 @@ Deno.serve(async (req) => {
             }
           }
           console.warn(`[tutor-v2] all keys failed after ${Date.now() - t0}ms: ${errs.join(' | ')}`);
+          const groqKey = Deno.env.get('GROQ_API_KEY');
+          if (groqKey) {
+            try {
+              const model = await streamGroq(groqKey, system, body.contents, chunk => {
+                if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
+                send({ text: redactSecrets(chunk) });
+              });
+              console.log(`[tutor-v2] served by Groq ${model} total=${Date.now() - t0}ms`);
+              send({ usage: { today: rl.today, limit: rl.limit } });
+              ctrl.close();
+              return;
+            } catch (e) {
+              errs.push(`groq: ${(e as Error).message}`);
+              console.warn(`[tutor-v2] groq failed: ${(e as Error).message}`);
+            }
+          } else console.warn('[tutor-v2] GROQ_API_KEY not set, no fast fallback');
           await refund();
           send({ error: `tutor-v2 unavailable: ${errs.slice(-2).join(' | ')}` });
         } catch (unexpected) {
