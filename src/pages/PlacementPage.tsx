@@ -6,6 +6,7 @@ import Layout from '@/components/Layout';
 import { useAuth } from '@/lib/auth-context';
 import { useCourses } from '@/lib/courses-context';
 import LearningStyle from '@/components/LearningStyle';
+import LearningProfile from '@/components/LearningProfile';
 import { ConceptNode, deleteMemory, fetchNodes, getPrefs, recordResults, savePrefs } from '@/lib/conceptMemory';
 
 interface Q { node: ConceptNode; clue: string; options: string[] }
@@ -36,6 +37,8 @@ const PlacementPage = () => {
   const [testing, setTesting] = useState(false);
   const [taken, setTaken] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ score: number; total: number; missed: string[] } | null>(null);
+  const [version, setVersion] = useState(0); // reloads the profile after a change
 
   useEffect(() => {
     if (!user) return;
@@ -63,7 +66,11 @@ const PlacementPage = () => {
     const qs = questions!;
     await recordResults(user.id, qs.map((q, i) => ({ nodeId: q.node.id, correct: answers[i] === q.node.label })));
     await savePrefs(user.id, { monitoring, placement_status: 'taken' });
+    const missed = qs.filter((q, i) => answers[i] !== q.node.label).map(q => q.node.label);
+    setResult({ score: qs.length - missed.length, total: qs.length, missed });
+    setVersion(v => v + 1);
     setTesting(false); setTaken(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, 'Saved. The tutor will use this as your starting point.');
 
   const save = () => run(() => savePrefs(user.id, { monitoring, placement_status: taken ? 'taken' : 'skipped' }), 'Choice saved');
@@ -77,6 +84,14 @@ const PlacementPage = () => {
           <h1 className="text-2xl font-bold">Personalise your tutor</h1>
           <p className="text-sm text-muted-foreground mt-1">Both steps are optional. You can change your mind here at any time.</p>
         </div>
+
+        {result && (
+          <div className="rounded-lg border border-primary p-4 text-sm">
+            <p className="font-semibold">You got {result.score} of {result.total}.</p>
+            {!!result.missed.length && <p className="text-muted-foreground mt-1">Missed: {result.missed.join(', ')}</p>}
+          </div>
+        )}
+        {!testing && <LearningProfile key={version} userId={user.id} showEdit={false} />}
 
         <LearningStyle userId={user.id} />
 
@@ -101,7 +116,7 @@ const PlacementPage = () => {
             <button className={`${btn} text-destructive`} disabled={busy} onClick={() => run(async () => {
               await deleteMemory(user.id);
               await savePrefs(user.id, { monitoring: false, placement_status: 'skipped' });
-              setMonitoring(false); setTaken(false);
+              setMonitoring(false); setTaken(false); setResult(null); setVersion(v => v + 1);
             }, 'Your learning data was deleted')}>Delete my learning data</button>
           </div>
         )}

@@ -234,11 +234,11 @@ Deno.serve(async (req) => {
         const send = (o: unknown) => ctrl.enqueue(enc.encode(`data: ${JSON.stringify(o)}\n\n`));
         let sentAny = false;
         const errs: string[] = [];
-        let fiveXX = 0;
+        let failures = 0; // 5xx or timeout: the model is struggling, more keys will not help
 
         try {
           for (const key of keys) {
-            if (fiveXX >= 2) { errs.push('bailed after 2 consecutive 5xx'); break; }
+            if (failures >= 2) { errs.push('bailed after 2 slow or 5xx attempts'); break; }
             const abort = new AbortController();
             let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => abort.abort(new Error(`no first token in ${FIRST_TOKEN_MS}ms`)), FIRST_TOKEN_MS);
             const rearm = (ms: number) => { if (timer) clearTimeout(timer); timer = setTimeout(() => abort.abort(new Error(`silent for ${ms}ms`)), ms); };
@@ -246,15 +246,18 @@ Deno.serve(async (req) => {
             try {
               const r = await fetch(
                 `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:streamGenerateContent?key=${key}&alt=sse`,
-                { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: abort.signal },
+                {
+                  method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
+                  // A retry skips thinking so it can start sooner.
+                  body: JSON.stringify(failures ? { ...payload, generationConfig: { ...payload.generationConfig, thinkingConfig: { thinkingBudget: 0 } } } : payload),
+                },
               );
               if (!r.ok) {
                 errs.push(`…${key.slice(-4)} HTTP ${r.status}`);
-                if (r.status >= 500) fiveXX++; else fiveXX = 0;
+                if (r.status >= 500) failures++; // 429 is per key, so keep rotating
                 if (timer) clearTimeout(timer);
                 continue;
               }
-              fiveXX = 0;
               const reader = r.body!.getReader();
               const dec = new TextDecoder();
               let buf = '';
@@ -319,6 +322,7 @@ Deno.serve(async (req) => {
             } catch (e) {
               if (timer) clearTimeout(timer);
               errs.push(`…${key.slice(-4)} ${(e as Error).message}`);
+              failures++;
               if (sentAny) {
                 // Mid-stream failure: do not mix two models' text; let the client fall back and reset.
                 await refund();

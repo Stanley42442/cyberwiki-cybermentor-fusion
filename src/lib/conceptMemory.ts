@@ -74,3 +74,16 @@ export async function deleteMemory(userId: string): Promise<void> {
   const { error } = await db.from('student_concept_state').delete().eq('user_id', userId);
   if (error) throw new Error(error.message);
 }
+
+export interface ConceptState { label: string; course_id: string; mastery: number }
+
+/** Everything the student can see about their own profile. Weakest concepts first. */
+export async function fetchProfile(userId: string): Promise<{ prefs: Prefs | null; concepts: ConceptState[] }> {
+  const prefs = await getPrefs(userId);
+  const { data, error } = await db.from('student_concept_state')
+    .select('mastery, concept_nodes!inner(label, course_id)').eq('user_id', userId).order('mastery');
+  if (error || prefs === undefined) throw new Error('Could not load profile');
+  const concepts = (data as { mastery: number; concept_nodes: { label: string; course_id: string } }[])
+    .map(r => ({ ...r.concept_nodes, mastery: r.mastery }));
+  return { prefs, concepts };
+}

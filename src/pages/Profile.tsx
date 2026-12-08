@@ -3,6 +3,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { FONT_SIZES, type FontSizeKey, getSavedFontSize, applyFontSize } from "@/lib/font-size";
 import AvatarCropModal from "@/components/AvatarCropModal";
 import Layout from "@/components/Layout";
+import LearningProfile from "@/components/LearningProfile";
 import { useAuth } from "@/lib/auth-context";
 import { useContributions } from "@/lib/contributions-context";
 import { supabase } from "@/integrations/supabase/client";
@@ -296,6 +297,8 @@ const Profile = () => {
             </div>
           </div>
         </div>
+
+        {AI_V2 && <LearningProfile userId={user.id} />}
 
         {/* ── Accessibility ── */}
         <div className="card-cyber p-6 mb-6">
