@@ -4,11 +4,11 @@
 //   - same SSE events ({ text } | { usage } | { error })
 //
 // Why it is faster:
-//   - one fast model (gemini-3.1-flash-lite) with thinking OFF — no hidden thinking
-//     phase to wait through, so there is no marker/hard-drop dance either
+//   - fast flash-lite models with little or no thinking, so there is no long hidden
+//     phase to wait through; order: Gemini 3.1, then 3.5, then Groq
 //   - the system prompt already carries pre-built lesson cards (client side), so no
 //     per-message document reading
-//   - key rotation only; no multi-tier reconnect chain
+//   - short fallback chain; no multi-tier reconnect
 //
 // On any failure BEFORE the first token it emits { error } and the client falls back
 // to the old gemini-proxy, so a v2 problem never leaves a student without an answer.
@@ -20,6 +20,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { blockedInput, looksLikeQuestion, redactSecrets, styleInstruction } from '../_shared/guard.ts';
 import { streamGroq } from '../_shared/groq.ts';
+import { forModel, TUTOR_MODELS } from '../_shared/gemini-models.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -27,7 +28,6 @@ const cors = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-const MODEL = 'gemini-3.1-flash-lite';
 const FIRST_TOKEN_MS = 8_000;   // per key
 const SILENCE_MS = 20_000;      // mid-stream inactivity
 // Thinking is off, so the old 8,192 'thinking eats the budget' ceiling should not bind. Override with the
@@ -113,10 +113,10 @@ function geminiKeys(): string[] {
 }
 
 // One streamed continuation/follow-up call. Returns the finishReason.
-async function complete(key: string, payload: unknown, onText: (t: string) => void): Promise<string> {
+async function complete(model: string, key: string, payload: Parameters<typeof forModel>[1], onText: (t: string) => void): Promise<string> {
   const r = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:streamGenerateContent?key=${key}&alt=sse`,
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(45_000) },
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${key}&alt=sse`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(forModel(model, payload)), signal: AbortSignal.timeout(45_000) },
   );
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const reader = r.body!.getReader();
@@ -207,12 +207,14 @@ Deno.serve(async (req) => {
     // ── JSON mode: validate first, charge only if the student gets usable JSON ──
     if (body.json) {
       const errs: string[] = [];
-      for (const key of keys.slice(0, 4)) {
+      // Two keys on each model
+      for (const [i, key] of keys.slice(0, 4).entries()) {
+        const model = TUTOR_MODELS[i < 2 ? 0 : 1];
         try {
-          const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${key}`, {
+          const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...payload, generationConfig: { ...payload.generationConfig, maxOutputTokens: MAX_OUTPUT, responseMimeType: 'application/json' } }),
+            body: JSON.stringify(forModel(model, { ...payload, generationConfig: { ...payload.generationConfig, maxOutputTokens: MAX_OUTPUT, responseMimeType: 'application/json' } })),
             signal: AbortSignal.timeout(60_000),
           });
           if (!r.ok) { errs.push(`HTTP ${r.status}`); continue; }
@@ -235,27 +237,33 @@ Deno.serve(async (req) => {
         const send = (o: unknown) => ctrl.enqueue(enc.encode(`data: ${JSON.stringify(o)}\n\n`));
         let sentAny = false;
         const errs: string[] = [];
-        let failures = 0; // 5xx or timeout: the model is struggling, more keys will not help
 
         try {
-          for (const key of keys) {
-            if (failures >= 2) { errs.push('bailed after 2 slow or 5xx attempts'); break; }
+          // The first 5xx or timeout moves 3.1 straight on to 3.5; 3.5 gets two tries.
+          // A 429 is per key, so it only rotates to the next key.
+          const failures: Record<string, number> = {};
+          const attempts = TUTOR_MODELS.flatMap((model, m) => keys.map(key => ({ model, key, allowed: m + 1 })));
+          for (const { model, key, allowed } of attempts) {
+            if ((failures[model] ?? 0) >= allowed) continue;
+            const fail = () => { failures[model] = (failures[model] ?? 0) + 1; };
             const abort = new AbortController();
             let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => abort.abort(new Error(`no first token in ${FIRST_TOKEN_MS}ms`)), FIRST_TOKEN_MS);
             const rearm = (ms: number) => { if (timer) clearTimeout(timer); timer = setTimeout(() => abort.abort(new Error(`silent for ${ms}ms`)), ms); };
 
             try {
               const r = await fetch(
-                `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:streamGenerateContent?key=${key}&alt=sse`,
+                `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${key}&alt=sse`,
                 {
                   method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
                   // A retry skips thinking so it can start sooner.
-                  body: JSON.stringify(failures ? { ...payload, generationConfig: { ...payload.generationConfig, thinkingConfig: { thinkingBudget: 0 } } } : payload),
+                  body: JSON.stringify(forModel(model, Object.keys(failures).length
+                    ? { ...payload, generationConfig: { ...payload.generationConfig, thinkingConfig: { thinkingBudget: 0 } } }
+                    : payload)),
                 },
               );
               if (!r.ok) {
-                errs.push(`…${key.slice(-4)} HTTP ${r.status}`);
-                if (r.status >= 500) failures++; // 429 is per key, so keep rotating
+                errs.push(`${model} …${key.slice(-4)} HTTP ${r.status}`);
+                if (r.status >= 500) fail();
                 if (timer) clearTimeout(timer);
                 continue;
               }
@@ -281,7 +289,7 @@ Deno.serve(async (req) => {
                     // The client waits for this marker (same contract as gemini-proxy); we can emit it
                     // immediately because there is no thinking phase to hide.
                     send({ text: '[RESPONSE_START]\n' });
-                    console.log(`[tutor-v2] ttft=${Date.now() - t0}ms (setup=${dbMs}ms) model=${MODEL} user=${user.id.slice(0, 8)}`);
+                    console.log(`[tutor-v2] ttft=${Date.now() - t0}ms (setup=${dbMs}ms) model=${model} user=${user.id.slice(0, 8)}`);
                     sentAny = true;
                   }
                   rearm(SILENCE_MS);
@@ -294,7 +302,7 @@ Deno.serve(async (req) => {
 
               // Cut off at the output ceiling: continue where it stopped (max 2 more calls)
               for (let n = 0; n < 2 && finish === 'MAX_TOKENS'; n++) {
-                const more = await complete(key, {
+                const more = await complete(model, key, {
                   ...payload,
                   contents: [...payload.contents,
                     { role: 'model', parts: [{ text: full }] },
@@ -307,7 +315,7 @@ Deno.serve(async (req) => {
               // the client then generates them the old way.
               if (body.followup?.system) {
                 try {
-                  await complete(key, {
+                  await complete(model, key, {
                     system_instruction: { parts: [{ text: body.followup.system.replace('{{TEACHING}}', () => full.slice(0, 6000)) }] },
                     contents: [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
                     generationConfig: { ...payload.generationConfig, maxOutputTokens: 4096, thinkingConfig: { thinkingBudget: 512 } },
@@ -322,8 +330,8 @@ Deno.serve(async (req) => {
               return;
             } catch (e) {
               if (timer) clearTimeout(timer);
-              errs.push(`…${key.slice(-4)} ${(e as Error).message}`);
-              failures++;
+              errs.push(`${model} …${key.slice(-4)} ${(e as Error).message}`);
+              fail();
               if (sentAny) {
                 // Mid-stream failure: do not mix two models' text; let the client fall back and reset.
                 await refund();
