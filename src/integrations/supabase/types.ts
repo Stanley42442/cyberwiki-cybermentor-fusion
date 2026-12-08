@@ -163,6 +163,60 @@ export type Database = {
         }
         Relationships: []
       }
+      chat_memory: {
+        Row: {
+          chat_key: string
+          covered: number
+          facts: Json
+          summary: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          chat_key: string
+          covered?: number
+          facts?: Json
+          summary?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          chat_key?: string
+          covered?: number
+          facts?: Json
+          summary?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      chat_threads: {
+        Row: {
+          course_id: string
+          created_at: string
+          id: string
+          title: string
+          topic_id: string
+          user_id: string
+        }
+        Insert: {
+          course_id: string
+          created_at?: string
+          id?: string
+          title: string
+          topic_id: string
+          user_id: string
+        }
+        Update: {
+          course_id?: string
+          created_at?: string
+          id?: string
+          title?: string
+          topic_id?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       concept_edges: {
         Row: {
           course_id: string

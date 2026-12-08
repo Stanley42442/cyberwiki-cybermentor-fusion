@@ -4,6 +4,8 @@
 // Conversations keyed by topic_id + mode (course-learn, course-quiz, etc.)
 
 import { fetchMemoryContext, trackQuiz } from '@/lib/conceptMemory';
+import { forgetChat, memoryBlock, recentWindow, rememberOlder } from '@/lib/chatMemory';
+import ChatThreads from '@/components/ChatThreads';
 import { extractJson } from '@/lib/aiJson';
 import { callJsonV2 } from '@/lib/tutorV2';
 import { useState, useEffect, useRef, useCallback } from 'react';
@@ -713,7 +715,7 @@ The correct first character of your response (after the marker) is the first cha
 
 You are an academic lecturer teaching the topic "${topicName}" within ${code} — ${title} at UNIPORT Nigeria.
 ${topicDesc ? `It covers: ${topicDesc}` : ''}
-${profileCtx ? `\nStudent context: ${profileCtx}` : ''}${noteSection}
+${noteSection}${profileCtx ? `\n\nStudent context: ${profileCtx}` : ''}
 
 COMMUNICATION RULES — follow all of these without exception:
 - Direct Output Only: provide only the final reply. Do NOT narrate your thinking, describe what you are about to do, or comment on these instructions.
@@ -1362,7 +1364,11 @@ export default function CourseTutorPage() {
   }, [activeCourseId]);
 
   // ── Helpers ─────────────────────────────────────────────────────────────────
-  const modeKey = (cid: string, slug: string, m: Mode) => `course-${cid}-${slug}:course-${m}`;
+  // A named chat adds its id to the key; the topic's main chat keeps the old key.
+  const threadRef = useRef<string | null>(null);
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const modeKey = (cid: string, slug: string, m: Mode) =>
+    `course-${cid}-${slug}:course-${m}${threadRef.current ? `::${threadRef.current}` : ''}`;
   const legacyKey = (cid: string, slug: string) => `course-${cid}-${slug}`;  // backward compat
 
   const loadTopics = useCallback(async (cid: string) => {
@@ -1393,7 +1399,7 @@ export default function CourseTutorPage() {
       return msgs;
     }
     // Backward compat: legacy 'course' mode for learn
-    if (m === 'learn') {
+    if (m === 'learn' && !threadRef.current) {
       const { data: leg, error: legErr } = await supabase.from('conversations').select('messages')
         .eq('user_id', user.id).eq('topic_id', legacyKey(cid, topic.slug)).eq('mode', 'course').maybeSingle();
       if (legErr) {
@@ -1513,7 +1519,9 @@ export default function CourseTutorPage() {
   }, [user?.id, activeCourseId, activeTopic?.id]);
 
   // ── Select topic ─────────────────────────────────────────────────────────────
-  const selectTopic = useCallback(async (cid: string, topic: CourseTopic) => {
+  const selectTopic = useCallback(async (cid: string, topic: CourseTopic, thread: string | null = null) => {
+    threadRef.current = thread;
+    setThreadId(thread);
     setActiveCourseId(cid);
     setActiveTopic(topic);
     setInput('');
@@ -1723,7 +1731,10 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     const controller = new AbortController();
     abortControllerRef.current = controller;
     try {
-      const condensed = await condense(updated);
+      // v2 keeps the full log and sends a window plus stored memory instead of rewriting history.
+      const condensed = AI_V2 ? updated : await condense(updated);
+      const chatKey = modeKey(activeCourseId, activeTopic.slug, mode);
+      const earlier = AI_V2 ? await memoryBlock(chatKey).catch(() => '') : '';
       if (condensed.length !== updated.length) { updated = condensed; setMessages(condensed); }
       streamRecvRef.current = ''; streamDispRef.current = ''; streamDoneRef.current = false;
       setStreamingContent('');
@@ -1747,7 +1758,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           setStreamingContent(insertCallouts(teachingSoFar, callouts));
         },
       };
-      const reply = await callAIStream(getPrompt(mode), condensed, (partial) => {
+      const reply = await callAIStream(getPrompt(mode) + earlier, AI_V2 ? recentWindow(condensed) : condensed, (partial) => {
         if (partial === '') {
           // Reset signal from server — model failed after already streaming content.
           // Wipe both refs so the drain timer clears the display before the next
@@ -1810,6 +1821,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       setNextBlockName(gate.nextBlock);
       saveBlockGate(activeCourseId, activeTopic.id, gate.awaitingConfirmation, gate.nextBlock);
       await saveConv(activeCourseId, activeTopic, mode, final);
+      if (AI_V2) rememberOlder(chatKey, final).catch(() => {});
       const tok = await getToken();
       maybeUpdateProfile(final.filter(m => !m.isSummary), tok);
     } catch (e) {
@@ -1943,6 +1955,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     if (user && activeTopic && activeCourseId) {
       const key = modeKey(activeCourseId, activeTopic.slug, mode);
       convCache.current.delete(key);
+      if (AI_V2) await forgetChat(key);
       await supabase.from('conversations').delete()
         .eq('user_id', user.id).eq('topic_id', key).eq('mode', `course-${mode}`);
     }
@@ -2025,6 +2038,11 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
 
                         {isExp && (
                           <div className="bg-black/20 border-t border-b border-border/50">
+                            {AI_V2 && user && (
+                              <ChatThreads userId={user.id} courseId={course.id} activeId={threadId}
+                                topic={course.id === activeCourseId ? activeTopic : null}
+                                onOpen={(t, id) => selectTopic(course.id, t as CourseTopic, id)} />
+                            )}
                             {isLoad ? (
                               <div className="px-6 py-3 flex items-center gap-2 text-xs text-muted-foreground">
                                 <Loader2 className="w-3 h-3 animate-spin" /> Loading…
