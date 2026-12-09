@@ -1724,9 +1724,9 @@ BLOCK-LIST PIPELINE RULE — if this topic contains a named pipeline, sequence, 
 
 After the block list, write one sentence stating what the student will be capable of once all blocks are complete.
 
-Then on its own line at the very end — MANDATORY, must not be omitted:
-<!--BLOCK_COMPLETE:[name of the first block in your list]-->
-(no space after the colon, no trailing text after the closing -->)
+${AI_V2
+        ? 'Do NOT emit BLOCK_COMPLETE or ALL_BLOCKS_COMPLETE markers. The client identifies the first block from this list and controls progression.'
+        : 'Then on its own line at the very end — MANDATORY, must not be omitted:\n<!--BLOCK_COMPLETE:[name of the first block in your list]-->\n(no space after the colon, no trailing text after the closing -->)'}
 
 Do NOT begin teaching the first block yet. The student confirms readiness before you start.`
       : mode === 'lab'    ? `Give me the first lab task for "${activeTopic.name}". Tell me exactly what to do and why.`
