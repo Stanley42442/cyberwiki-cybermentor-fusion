@@ -33,6 +33,11 @@ export function createLessonFlow(parts: number, checks = LOGIC_CHECKS_PER_BLOCK,
   };
 }
 
+/** The final teaching part opens checks after its teaching reply or a clarification reply. */
+export function shouldStartChecksAfterTeachingReply(state: LessonFlowState, intent: 'teach' | 'question'): boolean {
+  return state.phase === 'teach' && state.part === state.parts && (intent === 'teach' || intent === 'question');
+}
+
 /** Advances teaching only; the last part opens check 1 without asking it in the same reply. */
 export function continueLesson(state: LessonFlowState): LessonFlowState {
   if (state.phase !== 'teach') return state;
