@@ -19,6 +19,10 @@ describe('lesson flow', () => {
     });
     expect(normalizeLessonPlan(plan(['abacus', 'place value']), 2)).toHaveLength(1);
     expect(normalizeLessonPlan(plan(['addition', 'carry', 'gears', 'ratios']), 4)).toHaveLength(2);
+    const shortPlan = normalizeLessonPlan({
+      parts: [{ title: 'Counting tools', ideas: ['Abacus', 'Place value'] }],
+    }, 2, ['Abacus', 'Place value', 'Counting with beads']);
+    expect(shortPlan).toEqual([{ title: 'Counting tools', ideas: ['Abacus', 'Place value'] }]);
     expect(normalizeLessonPlan(plan(['addition', 'carry', 'gears', 'ratios', 'escapement', 'failure modes']), 6)).toHaveLength(3);
     expect(normalizeLessonPlan({
       parts: [
