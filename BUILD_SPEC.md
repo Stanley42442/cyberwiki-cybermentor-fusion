@@ -104,7 +104,7 @@ Spec section 2, bullets "Topic recap chat" and "Resume".
 - Needs deploy:
   - None. The existing `session_states` table, unique `(user_id, session_key)` index, and row-level security were verified read-only. No migration or Edge Function deployment is required.
 
-## 5.1 Report back — Task A2 (completed 2026-12-09)
+## 5.1 Report back — Task A2 (completed 2026-12-10)
 
 - What changed (files):
   - `src/pages/CourseTutorPage.tsx`: replaced fixed 2–3-part planning with one `json: true` planning call that receives the block name, lesson-card content and key points. The planner's distinct ideas determine the 1/2/3-part count; key points are only a fallback when the planner returns no ideas, so fallback points cannot inflate a short lesson. The plan is persisted in `LessonFlowState`. Teaching instructions target 250–500 words, include only the assigned ideas, identify earlier parts to avoid overlap, and request a worked numerical/practical example where relevant. Supplementary callouts run only after the final teaching part. The final teaching control is labelled "I'm ready for the Logic Checks". Check evaluation returns verdict feedback and the next check in the same model call; the client splits the feedback from the next-check callout, records the next question, and no longer exposes a separate "Generate Logic Check" action. Feedback receives distinct correct/partial/incorrect styling. Completed-block evaluation text is guarded so next-block teaching/checks are discarded; the next block starts only after the client shows and the student presses "Ready for <next block>".
