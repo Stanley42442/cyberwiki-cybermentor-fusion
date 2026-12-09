@@ -7,9 +7,34 @@ import {
   restoreLessonFlow,
   setCheckQuestion,
   shouldStartChecksAfterTeachingReply,
+  normalizeLessonPlan,
+  splitCheckReply,
+  stripNextBlockLeak,
 } from './lessonFlow';
 
-describe('lesson flow', () => {
+describe('lesson flow', () => {\n  it('chooses one, two, or three teaching parts from the distinct idea count', () => {
+    const plan = (ideas: string[]) => ({
+      parts: [{ title: 'A', ideas: ideas.slice(0, 2) }, { title: 'B', ideas: ideas.slice(2, 4) }, { title: 'C', ideas: ideas.slice(4) }],
+    });
+    expect(normalizeLessonPlan(plan(['abacus', 'place value']), 2)).toHaveLength(1);
+    expect(normalizeLessonPlan(plan(['addition', 'carry', 'gears', 'ratios']), 4)).toHaveLength(2);
+    expect(normalizeLessonPlan(plan(['addition', 'carry', 'gears', 'ratios', 'escapement', 'failure modes']), 6)).toHaveLength(3);
+  });
+
+  it('splits evaluation feedback from the next Logic Check label', () => {
+    expect(splitCheckReply('Correct. The answer identifies the mechanism.\\n\\nLogic Check:\\nWhat changes when the input doubles?')).toEqual({
+      feedback: 'Correct. The answer identifies the mechanism.',
+      question: 'What changes when the input doubles?',
+    });
+  });
+
+  it('rejects next-block teaching and questions after the client marks a block done', () => {
+    const reply = 'Correct. That completes this block.\\n\\nWe will now move to the next block.\\n\\n## New material\\nLogic Check:\\nA new question?';
+    expect(stripNextBlockLeak(reply, true)).toBe('Correct. That completes this block.');
+    expect(stripNextBlockLeak(reply, false)).toBe(reply);
+  });
+
+
   it('teaches all parts before opening the first check', () => {
     let state = createLessonFlow(3);
     expect(state.phase).toBe('teach');
@@ -79,6 +104,7 @@ describe('lesson flow', () => {
       phase: 'check', part: 2, check: 1,
       blockName: 'Early Mechanical Calculation',
       partTitles: ['Mechanical counting', 'Gear transmission'],
+      partPlan: [{ title: 'Mechanical counting', ideas: [] }, { title: 'Gear transmission', ideas: [] }],
       currentQuestion: 'How does a gear ratio change the output?',
     });
   });
