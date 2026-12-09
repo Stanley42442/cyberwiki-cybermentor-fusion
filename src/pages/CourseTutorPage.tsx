@@ -1974,10 +1974,6 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // the student sees them in the correct reading order, while the main
       // teaching prose had the full token budget to itself.
       let teachingReply = stripAIThinking(gate.reply);
-      if ((lessonIntent === 'teach' || lessonIntent === 'question') &&
-          !/Did that make sense\? Continue, or ask me anything about this part\.?$/i.test(teachingReply.trim())) {
-        teachingReply = teachingReply.trim() + '\n\nDid that make sense? Continue, or ask me anything about this part.';
-      }
       let evaluationQuestion: string | null = null;
       if (lessonIntent === 'evaluate' && flowForCall) {
         const previousFlow = flowForCall;
@@ -2031,6 +2027,10 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           // Blocks call failed — log it so it's visible in the browser console, continue with teaching prose + Logic Check as-is
           console.warn('[blocks-call] supplementary blocks failed:', (blocksErr as Error).message);
         }
+      }
+      if ((lessonIntent === 'teach' || lessonIntent === 'question') &&
+          !/Did that make sense\? Continue, or ask me anything about this part\.?$/i.test(teachingReply.trim())) {
+        teachingReply = teachingReply.trim() + '\n\nDid that make sense? Continue, or ask me anything about this part.';
       }
 
       const final: Msg[] = [
@@ -2773,7 +2773,6 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                   )}
                   {AI_V2 && mode === 'learn' && lessonFlow?.phase === 'teach' && !loading && (
                     <div className="w-full mb-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2">
-                      <p className="text-xs text-muted-foreground mb-2">Did that make sense? Continue, or ask me anything about this part.</p>
                       <button onClick={() => send('[LESSON_CONTINUE]')} className="w-full px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90">
                         {lessonFlow.part === lessonFlow.parts ? "I'm ready for the Logic Checks →" : 'Continue →'}
                       </button>
