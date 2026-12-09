@@ -1050,7 +1050,7 @@ function lessonVerdict(raw: string): boolean {
 
 function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'question' | 'check' | 'evaluate'): string {
   const previous = flow.previousQuestions.length ? flow.previousQuestions.map((q, i) => (i + 1) + '. ' + q).join('\\n') : '(none yet)';
-  if (intent === 'teach') return 'AI V2 CLIENT-DRIVEN LESSON FLOW — authoritative state:\nBlock: "' + flow.blockName + '". Teach part ' + flow.part + ' of ' + flow.parts + ': "' + (flow.partTitles[flow.part - 1] ?? ('Part ' + flow.part)) + '". Write 150–300 words, covering only this one idea, with at most one worked example. Do not ask a Logic Check, do not start another part, and do not emit BLOCK_COMPLETE or ALL_BLOCKS_COMPLETE markers.';
+  if (intent === 'teach') return 'AI V2 CLIENT-DRIVEN LESSON FLOW — authoritative state:\nBlock: "' + flow.blockName + '". Teach part ' + flow.part + ' of ' + flow.parts + ': "' + (flow.partTitles[flow.part - 1] ?? ('Part ' + flow.part)) + '". Write 150–300 words, covering only this one idea, with at most one worked example. Do not ask a Logic Check, do not start another part, and do not emit BLOCK_COMPLETE or ALL_BLOCKS_COMPLETE markers.' + (flow.part < flow.parts ? ' End with: Did that make sense? Continue, or ask me anything about this part.' : ' Finish the teaching part without asking a question or starting a Logic Check.');
   if (intent === 'question') return 'AI V2 CLIENT-DRIVEN LESSON FLOW — the student asked a question about part ' + flow.part + ' of ' + flow.parts + ' of "' + flow.blockName + '". Answer that exact question directly and completely. Do not restart the lesson, advance the part, teach unrelated material, ask a Logic Check, or emit completion markers. End with: "Did that make sense? Continue, or ask me anything about this part."';
   if (intent === 'check') return 'AI V2 CLIENT-DRIVEN LESSON FLOW — ask Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '". Ask exactly ONE new scenario-based question testing a different idea from earlier checks. Previously asked questions (never repeat or paraphrase these):\n' + previous + '\nDo not teach new material or evaluate an answer. Start the reply with "Logic Check:" and stop after the question. Do not emit completion markers.';
   return 'AI V2 CLIENT-DRIVEN LESSON FLOW — evaluate the student answer to Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '". First line must be the verdict, then specific feedback. Include exactly one hidden verdict marker: <!--VERDICT:correct--> when fully correct, <!--VERDICT:partial--> when partially correct, or <!--VERDICT:incorrect--> when incorrect. If incorrect/partial on the first attempt, give one targeted hint and repeat the SAME check once; do not ask a new check. If incorrect/partial on the second attempt, show the model answer and stop. If correct, explain briefly and stop. Do not teach new material, ask another fresh check, or emit completion markers.';
@@ -1935,6 +1935,31 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         if (!AI_V2) saveBlockGate(activeCourseId, activeTopic.id, gate.awaitingConfirmation, gate.nextBlock);
       }
       await saveConv(activeCourseId, activeTopic, mode, final);
+
+      // The final teaching part and Logic Check 1 are separate assistant messages.
+      // The client advances the state, then makes a distinct check-only model call.
+      if (AI_V2 && lessonIntent === 'teach' && flowForCall && flowForCall.phase === 'teach' && flowForCall.part === flowForCall.parts) {
+        let checkFlow = continueLesson(flowForCall);
+        setLessonFlow(checkFlow);
+        await saveLessonProgress(activeCourseId, activeTopic, 'learn', checkFlow);
+        const checkSystem = getPrompt('learn') + earlier + '\\n\\n' + buildLessonInstruction(checkFlow, 'check');
+        let checkReply = await callAIStream(checkSystem, recentWindow(final), () => {}, setAiUsage, 'chat');
+        let checkQuestion = lessonQuestionFromReply(checkReply);
+        let recorded = setCheckQuestion(checkFlow, checkQuestion);
+        if (recorded === checkFlow) {
+          checkReply = await callAIStream(checkSystem + '\\nThe previous draft duplicated an earlier check. Generate a genuinely different question.', recentWindow(final), () => {}, setAiUsage, 'chat');
+          checkQuestion = lessonQuestionFromReply(checkReply);
+          recorded = setCheckQuestion(checkFlow, checkQuestion);
+        }
+        if (recorded === checkFlow) throw new Error('A fresh Logic Check could not be generated without repeating an earlier question.');
+        checkFlow = recorded;
+        const checkMessage: Msg = { role: 'assistant', content: stripAIThinking(checkReply), isLogicCheck: true };
+        const withCheck = [...final, checkMessage];
+        setLessonFlow(checkFlow);
+        setMessages(withCheck);
+        await saveLessonProgress(activeCourseId, activeTopic, 'learn', checkFlow);
+        await saveConv(activeCourseId, activeTopic, 'learn', withCheck);
+      }
       if (AI_V2) rememberOlder(chatKey, final).catch(() => {});
       const tok = await getToken();
       maybeUpdateProfile(final.filter(m => !m.isSummary), tok);
@@ -2225,6 +2250,12 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                 <>
                   <div className="font-mono text-[0.6875rem] text-gold font-semibold">{activeCourse?.code}</div>
                   <div className="font-semibold text-sm text-foreground truncate">{activeTopic.name}</div>
+              {AI_V2 && mode === 'learn' && lessonFlow && (() => {
+                const names = extractTopicBlocks(messages[0]?.content ?? '');
+                const index = names.findIndex(name => name.toLocaleLowerCase() === lessonFlow.blockName.toLocaleLowerCase());
+                const progress = lessonFlow.phase === 'teach' ? `part ${lessonFlow.part} of ${lessonFlow.parts}` : lessonFlow.phase === 'check' ? `check ${lessonFlow.check} of ${lessonFlow.checks}` : 'complete';
+                return <div className="text-[0.625rem] font-mono text-primary/80 mt-0.5">Block {index >= 0 ? index + 1 : '—'} of {names.length || '—'} · {progress}</div>;
+              })()}
                 </>
               ) : (
                 <span className="text-sm text-muted-foreground">Select a course and topic</span>
@@ -2635,6 +2666,15 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                     >
                       Ask a question: {askMode ? 'on' : 'off'}
                     </button>
+                  )}
+                  {AI_V2 && mode === 'learn' && lessonFlow?.phase === 'teach' && lessonFlow.part < lessonFlow.parts && !loading && (
+                    <div className="w-full mb-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2">
+                      <p className="text-xs text-muted-foreground mb-2">Did that make sense? Continue, or ask me anything about this part.</p>
+                      <button onClick={() => send('[LESSON_CONTINUE]')} className="w-full px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90">Continue →</button>
+                    </div>
+                  )}
+                  {AI_V2 && mode === 'learn' && lessonFlow?.phase === 'check' && !lessonFlow.currentQuestion && !loading && (
+                    <button onClick={() => send('[LESSON_NEXT_CHECK]')} className="w-full mb-2 px-4 py-2.5 rounded-xl border border-primary/40 bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/20">Start Logic Check {lessonFlow.check} of {lessonFlow.checks} →</button>
                   )}
                   {awaitingConfirmation && nextBlockName && mode === 'learn' && (
                     <button
