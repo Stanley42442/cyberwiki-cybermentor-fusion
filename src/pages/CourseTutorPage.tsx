@@ -1865,11 +1865,18 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
           lessonIntent = 'teach';
         } else if (isLessonContinue && flowForCall?.phase === 'teach') {
-          flowForCall = continueLesson(flowForCall);
-          setLessonFlow(flowForCall);
-          await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
-          lessonIntent = flowForCall.phase === 'check' ? 'check' : 'teach';
-        } else if (isLessonNextCheck && flowForCall?.phase === 'check' && !flowForCall.currentQuestion) {
+          // A retry replays the already-advanced part; it must not advance twice.
+          if (isRetry) {
+            lessonIntent = 'teach';
+          } else {
+            flowForCall = continueLesson(flowForCall);
+            setLessonFlow(flowForCall);
+            await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
+            lessonIntent = flowForCall.phase === 'check' ? 'check' : 'teach';
+          }
+        } else if ((isLessonNextCheck || (flowForCall?.phase === 'check' && !flowForCall.currentQuestion)) &&
+                   flowForCall?.phase === 'check' && !flowForCall.currentQuestion) {
+          // Also recovers a check whose first generation failed or was interrupted.
           lessonIntent = 'check';
         } else if (flowForCall?.phase === 'teach') {
           lessonIntent = 'question';
