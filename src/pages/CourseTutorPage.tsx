@@ -1072,7 +1072,7 @@ function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'questi
     'AI V2 CLIENT-DRIVEN LESSON FLOW — evaluate the student answer to Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '".',
     'First line must be the verdict, then specific feedback. Include exactly one hidden marker: <!--VERDICT:correct-->, <!--VERDICT:partial-->, or <!--VERDICT:incorrect--> according to the verdict.',
     flow.retryCount === 0 ? 'This is the FIRST attempt. If incorrect/partial, give feedback and one targeted hint, then repeat the SAME check once. Do not show the model answer yet.' : 'This is the SECOND attempt. If incorrect/partial, give feedback and show the complete model answer; do not ask the check again.',
-    'If correct, explain briefly and stop. Do not ask another fresh check.'
+    'If correct, explain briefly and stop. Do not ask another fresh check.',
     'Do not teach new material, ask another fresh check, or emit completion markers.'
   ].join('\n');
 }
