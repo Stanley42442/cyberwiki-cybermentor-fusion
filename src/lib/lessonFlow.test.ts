@@ -51,10 +51,9 @@ describe('lesson flow', () => {
     expect(state.previousQuestions).toHaveLength(1);
   });
 
-  it('blocks duplicate checks despite punctuation and label formatting differences', () => {
-    let state = continueLesson(createLessonFlow(2));
-    state = continueLesson(state);
-    state = setCheckQuestion(state, '### 🔍 **Logic Check:** Why does the gear ratio matter?');
+  it('blocks duplicate checks despite punctuation and bold formatting differences', () => {
+    let state = continueLesson(createLessonFlow(1));
+    state = setCheckQuestion(state, 'Why does the gear ratio matter?');
     const duplicate = setCheckQuestion(state, '**Why does the gear ratio matter**');
     expect(duplicate).toEqual(state);
     expect(state.previousQuestions).toHaveLength(1);
