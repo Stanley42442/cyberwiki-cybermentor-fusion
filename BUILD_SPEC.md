@@ -12,11 +12,12 @@ Never commit `.envrc` or tokens.
 
 ## 2. Decisions (final, do not re-debate)
 - Each subtopic (block) is taught in **2 or 3 short messages (parts)**, never in one. Each part covers one idea, roughly 150 to 300 words, with at most one worked example.
-- After each part except the last, the student sees a **Continue** button. No Logic Check yet.
+- After each part except the last, the student sees a **Continue** button plus a short understanding prompt ("Did that make sense? Continue, or ask me anything about this part."). The student can type a question instead of pressing Continue; the tutor answers it, then re-shows the Continue button. No Logic Check yet.
 - After the LAST part, the tutor asks **Logic Check 1**. The student answers, the tutor evaluates it (verdict first, then feedback), then asks **Logic Check 2**, and so on until **N checks** are done. Default N = 3, one constant `LOGIC_CHECKS_PER_BLOCK` in one place.
 - A check is never repeated. A wrong answer gets feedback and a hint, then the SAME check once more, then move on with the model answer shown.
 - A message contains EITHER teaching OR a logic check evaluation plus the next check. Never teaching and a fresh check together.
 - Block complete = N checks done. Then show "Ready for <next block>" (existing behaviour).
+- **Memory per thread:** a new thread starts with a fresh recent-message window (no old messages sent), but it receives a short "Earlier in this topic" block: the stored rolling summary and facts (`chat_memory`) of the OTHER threads under the same parent topic, capped at about 1,500 characters in total. The tutor may refer back to them ("as we saw with the Analytical Engine") but must not re-teach them. Threads never see other topics' memory.
 - **Each subtopic starts a new chat thread.** The first message of every thread is the AI's overview of that subtopic (same first reply as today). Reuse the existing named-threads feature (`chat_threads`, `ChatThreads.tsx`); do not build a new store.
 - Callouts (Professional Vocabulary, Real-World Example, Common Mistake, Exam Tip, Hint, Logic Check) must **always keep their colours**.
 
