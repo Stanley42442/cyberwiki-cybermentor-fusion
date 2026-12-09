@@ -51,6 +51,14 @@ describe('lesson flow', () => {
     expect(state.previousQuestions).toHaveLength(1);
   });
 
+  it('blocks duplicate checks despite punctuation and label formatting differences', () => {
+    let state = continueLesson(createLessonFlow(2));
+    state = setCheckQuestion(state, 'Logic Check: Why does the gear ratio matter?');
+    const duplicate = setCheckQuestion(state, '**Why does the gear ratio matter**');
+    expect(duplicate).toEqual(state);
+    expect(state.previousQuestions).toHaveLength(1);
+  });
+
   it('persists the planned part titles and current unanswered check', () => {
     let state = createLessonFlow(2, LOGIC_CHECKS_PER_BLOCK, ['Mechanical counting', 'Gear transmission'], 'Early Mechanical Calculation');
     state = continueLesson(state);
