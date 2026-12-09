@@ -53,3 +53,7 @@ Never commit `.envrc` or tokens.
 - What changed (files):
 - What you could not do:
 - Needs deploy:
+
+## 6. Questions (ChatGPT writes here; Claude or the owner answers)
+Format: `Q1 [blocking | not blocking]: question` then `A1: answer`. Continue with everything not blocked.
+(none yet)
