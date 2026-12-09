@@ -148,7 +148,7 @@ const SUMMARY_TRIGGER = 20;
 type Mode = 'learn' | 'quiz' | 'exam' | 'lab' | 'scenario';
 type QuizPhase  = 'idle' | 'loading' | 'form' | 'grading' | 'done';
 type ExamPhase  = 'idle' | 'loading' | 'form' | 'grading' | 'done';
-interface Msg       { role: 'user' | 'assistant'; content: string; isSummary?: boolean; isLogicCheck?: boolean; isInternal?: boolean }
+interface Msg       { role: 'user' | 'assistant'; content: string; isSummary?: boolean; isLogicCheck?: boolean; isInternal?: boolean; verdict?: 'correct' | 'partial' | 'incorrect' }
 
 // ── Block gate parser ─────────────────────────────────────────────────────────
 // The AI appends a hidden HTML comment marker when it finishes a block.
@@ -1064,10 +1064,15 @@ function lessonQuestionFromReply(raw: string): string {
     .replace(/^(?:\*\*|__)\s*/, '').trim();
 }
 
-function lessonVerdict(raw: string): boolean {
+function lessonVerdictKind(raw: string): 'correct' | 'partial' | 'incorrect' {
   const marker = raw.match(/<!--VERDICT:(correct|incorrect|partial)-->/i)?.[1]?.toLowerCase();
-  if (marker) return marker === 'correct';
-  return /^\s*Correct\.\s/im.test(raw) && !/^\s*Partially correct/im.test(raw);
+  if (marker === 'correct' || marker === 'partial' || marker === 'incorrect') return marker;
+  if (/^\s*Partially correct/im.test(raw)) return 'partial';
+  return /^\s*Correct\.\s/im.test(raw) ? 'correct' : 'incorrect';
+}
+
+function lessonVerdict(raw: string): boolean {
+  return lessonVerdictKind(raw) === 'correct';
 }
 
 function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'question' | 'check' | 'evaluate'): string {
@@ -1838,8 +1843,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     // AI V2 uses explicit client controls; legacy messages remain untouched when the flag is off.
     const readyMatch = mode === 'learn' && /^Ready for /i.test(text) ? text.replace(/^Ready for\s+/i, '').trim() : '';
     const isLessonContinue = text === '[LESSON_CONTINUE]';
-    const isLessonNextCheck = text === '[LESSON_NEXT_CHECK]';
-    const isLessonControl = isLessonContinue || isLessonNextCheck;
+    const isLessonControl = isLessonContinue;
     const isTeachingBlock = mode === 'learn' && !!readyMatch;
     const teachingBlockName = isTeachingBlock ? readyMatch : '';
     if (!isRetry) {
@@ -1903,8 +1907,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
             lessonIntent = flowForCall.phase === 'check' ? 'check' : 'teach';
           }
-        } else if ((isLessonNextCheck || (flowForCall?.phase === 'check' && !flowForCall.currentQuestion)) &&
-                   flowForCall?.phase === 'check' && !flowForCall.currentQuestion) {
+        } else if (flowForCall?.phase === 'check' && !flowForCall.currentQuestion) {
           // Also recovers a check whose first generation failed or was interrupted.
           lessonIntent = 'check';
         } else if (flowForCall?.phase === 'teach') {
@@ -1978,17 +1981,20 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       if (lessonIntent === 'evaluate' && flowForCall) {
         const previousFlow = flowForCall;
         const split = splitCheckReply(reply);
-        const correct = lessonVerdict(reply);
-        flowForCall = resolveCheck(flowForCall, correct);
+        const verdict = lessonVerdictKind(reply);
+        flowForCall = resolveCheck(flowForCall, verdict === 'correct');
         const retryingSameCheck = flowForCall.phase === 'check' &&
           flowForCall.check === previousFlow.check && flowForCall.retryCount === 1;
         if (retryingSameCheck) {
           // Reuse the exact saved question rather than allowing the model to paraphrase it.
           evaluationQuestion = previousFlow.currentQuestion;
-        } else if (flowForCall.phase === 'check' && split.question) {
+        } else if (flowForCall.phase === 'check') {
+          if (!split.question) {
+            throw new Error('The tutor did not include the next Logic Check in its evaluation reply. Your answer is saved; retry to continue.');
+          }
           const recorded = setCheckQuestion(flowForCall, split.question);
           if (recorded === flowForCall) {
-            throw new Error('The next Logic Check repeated an earlier question and was blocked.');
+            throw new Error('The next Logic Check repeated an earlier question and was blocked. Retry to generate a different question.');
           }
           flowForCall = recorded;
           evaluationQuestion = split.question;
@@ -2035,7 +2041,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
 
       const final: Msg[] = [
         ...condensed,
-        { role: 'assistant', content: teachingReply, ...(lessonIntent === 'check' ? { isLogicCheck: true } : {}) },
+        { role: 'assistant', content: teachingReply, ...(lessonIntent === 'check' ? { isLogicCheck: true } : {}), ...(lessonIntent === 'evaluate' ? { verdict: lessonVerdictKind(reply) } : {}) },
         ...(evaluationQuestion ? [{ role: 'assistant' as const, content: evaluationQuestion, isLogicCheck: true }] : []),
       ];
       setStreamingContent(null);
@@ -2699,7 +2705,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                       )}
                       {/* Message content */}
                       {m.role === 'assistant' ? (
-                        <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
+                        <div className={`min-w-0 max-w-[85%] text-sm leading-7 break-words ${m.verdict === 'correct' ? 'rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-3 py-2' : m.verdict === 'partial' ? 'rounded-xl border border-amber-500/25 bg-amber-500/5 px-3 py-2' : m.verdict === 'incorrect' ? 'rounded-xl border border-rose-500/25 bg-rose-500/5 px-3 py-2' : ''}`}>
+                          {m.verdict && <p className={`mb-1 text-[0.65rem] font-semibold uppercase tracking-wider ${m.verdict === 'correct' ? 'text-emerald-500' : m.verdict === 'partial' ? 'text-amber-500' : 'text-rose-500'}`}>{m.verdict === 'correct' ? 'Correct' : m.verdict === 'partial' ? 'Partially correct' : 'Incorrect'}</p>}
                           <SafeMarkdown content={stripAIThinking(m.content)} forceCalloutType={m.isLogicCheck ? 'logic-check' : undefined} />
                           {/* TTS play/pause button */}
                           <button
@@ -2777,9 +2784,6 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                         {lessonFlow.part === lessonFlow.parts ? "I'm ready for the Logic Checks →" : 'Continue →'}
                       </button>
                     </div>
-                  )}
-                  {AI_V2 && mode === 'learn' && lessonFlow?.phase === 'check' && !lessonFlow.currentQuestion && !loading && (
-                    <button onClick={() => send('[LESSON_NEXT_CHECK]')} className="w-full mb-2 px-4 py-2.5 rounded-xl border border-primary/40 bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/20">Generate Logic Check {lessonFlow.check} of {lessonFlow.checks} →</button>
                   )}
                   {awaitingConfirmation && nextBlockName && mode === 'learn' && (
                     <button
