@@ -73,10 +73,19 @@ Spec section 2, bullets "Memory per thread" and "Each subtopic starts a new chat
 ### Task C: topic recap thread, resume behaviour
 Spec section 2, bullets "Topic recap chat" and "Resume".
 
-## 5. Report back (fill in when done)
+## 5. Report back — Task A (completed 2026-12-09)
+
 - What changed (files):
+  - `src/pages/CourseTutorPage.tsx`: connected the client-owned lesson flow to the tutor; state is loaded and saved per thread, lesson parts are planned from card key points with JSON fallback, each tutor call receives a state-specific instruction, Continue and clarification handling are wired, checks are generated/evaluated one at a time, verdict markers are stripped, check replies use the logic-check callout, and block progress is shown in the header. A clarification on the final part now opens Logic Check 1 without showing a misleading Continue prompt.
+  - `src/lib/lessonFlow.ts`: added the pure state transitions for parts, checks, retries, duplicate-question prevention, restoration, and the final-part clarification transition.
+  - `src/lib/lessonFlow.test.ts`: added Vitest coverage for part progression, three-check progression, one retry, duplicate checks, saved-state restoration, and final-part clarification.
+  - `src/lib/tutorV2.ts`: retrieves 2–3 part titles from lesson-card key points, with JSON planning as the fallback path.
+  - `src/components/SafeMarkdown.tsx`: accepts Logic Check labels with the supported formatting variations and supports forced client-side callout rendering.
+  - `.github/workflows/ai-v2-client-flow.yml`: runs tests and type-check once, then builds separately with `VITE_AI_V2=true` and `VITE_AI_V2=false` without repeating the full package build script.
 - What you could not do:
+  - No authenticated interactive browser walkthrough was run. CI verifies tests, type-checking, and both builds; the live tutor UI still needs a manual session smoke test.
 - Needs deploy:
+  - None. The existing `session_states` table, unique `(user_id, session_key)` index, and row-level security were verified read-only. No migration or Edge Function deployment is required.
 
 ## 6. Questions (ChatGPT writes here; Claude or the owner answers)
 Format: `Q1 [blocking | not blocking]: question` then `A1: answer`. Continue with everything not blocked.
