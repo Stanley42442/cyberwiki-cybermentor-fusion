@@ -27,8 +27,8 @@ import UsageLimitModal from '@/components/UsageLimitModal';
 import { useLearnerProfile } from '@/lib/learner-profile';
 import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
-import { TUTOR_V2_URL, fetchCardContext, fetchLessonPartTitles } from '@/lib/tutorV2';
-import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, resolveCheck, restoreLessonFlow, setCheckQuestion, shouldStartChecksAfterTeachingReply, type LessonFlowState } from '@/lib/lessonFlow';
+import { TUTOR_V2_URL, fetchCardContext, fetchLessonBlockContext } from '@/lib/tutorV2';
+import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -1012,12 +1012,12 @@ End every response with a single specific instruction — the exact next action 
 
 AI V2 CLIENT-OWNED LESSON FLOW — AUTHORITATIVE OVERRIDE:
 - The client, not you, decides which teaching part or Logic Check comes next.
-- Teach ONLY the single part named in the final per-call instruction. Each part is 150–300 words and covers one idea with at most one worked example.
-- Never append a Logic Check to teaching. Never ask a Logic Check after each concept. Never combine teaching with a check or check evaluation.
+- Teach ONLY the single part named in the final per-call instruction. Each part targets 250–500 words, expands to cover all assigned ideas, and includes its own worked example with real numbers wherever the subject supports one.
+- Never repeat ideas assigned to earlier parts, preview the next part, or append a Logic Check to teaching.
 - Never emit BLOCK_COMPLETE or ALL_BLOCKS_COMPLETE markers. The client marks a block complete only after all configured checks are resolved.
-- During a teaching part, end with exactly: "Did that make sense? Continue, or ask me anything about this part." Do not advance until the client sends the next instruction.
-- During a check call, ask only the one check requested; do not evaluate it.
-- During an evaluation call, evaluate only the student's answer and follow the retry rule in that call's instruction. Do not ask a new check in the same evaluation response.
+- Every teaching part ends with: "Did that make sense? Continue, or ask me anything about this part." The final part also waits for the student's explicit "I'm ready for the Logic Checks" action.
+- During a check call, ask only the one check requested; do not evaluate an answer.
+- During an evaluation call, evaluate the answer and, when instructed, append the next Logic Check in that same reply. Never teach the next block or mention moving to it.
 - Preserve all safety, factuality, [RESPONSE_START], and callout-formatting requirements. These V2 rules override any earlier conflicting pacing, Logic Check, or completion-marker examples in this prompt.
 `;
 
@@ -1071,35 +1071,43 @@ function lessonVerdict(raw: string): boolean {
 }
 
 function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'question' | 'check' | 'evaluate'): string {
-  const previous = flow.previousQuestions.length ? flow.previousQuestions.map((q, i) => (i + 1) + '. ' + q).join('\n') : '(none yet)';
+  const previous = flow.previousQuestions.length ? flow.previousQuestions.map((q, i) => (i + 1) + '. ' + q).join('\\n') : '(none yet)';
+  const earlierParts = flow.partPlan.slice(0, flow.part - 1)
+    .map((part, index) => `Part ${index + 1} — ${part.title}: ${part.ideas.join('; ')}`).join('\\n') || '(none)';
+  const currentPart = flow.partPlan[flow.part - 1];
+  const currentIdeas = currentPart?.ideas ?? flow.partIdeas;
   if (intent === 'teach') return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — authoritative state.',
-    'Block: "' + flow.blockName + '". Teach part ' + flow.part + ' of ' + flow.parts + ': "' + (flow.partTitles[flow.part - 1] ?? ('Part ' + flow.part)) + '".',
-    'Write 150–300 words, covering only this one idea, with at most one worked example.',
-    'Do not ask a Logic Check, start another part, or emit BLOCK_COMPLETE/ALL_BLOCKS_COMPLETE markers.',
-    flow.part < flow.parts ? 'End with: Did that make sense? Continue, or ask me anything about this part.' : 'Finish the teaching part without asking a question or starting a Logic Check.'
-  ].join('\n');
+    'Block: "' + flow.blockName + '". Teach part ' + flow.part + ' of ' + flow.parts + ': "' + (currentPart?.title ?? flow.partTitles[flow.part - 1] ?? ('Part ' + flow.part)) + '".',
+    'Target 250–500 words. Expand to fit the assigned ideas; do not stop at a short paragraph. Include a worked example with real numbers wherever the block has a numerical or practical mechanism.',
+    'Earlier parts already covered (do not re-explain or summarise them):\\n' + earlierParts,
+    'Do not re-explain these. Cover ONLY this part’s ideas: ' + currentIdeas.join('; '),
+    'Do not preview, summarise, or teach the next part. Do not ask a Logic Check or emit completion markers.',
+    'End with exactly: Did that make sense? Continue, or ask me anything about this part.'
+  ].join('\\n');
   if (intent === 'question') return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — the student asked a question about part ' + flow.part + ' of ' + flow.parts + ' of "' + flow.blockName + '".',
-    'Answer that exact question directly and completely. Do not restart the lesson, advance the part, teach unrelated material, ask a Logic Check, or emit completion markers.',
-    flow.part < flow.parts
-      ? 'End with: Did that make sense? Continue, or ask me anything about this part.'
-      : 'End after answering the clarification. Do not show a Continue prompt; the client will begin Logic Check 1 next.'
-  ].join('\n');
+    'Answer that exact question directly and completely. Do not restart the lesson, repeat earlier-part ideas, introduce the next part, ask a Logic Check, or emit completion markers.',
+    'End with exactly: Did that make sense? Continue, or ask me anything about this part.'
+  ].join('\\n');
   if (intent === 'check') return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — ask Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '".',
-    'Ask exactly ONE new scenario-based question testing a different idea from earlier checks. Never repeat or paraphrase these earlier questions:',
+    'Ask exactly ONE new scenario-based question testing an idea taught in this block that has not been tested before. Never repeat or paraphrase these earlier questions:',
     previous,
-    'Do not teach new material or evaluate an answer. Start with "Logic Check:" and stop after the question. Do not emit completion markers.'
-  ].join('\n');
+    'Do not teach new material or evaluate an answer. Start with "Logic Check:" and stop after the question. Do not mention the next block or emit completion markers.'
+  ].join('\\n');
   return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — evaluate the student answer to Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '".',
     'Evaluate this exact check question: ' + (flow.currentQuestion ?? '(use the latest check question in the conversation)'),
-    'First line must be the verdict, then specific feedback. Include exactly one hidden marker: <!--VERDICT:correct-->, <!--VERDICT:partial-->, or <!--VERDICT:incorrect--> according to the verdict.',
-    flow.retryCount === 0 ? 'This is the FIRST attempt. If incorrect/partial, give feedback and one targeted hint, then repeat the SAME check once. Do not show the model answer yet.' : 'This is the SECOND attempt. If incorrect/partial, give feedback and show the complete model answer; do not ask the check again.',
-    'If correct, explain briefly and stop. Do not ask another fresh check.',
-    'Do not teach new material, ask another fresh check, or emit completion markers.'
-  ].join('\n');
+    'First line must be the verdict, then concise, specific feedback. Include exactly one hidden marker: <!--VERDICT:correct-->, <!--VERDICT:partial-->, or <!--VERDICT:incorrect--> according to the verdict.',
+    flow.retryCount === 0
+      ? 'This is the FIRST attempt. If incorrect or partial, give brief feedback and one targeted hint, then repeat the EXACT SAME Logic Check under a new "Logic Check:" line. Do not show the model answer and do not ask a new check.'
+      : 'This is the SECOND attempt. If incorrect or partial, give brief feedback and show the complete model answer. Do not repeat this check again.',
+    flow.retryCount === 0
+      ? 'If the answer is correct, and this is not the final check, append a blank line then "Logic Check:" and one new question testing a different idea. If this is the final check, finish with the verdict, feedback, and a short summary of this block only.'
+      : 'After this second attempt, if another check remains, append a blank line then "Logic Check:" and one new question testing a different idea. If this was the final check, finish with the verdict, feedback, and a short summary of this block only.',
+    'Never teach new material, mention the next block, say that you are moving on, or emit BLOCK_COMPLETE/ALL_BLOCKS_COMPLETE markers.'
+  ].join('\\n');
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -1150,6 +1158,7 @@ export default function CourseTutorPage() {
   const [messages,    setMessages]    = useState<Msg[]>([]);
   const [lessonFlow, setLessonFlow] = useState<LessonFlowState | null>(null);
   const [streamingContent, setStreamingContent] = useState<string | null>(null);
+  const [streamingCallout, setStreamingCallout] = useState(false);
   const [memoryCtx, setMemoryCtx] = useState('');  // v2: this student's weak/strong concepts
   const [askMode, setAskMode] = useState(false);   // v2: look the question up in the bubble map
   const [input,       setInput]       = useState('');
@@ -1853,18 +1862,34 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       let lessonIntent: 'teach' | 'question' | 'check' | 'evaluate' | null = null;
       if (AI_V2 && mode === 'learn') {
         if (readyMatch) {
-          let partTitles = await fetchLessonPartTitles(activeCourseId, activeTopic.name, readyMatch);
-          if (!partTitles) {
-            const planRaw = await callJsonV2(
-              'Return only JSON with a parts array containing exactly 2 or 3 short, ordered teaching-part titles. No explanations.',
-              [{ role: 'user', content: 'Plan 2 or 3 distinct, non-overlapping teaching parts for the block "' + readyMatch + '" in the topic "' + activeTopic.name + '". Return {"parts":["...","..."]}.' }],
-              await getToken(), setAiUsage,
-            );
-            const plan = parseAIJson<{ parts?: string[] }>(planRaw, 'Lesson part planning');
-            partTitles = (plan.parts ?? []).filter((part): part is string => typeof part === 'string' && !!part.trim()).map(part => part.trim());
-            if (partTitles.length < 2 || partTitles.length > 3) throw new Error('Lesson planning must return exactly 2 or 3 part titles.');
-          }
-          flowForCall = createLessonFlow(partTitles.length, LOGIC_CHECKS_PER_BLOCK, partTitles, readyMatch);
+          const cardContext = await fetchLessonBlockContext(activeCourseId, activeTopic.name, readyMatch);
+          const fallbackIdeas = cardContext?.keyPoints ?? [];
+          const planRaw = await callJsonV2(
+            'Plan a concise lesson using the supplied card. Return ONLY JSON in this shape: {"parts":[{"title":"...","ideas":["..."]}]}. Choose 1 part for 1–2 distinct ideas, 2 parts for 3–4 ideas, and 3 parts only for 5+ distinct ideas. Never exceed 3. Group related ideas without overlap; every idea must appear in exactly one part.',
+            [{
+              role: 'user',
+              content: [
+                'Block: ' + readyMatch,
+                'Topic: ' + activeTopic.name,
+                'Lesson card content: ' + (cardContext?.content || '(no lesson card content available)'),
+                'Lesson card key points: ' + (fallbackIdeas.length ? fallbackIdeas.join('; ') : '(none available)'),
+                'Plan 1, 2, or 3 appropriately sized teaching parts. Each part must include its own title and a list of the distinct ideas it will teach.',
+              ].join('\\n\\n'),
+            }],
+            await getToken(), setAiUsage,
+          );
+          const plan = parseAIJson<{ parts?: Array<{ title?: string; ideas?: string[] }> }>(planRaw, 'Adaptive lesson planning');
+          const plannerIdeas = (plan.parts ?? []).flatMap(part => Array.isArray(part.ideas) ? part.ideas : []);
+          const ideaSource = [...plannerIdeas, ...fallbackIdeas];
+          const ideaCount = Math.max(1, new Set(ideaSource.map(idea => idea.toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()).filter(Boolean)).size);
+          const partPlan = normalizeLessonPlan(plan, ideaCount, fallbackIdeas);
+          flowForCall = createLessonFlow(
+            partPlan.length,
+            LOGIC_CHECKS_PER_BLOCK,
+            partPlan.map(part => part.title),
+            readyMatch,
+            partPlan.map(part => part.ideas),
+          );
           setLessonFlow(flowForCall);
           await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
           lessonIntent = 'teach';
@@ -1897,12 +1922,14 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       setStreamingContent('');
       const drainDone = startDrain();
       const courseCode = courses.find(c => c.id === activeCourseId)?.code ?? '';
+      const isFinalTeachingPart = AI_V2 && lessonIntent === 'teach' && !!flowForCall && flowForCall.part === flowForCall.parts;
+      setStreamingCallout(lessonIntent === 'check');
       let callouts = '';
       let teachingSoFar = '';
       const extras: V2Extras | undefined = !AI_V2 ? undefined : {
         v2: { courseId: activeCourseId, mode: lessonIntent === 'question' ? 'ask' : lessonIntent ? 'teach' : askMode ? 'ask' : 'teach' },
-        followup: isTeachingBlock && teachingBlockName
-          ? buildBlocksPrompt(teachingBlockName, '{{TEACHING}}', activeTopic.name, courseCode)
+        followup: isFinalTeachingPart && flowForCall
+          ? buildBlocksPrompt(flowForCall.blockName, '{{TEACHING}}', activeTopic.name, courseCode)
           : undefined,
         onReset: () => { callouts = ''; },
         onCallout: (chunk) => {
@@ -1947,22 +1974,39 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // the student sees them in the correct reading order, while the main
       // teaching prose had the full token budget to itself.
       let teachingReply = stripAIThinking(gate.reply);
+      let evaluationQuestion: string | null = null;
       if (lessonIntent === 'evaluate' && flowForCall) {
+        const previousFlow = flowForCall;
+        const split = splitCheckReply(reply);
         const correct = lessonVerdict(reply);
         flowForCall = resolveCheck(flowForCall, correct);
+        const retryingSameCheck = flowForCall.phase === 'check' &&
+          flowForCall.check === previousFlow.check && flowForCall.retryCount === 1;
+        if (retryingSameCheck) {
+          // Reuse the exact saved question rather than allowing the model to paraphrase it.
+          evaluationQuestion = previousFlow.currentQuestion;
+        } else if (flowForCall.phase === 'check' && split.question) {
+          const recorded = setCheckQuestion(flowForCall, split.question);
+          if (recorded === flowForCall) {
+            throw new Error('The next Logic Check repeated an earlier question and was blocked.');
+          }
+          flowForCall = recorded;
+          evaluationQuestion = split.question;
+        }
+        teachingReply = stripNextBlockLeak(split.feedback, flowForCall.phase === 'done');
         setLessonFlow(flowForCall);
         await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
       } else if (lessonIntent === 'check' && flowForCall) {
         const question = lessonQuestionFromReply(reply);
         const recorded = setCheckQuestion(flowForCall, question);
-        if (recorded === flowForCall) throw new Error('The tutor repeated an earlier Logic Check. The repeated question was blocked; try asking for a fresh check.');
+        if (recorded === flowForCall) throw new Error('The tutor repeated an earlier Logic Check. The repeated question was blocked; try again for a fresh check.');
         flowForCall = recorded;
         setLessonFlow(flowForCall);
         await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
       }
       if (callouts) {
         teachingReply = insertCallouts(teachingReply, callouts);
-      } else if ((AI_V2 ? lessonIntent === 'teach' : !lessonIntent) && isTeachingBlock && teachingBlockName) {
+      } else if (AI_V2 ? isFinalTeachingPart && !!flowForCall : !lessonIntent && isTeachingBlock && !!teachingBlockName) {
         // Legacy path (or v2 callouts failed): keep the teaching visible while these generate.
         setStreamingContent(teachingReply);
         try {
@@ -1972,7 +2016,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           // system_instruction (buildBlocksPrompt), so this trigger message is just
           // a seat-warmer that satisfies the Gemini API contract.
           const blocksRaw = await callAI(
-            buildBlocksPrompt(teachingBlockName, teachingReply, activeTopic?.name ?? '', course?.code ?? ''),
+            buildBlocksPrompt(flowForCall?.blockName ?? teachingBlockName, teachingReply, activeTopic?.name ?? '', course?.code ?? ''),
             [{ role: 'user', content: 'Generate the 5 callout blocks now.' }],
             setAiUsage,
             'system',
@@ -1985,7 +2029,11 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         }
       }
 
-      const final: Msg[] = [...condensed, { role: 'assistant', content: teachingReply, ...(lessonIntent === 'check' || lessonIntent === 'evaluate' ? { isLogicCheck: true } : {}) }];
+      const final: Msg[] = [
+        ...condensed,
+        { role: 'assistant', content: teachingReply, ...(lessonIntent === 'check' ? { isLogicCheck: true } : {}) },
+        ...(evaluationQuestion ? [{ role: 'assistant' as const, content: evaluationQuestion, isLogicCheck: true }] : []),
+      ];
       setStreamingContent(null);
       setMessages(final);
       if (lessonIntent && flowForCall) {
@@ -2006,42 +2054,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       }
       await saveConv(activeCourseId, activeTopic, mode, final);
 
-      // The final teaching part and Logic Check 1 are separate assistant messages.
-      // The client advances the state, then makes a distinct check-only model call.
-      const shouldAskNextCheck = AI_V2 && !!flowForCall && (
-        ((lessonIntent === 'teach' || lessonIntent === 'question') &&
-          shouldStartChecksAfterTeachingReply(flowForCall, lessonIntent)) ||
-        (lessonIntent === 'evaluate' && flowForCall.phase === 'check' && !flowForCall.currentQuestion)
-      );
-      if (shouldAskNextCheck && flowForCall) {
-        try {
-        let checkFlow = flowForCall.phase === 'teach' ? continueLesson(flowForCall) : flowForCall;
-        setLessonFlow(checkFlow);
-        await saveLessonProgress(activeCourseId, activeTopic, 'learn', checkFlow);
-        const checkSystem = getPrompt('learn') + earlier + '\n\n' + buildLessonInstruction(checkFlow, 'check');
-        const checkHistory = [...recentWindow(final), { role: 'user' as const, content: 'Ask the next Logic Check now.', isInternal: true }];
-        const checkExtras: V2Extras = { v2: { courseId: activeCourseId, mode: 'teach' } };
-        let checkReply = await callAIStream(checkSystem, checkHistory, () => {}, setAiUsage, 'chat', undefined, 1, checkExtras);
-        let checkQuestion = lessonQuestionFromReply(checkReply);
-        let recorded = setCheckQuestion(checkFlow, checkQuestion);
-        if (recorded === checkFlow) {
-          checkReply = await callAIStream(checkSystem + '\nThe previous draft duplicated an earlier check. Generate a genuinely different question.', checkHistory, () => {}, setAiUsage, 'chat', undefined, 1, checkExtras);
-          checkQuestion = lessonQuestionFromReply(checkReply);
-          recorded = setCheckQuestion(checkFlow, checkQuestion);
-        }
-        if (recorded === checkFlow) throw new Error('A fresh Logic Check could not be generated without repeating an earlier question.');
-        checkFlow = recorded;
-        const checkMessage: Msg = { role: 'assistant', content: stripAIThinking(checkReply), isLogicCheck: true };
-        const withCheck = [...final, checkMessage];
-        setLessonFlow(checkFlow);
-        setMessages(withCheck);
-        await saveLessonProgress(activeCourseId, activeTopic, 'learn', checkFlow);
-        await saveConv(activeCourseId, activeTopic, 'learn', withCheck);
-        } catch (checkError) {
-          console.warn('[ai-v2] first Logic Check generation failed:', (checkError as Error).message);
-          setError('The teaching part was saved, but the first Logic Check could not be generated. Try the check button again.');
-        }
-      }
+      // Each evaluation now carries its next check in the same model call.
+      // The client only persists the split feedback/question and never starts the next block itself.
       if (AI_V2) rememberOlder(chatKey, final).catch(() => {});
       const tok = await getToken();
       maybeUpdateProfile(final.filter(m => !m.isSummary), tok);
@@ -2725,7 +2739,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                       <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
                         {streamingContent === ''
                           ? <TutorTypingIndicator variant="generating" />
-                          : <SafeMarkdown content={(streamingContent ?? '') + '\u258c'} forceCalloutType={AI_V2 && lessonFlow?.phase === 'check' ? 'logic-check' : undefined} />
+                          : <SafeMarkdown content={(streamingContent ?? '') + '\u258c'} forceCalloutType={AI_V2 && streamingCallout ? 'logic-check' : undefined} />
                         }
                       </div>
                     </div>
@@ -2753,14 +2767,16 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                       Ask a question: {askMode ? 'on' : 'off'}
                     </button>
                   )}
-                  {AI_V2 && mode === 'learn' && lessonFlow?.phase === 'teach' && lessonFlow.part < lessonFlow.parts && !loading && (
+                  {AI_V2 && mode === 'learn' && lessonFlow?.phase === 'teach' && !loading && (
                     <div className="w-full mb-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2">
                       <p className="text-xs text-muted-foreground mb-2">Did that make sense? Continue, or ask me anything about this part.</p>
-                      <button onClick={() => send('[LESSON_CONTINUE]')} className="w-full px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90">Continue →</button>
+                      <button onClick={() => send('[LESSON_CONTINUE]')} className="w-full px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90">
+                        {lessonFlow.part === lessonFlow.parts ? "I'm ready for the Logic Checks →" : 'Continue →'}
+                      </button>
                     </div>
                   )}
                   {AI_V2 && mode === 'learn' && lessonFlow?.phase === 'check' && !lessonFlow.currentQuestion && !loading && (
-                    <button onClick={() => send('[LESSON_NEXT_CHECK]')} className="w-full mb-2 px-4 py-2.5 rounded-xl border border-primary/40 bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/20">Start Logic Check {lessonFlow.check} of {lessonFlow.checks} →</button>
+                    <button onClick={() => send('[LESSON_NEXT_CHECK]')} className="w-full mb-2 px-4 py-2.5 rounded-xl border border-primary/40 bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/20">Generate Logic Check {lessonFlow.check} of {lessonFlow.checks} →</button>
                   )}
                   {awaitingConfirmation && nextBlockName && mode === 'learn' && (
                     <button
