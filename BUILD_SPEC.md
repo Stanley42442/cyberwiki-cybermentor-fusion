@@ -49,6 +49,9 @@ Never commit `.envrc` or tokens.
 - A reply with "Logic Check" and no colon still renders coloured.
 - `npm run build` passes with the flag on and off. `npx vitest run` passes. Do not add new type errors.
 
+## Definition of done
+Done means all of these: tests pass (`npx vitest run`), the build passes with `VITE_AI_V2` on and off, no new type errors, the work is committed and pushed to the branch, and "Report back" below is filled in.
+
 ## 5. Report back (fill in when done)
 - What changed (files):
 - What you could not do:
