@@ -56,7 +56,7 @@ export async function fetchLessonPartTitles(courseId: string, topicName: string,
     ?? data.find(row => normalize(row.title).includes(wanted) || wanted.includes(normalize(row.title)));
   const rawPoints: unknown = card?.key_points;
   const points = Array.isArray(rawPoints) ? rawPoints.filter((point): point is string => typeof point === 'string' && !!point.trim()) : [];
-  return points.length >= 2 && points.length <= 3 ? points.map(point => point.trim()) : null;
+  return points.length >= 2 ? points.slice(0, 3).map(point => point.trim()) : null;
 }
 
 /** Non-streaming JSON generation (quiz / exam / marking). The server charges only for valid JSON. */
