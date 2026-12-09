@@ -49,7 +49,8 @@ export function normalizeLessonPlan(
   };
   const ideas = unique([...clean.flatMap(part => part.ideas), ...fallbackIdeas]);
   const count = Math.max(1, Math.floor(ideaCount || ideas.length || 1));
-  const partCount = count <= 2 ? 1 : count <= 4 ? 2 : 3;
+  const explicitMultiStepSplit = clean.length === 3 && clean.every(part => part.ideas.length > 0);
+  const partCount = count <= 2 ? 1 : count <= 4 ? (explicitMultiStepSplit ? 3 : 2) : 3;
   const safeIdeas = ideas.length ? ideas : Array.from({ length: count }, (_, i) => `Core idea ${i + 1}`);
   const grouped: string[][] = Array.from({ length: partCount }, () => []);
   safeIdeas.forEach((idea, index) => grouped[Math.min(partCount - 1, Math.floor(index * partCount / safeIdeas.length))].push(idea));
@@ -156,6 +157,21 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
       !Array.isArray(v.previousQuestions)) return null;
   if ((v.part as number) < 1 || (v.part as number) > (v.parts as number) ||
       (v.check as number) < 0 || (v.check as number) > (v.checks as number)) return null;
+  const partTitles = Array.isArray(v.partTitles)
+    ? v.partTitles.filter((p): p is string => typeof p === 'string').slice(0, 3)
+    : [];
+  const partPlan: LessonPartPlan[] = Array.isArray(v.partPlan)
+    ? v.partPlan.slice(0, 3).map((item, i) => {
+        const part = item && typeof item === 'object' ? item as { title?: unknown; ideas?: unknown } : {};
+        return {
+          title: typeof part.title === 'string' ? part.title : (partTitles[i] ?? `Part ${i + 1}`),
+          ideas: Array.isArray(part.ideas) ? part.ideas.filter((idea): idea is string => typeof idea === 'string') : [],
+        };
+      })
+    : partTitles.map(title => ({ title, ideas: [] }));
+  const partIdeas = Array.isArray(v.partIdeas)
+    ? v.partIdeas.filter((idea): idea is string => typeof idea === 'string')
+    : (partPlan[(v.part as number) - 1]?.ideas ?? []);
   return {
     part: v.part as number,
     parts: v.parts as number,
@@ -166,14 +182,8 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
     currentQuestion: typeof v.currentQuestion === 'string' ? v.currentQuestion : null,
     previousQuestions: (v.previousQuestions as unknown[]).filter((q): q is string => typeof q === 'string'),
     blockName: typeof v.blockName === 'string' ? v.blockName : '',
-    partTitles: Array.isArray(v.partTitles) ? v.partTitles.filter((p): p is string => typeof p === 'string').slice(0, 3) : [],
-    partPlan: Array.isArray(v.partPlan) ? v.partPlan.slice(0, 3).map((item, i) => {
-      const part = item && typeof item === 'object' ? item as { title?: unknown; ideas?: unknown } : {};
-      return {
-        title: typeof part.title === 'string' ? part.title : `Part ${i + 1}`,
-        ideas: Array.isArray(part.ideas) ? part.ideas.filter((idea): idea is string => typeof idea === 'string') : [],
-      };
-    }) : [],
-    partIdeas: Array.isArray(v.partIdeas) ? v.partIdeas.filter((idea): idea is string => typeof idea === 'string') : [],
+    partTitles,
+    partPlan,
+    partIdeas,
   };
 }
