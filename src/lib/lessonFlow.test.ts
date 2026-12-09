@@ -12,7 +12,8 @@ import {
   stripNextBlockLeak,
 } from './lessonFlow';
 
-describe('lesson flow', () => {\n  it('chooses one, two, or three teaching parts from the distinct idea count', () => {
+describe('lesson flow', () => {
+  it('chooses one, two, or three teaching parts from the distinct idea count', () => {
     const plan = (ideas: string[]) => ({
       parts: [{ title: 'A', ideas: ideas.slice(0, 2) }, { title: 'B', ideas: ideas.slice(2, 4) }, { title: 'C', ideas: ideas.slice(4) }],
     });
@@ -22,14 +23,14 @@ describe('lesson flow', () => {\n  it('chooses one, two, or three teaching parts
   });
 
   it('splits evaluation feedback from the next Logic Check label', () => {
-    expect(splitCheckReply('Correct. The answer identifies the mechanism.\\n\\nLogic Check:\\nWhat changes when the input doubles?')).toEqual({
+    expect(splitCheckReply('Correct. The answer identifies the mechanism.\n\nLogic Check:\nWhat changes when the input doubles?')).toEqual({
       feedback: 'Correct. The answer identifies the mechanism.',
       question: 'What changes when the input doubles?',
     });
   });
 
   it('rejects next-block teaching and questions after the client marks a block done', () => {
-    const reply = 'Correct. That completes this block.\\n\\nWe will now move to the next block.\\n\\n## New material\\nLogic Check:\\nA new question?';
+    const reply = 'Correct. That completes this block.\n\nWe will now move to the next block.\n\n## New material\nLogic Check:\nA new question?';
     expect(stripNextBlockLeak(reply, true)).toBe('Correct. That completes this block.');
     expect(stripNextBlockLeak(reply, false)).toBe(reply);
   });
