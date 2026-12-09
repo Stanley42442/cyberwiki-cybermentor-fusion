@@ -1071,31 +1071,31 @@ function lessonVerdict(raw: string): boolean {
 }
 
 function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'question' | 'check' | 'evaluate'): string {
-  const previous = flow.previousQuestions.length ? flow.previousQuestions.map((q, i) => (i + 1) + '. ' + q).join('\\n') : '(none yet)';
+  const previous = flow.previousQuestions.length ? flow.previousQuestions.map((q, i) => (i + 1) + '. ' + q).join('\n') : '(none yet)';
   const earlierParts = flow.partPlan.slice(0, flow.part - 1)
-    .map((part, index) => `Part ${index + 1} — ${part.title}: ${part.ideas.join('; ')}`).join('\\n') || '(none)';
+    .map((part, index) => `Part ${index + 1} — ${part.title}: ${part.ideas.join('; ')}`).join('\n') || '(none)';
   const currentPart = flow.partPlan[flow.part - 1];
   const currentIdeas = currentPart?.ideas ?? flow.partIdeas;
   if (intent === 'teach') return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — authoritative state.',
     'Block: "' + flow.blockName + '". Teach part ' + flow.part + ' of ' + flow.parts + ': "' + (currentPart?.title ?? flow.partTitles[flow.part - 1] ?? ('Part ' + flow.part)) + '".',
     'Target 250–500 words. Expand to fit the assigned ideas; do not stop at a short paragraph. Include a worked example with real numbers wherever the block has a numerical or practical mechanism.',
-    'Earlier parts already covered (do not re-explain or summarise them):\\n' + earlierParts,
+    'Earlier parts already covered (do not re-explain or summarise them):\n' + earlierParts,
     'Do not re-explain these. Cover ONLY this part’s ideas: ' + currentIdeas.join('; '),
     'Do not preview, summarise, or teach the next part. Do not ask a Logic Check or emit completion markers.',
     'End with exactly: Did that make sense? Continue, or ask me anything about this part.'
-  ].join('\\n');
+  ].join('\n');
   if (intent === 'question') return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — the student asked a question about part ' + flow.part + ' of ' + flow.parts + ' of "' + flow.blockName + '".',
     'Answer that exact question directly and completely. Do not restart the lesson, repeat earlier-part ideas, introduce the next part, ask a Logic Check, or emit completion markers.',
     'End with exactly: Did that make sense? Continue, or ask me anything about this part.'
-  ].join('\\n');
+  ].join('\n');
   if (intent === 'check') return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — ask Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '".',
     'Ask exactly ONE new scenario-based question testing an idea taught in this block that has not been tested before. Never repeat or paraphrase these earlier questions:',
     previous,
     'Do not teach new material or evaluate an answer. Start with "Logic Check:" and stop after the question. Do not mention the next block or emit completion markers.'
-  ].join('\\n');
+  ].join('\n');
   return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — evaluate the student answer to Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '".',
     'Evaluate this exact check question: ' + (flow.currentQuestion ?? '(use the latest check question in the conversation)'),
@@ -1107,7 +1107,7 @@ function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'questi
       ? 'If the answer is correct, and this is not the final check, append a blank line then "Logic Check:" and one new question testing a different idea. If this is the final check, finish with the verdict, feedback, and a short summary of this block only.'
       : 'After this second attempt, if another check remains, append a blank line then "Logic Check:" and one new question testing a different idea. If this was the final check, finish with the verdict, feedback, and a short summary of this block only.',
     'Never teach new material, mention the next block, say that you are moving on, or emit BLOCK_COMPLETE/ALL_BLOCKS_COMPLETE markers.'
-  ].join('\\n');
+  ].join('\n');
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -1874,7 +1874,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                 'Lesson card content: ' + (cardContext?.content || '(no lesson card content available)'),
                 'Lesson card key points: ' + (fallbackIdeas.length ? fallbackIdeas.join('; ') : '(none available)'),
                 'Plan 1, 2, or 3 appropriately sized teaching parts. Each part must include its own title and a list of the distinct ideas it will teach.',
-              ].join('\\n\\n'),
+              ].join('\n\n'),
             }],
             await getToken(), setAiUsage,
           );
@@ -1974,6 +1974,10 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // the student sees them in the correct reading order, while the main
       // teaching prose had the full token budget to itself.
       let teachingReply = stripAIThinking(gate.reply);
+      if ((lessonIntent === 'teach' || lessonIntent === 'question') &&
+          !/Did that make sense\\? Continue, or ask me anything about this part\\.?$/i.test(teachingReply.trim())) {
+        teachingReply = teachingReply.trim() + '\\n\\nDid that make sense? Continue, or ask me anything about this part.';
+      }
       let evaluationQuestion: string | null = null;
       if (lessonIntent === 'evaluate' && flowForCall) {
         const previousFlow = flowForCall;
