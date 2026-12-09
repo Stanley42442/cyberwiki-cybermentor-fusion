@@ -31,12 +31,16 @@ describe('lesson flow', () => {
     expect(state).toMatchObject({ phase: 'done', check: 3 });
   });
 
-  it('retries a wrong answer once, then advances', () => {
+  it('retries the same wrong check once, then advances', () => {
     let state = continueLesson(createLessonFlow(1));
+    state = setCheckQuestion(state, 'Why does the gear ratio matter?');
     state = resolveCheck(state, false);
-    expect(state).toMatchObject({ phase: 'check', check: 1, retryCount: 1 });
+    expect(state).toMatchObject({
+      phase: 'check', check: 1, retryCount: 1,
+      currentQuestion: 'Why does the gear ratio matter?',
+    });
     state = resolveCheck(state, false);
-    expect(state).toMatchObject({ phase: 'check', check: 2, retryCount: 0 });
+    expect(state).toMatchObject({ phase: 'check', check: 2, retryCount: 0, currentQuestion: null });
   });
 
   it('does not record duplicate check questions', () => {
