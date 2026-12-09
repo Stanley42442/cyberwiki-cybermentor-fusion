@@ -113,8 +113,8 @@ Spec section 2, bullets "Topic recap chat" and "Resume".
   - `src/lib/tutorV2.ts`: added retrieval of the selected lesson card's full content and key points for the planner.
   - `.github/workflows/ai-v2-client-flow.yml`: added a CI guard to prevent reintroducing the separate next-check action.
 - Verification:
-  - GitHub Actions run `48428375706` on source commit `f397bbf267a317cb8f63129c9b1016cd9f774418`: Vitest passed; the client-owned check-progression guard passed; AI V2 enabled build passed; AI V2 disabled build passed.
-  - Edge Function security workflow `48428375704` also passed.
+  - GitHub Actions run `48427693392` for latest branch commit `735a3a0cbaea14dc622e5cad3d442bd8be6fea9c`: Vitest passed; AI V2 enabled build passed; AI V2 disabled build passed. The workflow's type-check step completed with `continue-on-error`; it is not a clean type-check and existing repository diagnostics remain.
+  - Edge Function security workflow `48427693114` for the same commit also passed.
   - Application type-check still reports existing repository diagnostics in unrelated profile/contribution/session-state typing and pre-existing lines in `CourseTutorPage.tsx`. The workflow marks this step non-blocking; it is not being reported as a clean type-check.
 - What could not be done:
   - No authenticated, live tutor session walkthrough was available, so the revised teaching length, callout placement and check UX still need a manual smoke test in the running app.
