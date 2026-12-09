@@ -693,6 +693,7 @@ function buildPrompt(
   topicName: string, topicDesc: string,
   studyNote: string, profileCtx: string,
   mode: Mode,
+  clientDrivenLesson = false,
 ): string {
   // noteSection already sized by RAG (≈2000 tokens) or fallback slice — no further truncation needed
   const noteSection = studyNote ? `\n\nCOURSE MATERIAL (retrieved for this topic):\n${studyNote}` : '';
@@ -1002,7 +1003,7 @@ End every response with a single specific instruction — the exact next action 
   };
 
   const prompt = `${base}\n\n${modeDirectives[mode]}`;
-  if (!AI_V2 || mode !== 'learn') return prompt;
+  if (!AI_V2 || mode !== 'learn' || !clientDrivenLesson) return prompt;
 
   // The V2 client owns the lesson state machine. This final instruction
   // neutralises legacy pacing/check/marker rules above without changing the
@@ -1596,7 +1597,7 @@ export default function CourseTutorPage() {
     return buildPrompt(
       course?.code ?? '', course?.title ?? '',
       activeTopic?.name ?? '', activeTopic?.description ?? '',
-      noteCtx, profileContext + (m === 'learn' ? memoryCtx : ''), m,
+      noteCtx, profileContext + (m === 'learn' ? memoryCtx : ''), m, AI_V2 && m === 'learn',
     );
   }, [courses, activeCourseId, activeTopic, ragContext, studyNote, profileContext, memoryCtx, mode]);
 
