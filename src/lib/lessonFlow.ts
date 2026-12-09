@@ -47,7 +47,8 @@ export function normalizeLessonPlan(
       return true;
     });
   };
-  const ideas = unique([...clean.flatMap(part => part.ideas), ...fallbackIdeas]);
+  const plannedIdeas = unique(clean.flatMap(part => part.ideas));
+  const ideas = plannedIdeas.length ? plannedIdeas : unique(fallbackIdeas);
   const count = Math.max(1, Math.floor(ideaCount || ideas.length || 1));
   const explicitMultiStepSplit = clean.length === 3 && clean.every(part => part.ideas.length > 0);
   const partCount = count <= 2 ? 1 : count <= 4 ? (explicitMultiStepSplit ? 3 : 2) : 3;
