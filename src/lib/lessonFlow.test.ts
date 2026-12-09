@@ -40,6 +40,7 @@ describe('lesson flow', () => {
     const reply = 'Correct. That completes this block.\n\nWe will now move to the next block.\n\n## New material\nLogic Check:\nA new question?';
     const headingOnly = 'Correct. That completes this block.\n\n## Next stage\nNew teaching must not appear.';
     expect(stripNextBlockLeak(reply, true)).toBe('Correct. That completes this block.');
+    expect(stripNextBlockLeak(headingOnly, true)).toBe('Correct. That completes this block.');
     expect(stripNextBlockLeak(reply, false)).toBe(reply);
   });
 
