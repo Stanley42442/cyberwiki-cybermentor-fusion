@@ -1808,7 +1808,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     const isLessonContinue = text === '[LESSON_CONTINUE]';
     const isLessonNextCheck = text === '[LESSON_NEXT_CHECK]';
     const isLessonControl = isLessonContinue || isLessonNextCheck;
-    const isTeachingBlock = !AI_V2 && mode === 'learn' && !!readyMatch;
+    const isTeachingBlock = mode === 'learn' && !!readyMatch;
     const teachingBlockName = isTeachingBlock ? readyMatch : '';
     if (!isRetry) {
       if (/quiz\s*me/i.test(text)) { await switchMode('quiz'); return; }
@@ -1932,7 +1932,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       }
       if (callouts) {
         teachingReply = insertCallouts(teachingReply, callouts);
-      } else if (!lessonIntent && isTeachingBlock && teachingBlockName) {
+      } else if ((AI_V2 ? lessonIntent === 'teach' : !lessonIntent) && isTeachingBlock && teachingBlockName) {
         // Legacy path (or v2 callouts failed): keep the teaching visible while these generate.
         setStreamingContent(teachingReply);
         try {
