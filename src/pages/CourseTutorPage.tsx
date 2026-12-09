@@ -148,7 +148,7 @@ const SUMMARY_TRIGGER = 20;
 type Mode = 'learn' | 'quiz' | 'exam' | 'lab' | 'scenario';
 type QuizPhase  = 'idle' | 'loading' | 'form' | 'grading' | 'done';
 type ExamPhase  = 'idle' | 'loading' | 'form' | 'grading' | 'done';
-interface Msg       { role: 'user' | 'assistant'; content: string; isSummary?: boolean; isLogicCheck?: boolean }
+interface Msg       { role: 'user' | 'assistant'; content: string; isSummary?: boolean; isLogicCheck?: boolean; isInternal?: boolean }
 
 // ── Block gate parser ─────────────────────────────────────────────────────────
 // The AI appends a hidden HTML comment marker when it finishes a block.
@@ -1763,10 +1763,13 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     lastSentTextRef.current = text;
     if (!isRetry) { setInput(''); if (taRef.current) taRef.current.style.height = 'auto'; }
     setError(null);
-    // Detect a new teaching block (user clicked "Ready for [BlockName]") so we
-    // know to fire the supplementary blocks call after the teaching stream.
-    const isTeachingBlock = mode === 'learn' && /^Ready for /i.test(text.trim());
-    const teachingBlockName = isTeachingBlock ? text.trim().replace(/^Ready for\s+/i, '') : '';
+    // AI V2 uses explicit client controls; legacy messages remain untouched when the flag is off.
+    const readyMatch = mode === 'learn' && /^Ready for /i.test(text) ? text.replace(/^Ready for\\s+/i, '').trim() : '';
+    const isLessonContinue = text === '[LESSON_CONTINUE]';
+    const isLessonNextCheck = text === '[LESSON_NEXT_CHECK]';
+    const isLessonControl = isLessonContinue || isLessonNextCheck;
+    const isTeachingBlock = !AI_V2 && mode === 'learn' && !!readyMatch;
+    const teachingBlockName = isTeachingBlock ? readyMatch : '';
     if (!isRetry) {
       if (/quiz\s*me/i.test(text)) { await switchMode('quiz'); return; }
       if (/^exam$/i.test(text))    { await switchMode('exam'); return; }
@@ -1776,12 +1779,45 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     // On retry, the user's message is already sitting in `messages` from the
     // failed attempt — re-appending it here was duplicating it in the
     // transcript every time "Try again" was clicked.
-    let updated: Msg[] = isRetry ? messages : [...messages, { role: 'user', content: text }];
+    let updated: Msg[] = isRetry ? messages : [...messages, { role: 'user', content: text, ...(AI_V2 && isLessonControl ? { isInternal: true } : {}) }];
     if (!isRetry) setMessages(updated);
     setLoading(true);
     const controller = new AbortController();
     abortControllerRef.current = controller;
     try {
+      // Prepare or advance the client-owned lesson state before constructing the model instruction.
+      let flowForCall: LessonFlowState | null = AI_V2 && mode === 'learn' ? lessonFlow : null;
+      let lessonIntent: 'teach' | 'question' | 'check' | 'evaluate' | null = null;
+      if (AI_V2 && mode === 'learn') {
+        if (readyMatch) {
+          let partTitles = await fetchLessonPartTitles(activeCourseId, activeTopic.name, readyMatch);
+          if (!partTitles) {
+            const planRaw = await callJsonV2(
+              'Return only JSON with a parts array containing exactly 2 or 3 short, ordered teaching-part titles. No explanations.',
+              [{ role: 'user', content: 'Plan 2 or 3 distinct, non-overlapping teaching parts for the block "' + readyMatch + '" in the topic "' + activeTopic.name + '". Return {"parts":["...","..."]}.' }],
+              await getToken(), setAiUsage,
+            );
+            const plan = parseAIJson<{ parts?: string[] }>(planRaw, 'Lesson part planning');
+            partTitles = (plan.parts ?? []).filter((part): part is string => typeof part === 'string' && !!part.trim()).map(part => part.trim());
+            if (partTitles.length < 2 || partTitles.length > 3) throw new Error('Lesson planning must return exactly 2 or 3 part titles.');
+          }
+          flowForCall = createLessonFlow(partTitles.length, LOGIC_CHECKS_PER_BLOCK, partTitles, readyMatch);
+          setLessonFlow(flowForCall);
+          await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
+          lessonIntent = 'teach';
+        } else if (isLessonContinue && flowForCall?.phase === 'teach') {
+          flowForCall = continueLesson(flowForCall);
+          setLessonFlow(flowForCall);
+          await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
+          lessonIntent = flowForCall.phase === 'check' ? 'check' : 'teach';
+        } else if (isLessonNextCheck && flowForCall?.phase === 'check' && !flowForCall.currentQuestion) {
+          lessonIntent = 'check';
+        } else if (flowForCall?.phase === 'teach') {
+          lessonIntent = 'question';
+        } else if (flowForCall?.phase === 'check' && flowForCall.currentQuestion) {
+          lessonIntent = 'evaluate';
+        }
+      }
       // v2 keeps the full log and sends a window plus stored memory instead of rewriting history.
       const condensed = AI_V2 ? updated : await condense(updated);
       const chatKey = modeKey(activeCourseId, activeTopic.slug, mode);
@@ -1809,7 +1845,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           setStreamingContent(insertCallouts(teachingSoFar, callouts));
         },
       };
-      const reply = await callAIStream(getPrompt(mode) + earlier, AI_V2 ? recentWindow(condensed) : condensed, (partial) => {
+      const flowInstruction = flowForCall && lessonIntent ? '\\n\\n' + buildLessonInstruction(flowForCall, lessonIntent) : '';
+      const reply = await callAIStream(getPrompt(mode) + earlier + flowInstruction, AI_V2 ? recentWindow(condensed) : condensed, (partial) => {
         if (partial === '') {
           // Reset signal from server — model failed after already streaming content.
           // Wipe both refs so the drain timer clears the display before the next
@@ -1830,7 +1867,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         await drainDone;
       }
       // The streaming bubble stays on screen until the final message replaces it.
-      const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null, allDone: false };
+      const gate = mode === 'learn' && !lessonIntent ? parseBlockGate(reply) : { reply: reply.replace(/<!--VERDICT:(?:correct|incorrect|partial)-->\\s*/gi, '').replace(/<!--BLOCK_COMPLETE:[^>]*-->/g, '').replace(/<!--ALL_BLOCKS_COMPLETE-->/g, ''), awaitingConfirmation: false, nextBlock: null, allDone: false };
 
       // ── Supplementary blocks injection ────────────────────────────────────
       // If this was a new teaching block, fire a separate lightweight call to
@@ -1840,9 +1877,22 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // the student sees them in the correct reading order, while the main
       // teaching prose had the full token budget to itself.
       let teachingReply = stripAIThinking(gate.reply);
+      if (lessonIntent === 'evaluate' && flowForCall) {
+        const correct = lessonVerdict(reply);
+        flowForCall = resolveCheck(flowForCall, correct);
+        setLessonFlow(flowForCall);
+        await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
+      } else if (lessonIntent === 'check' && flowForCall) {
+        const question = lessonQuestionFromReply(reply);
+        const recorded = setCheckQuestion(flowForCall, question);
+        if (recorded === flowForCall) throw new Error('The tutor repeated an earlier Logic Check. The repeated question was blocked; try asking for a fresh check.');
+        flowForCall = recorded;
+        setLessonFlow(flowForCall);
+        await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
+      }
       if (callouts) {
         teachingReply = insertCallouts(teachingReply, callouts);
-      } else if (isTeachingBlock && teachingBlockName) {
+      } else if (!lessonIntent && isTeachingBlock && teachingBlockName) {
         // Legacy path (or v2 callouts failed): keep the teaching visible while these generate.
         setStreamingContent(teachingReply);
         try {
@@ -1865,12 +1915,25 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         }
       }
 
-      const final: Msg[] = [...condensed, { role: 'assistant', content: teachingReply }];
+      const final: Msg[] = [...condensed, { role: 'assistant', content: teachingReply, ...(lessonIntent === 'check' || lessonIntent === 'evaluate' ? { isLogicCheck: true } : {}) }];
       setStreamingContent(null);
       setMessages(final);
-      setAwaitingConfirmation(gate.awaitingConfirmation);
-      setNextBlockName(gate.nextBlock);
-      saveBlockGate(activeCourseId, activeTopic.id, gate.awaitingConfirmation, gate.nextBlock);
+      if (lessonIntent && flowForCall) {
+        if (lessonIntent === 'evaluate' && flowForCall.phase === 'done') {
+          const blockNames = extractTopicBlocks(messages[0]?.content ?? '');
+          const currentIndex = blockNames.findIndex(name => name.toLocaleLowerCase() === flowForCall?.blockName.toLocaleLowerCase());
+          const nextName = currentIndex >= 0 ? blockNames[currentIndex + 1] ?? null : null;
+          setAwaitingConfirmation(!!nextName);
+          setNextBlockName(nextName);
+        } else {
+          setAwaitingConfirmation(false);
+          setNextBlockName(null);
+        }
+      } else {
+        setAwaitingConfirmation(gate.awaitingConfirmation);
+        setNextBlockName(gate.nextBlock);
+        if (!AI_V2) saveBlockGate(activeCourseId, activeTopic.id, gate.awaitingConfirmation, gate.nextBlock);
+      }
       await saveConv(activeCourseId, activeTopic, mode, final);
       if (AI_V2) rememberOlder(chatKey, final).catch(() => {});
       const tok = await getToken();
@@ -2013,7 +2076,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
   };
 
   // ── Derived ──────────────────────────────────────────────────────────────────
-  const visibleMessages  = messages.filter(m => !m.isSummary);
+  const visibleMessages  = messages.filter(m => !m.isSummary && !m.isInternal);
   const condensedCount   = messages.length - visibleMessages.length;
   const activeCourse     = courses.find(c => c.id === activeCourseId);
   const flatExamQs       = examSecs.flatMap((sec, si) =>
@@ -2502,7 +2565,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                       {/* Message content */}
                       {m.role === 'assistant' ? (
                         <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
-                          <SafeMarkdown content={stripAIThinking(m.content)} />
+                          <SafeMarkdown content={stripAIThinking(m.content)} forceCalloutType={m.isLogicCheck ? 'logic-check' : undefined} />
                           {/* TTS play/pause button */}
                           <button
                             onClick={() => toggleTTS(m.content, i)}
@@ -2545,7 +2608,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                       <div className="min-w-0 max-w-[85%] text-sm leading-7 break-words">
                         {streamingContent === ''
                           ? <TutorTypingIndicator variant="generating" />
-                          : <SafeMarkdown content={(streamingContent ?? '') + '\u258c'} />
+                          : <SafeMarkdown content={(streamingContent ?? '') + '\u258c'} forceCalloutType={AI_V2 && lessonFlow?.phase === 'check' ? 'logic-check' : undefined} />
                         }
                       </div>
                     </div>
