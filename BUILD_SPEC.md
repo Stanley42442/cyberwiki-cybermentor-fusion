@@ -104,6 +104,25 @@ Spec section 2, bullets "Topic recap chat" and "Resume".
 - Needs deploy:
   - None. The existing `session_states` table, unique `(user_id, session_key)` index, and row-level security were verified read-only. No migration or Edge Function deployment is required.
 
+## 5.1 Report back — Task A2 (completed 2026-12-09)
+
+- What changed (files):
+  - `src/pages/CourseTutorPage.tsx`: replaced fixed 2–3-part planning with one `json: true` planning call that receives the block name, lesson-card content and key points. The planner's distinct ideas determine the 1/2/3-part count; key points are only a fallback when the planner returns no ideas, so fallback points cannot inflate a short lesson. The plan is persisted in `LessonFlowState`. Teaching instructions target 250–500 words, include only the assigned ideas, identify earlier parts to avoid overlap, and request a worked numerical/practical example where relevant. Supplementary callouts run only after the final teaching part. The final teaching control is labelled "I'm ready for the Logic Checks". Check evaluation returns verdict feedback and the next check in the same model call; the client splits the feedback from the next-check callout, records the next question, and no longer exposes a separate "Generate Logic Check" action. Feedback receives distinct correct/partial/incorrect styling. Completed-block evaluation text is guarded so next-block teaching/checks are discarded; the next block starts only after the client shows and the student presses "Ready for <next block>".
+  - `src/lib/lessonFlow.ts`: added the persisted part-plan shape, adaptive plan normalization, feedback/question splitting, completed-block leak guard, and restoration of older saved flow records. Part transitions update the active part's assigned ideas.
+  - `src/lib/lessonFlow.test.ts`: added tests for 1/2/3-part planning, fallback key points not inflating short plans, feedback/question splitting, next-block leak removal, and legacy plan restoration; retained progression, retry and duplicate-question coverage.
+  - `src/lib/tutorV2.ts`: added retrieval of the selected lesson card's full content and key points for the planner.
+  - `.github/workflows/ai-v2-client-flow.yml`: added a CI guard to prevent reintroducing the separate next-check action.
+- Verification:
+  - GitHub Actions run `48428375706` on source commit `f397bbf267a317cb8f63129c9b1016cd9f774418`: Vitest passed; the client-owned check-progression guard passed; AI V2 enabled build passed; AI V2 disabled build passed.
+  - Edge Function security workflow `48428375704` also passed.
+  - Application type-check still reports existing repository diagnostics in unrelated profile/contribution/session-state typing and pre-existing lines in `CourseTutorPage.tsx`. The workflow marks this step non-blocking; it is not being reported as a clean type-check.
+- What could not be done:
+  - No authenticated, live tutor session walkthrough was available, so the revised teaching length, callout placement and check UX still need a manual smoke test in the running app.
+- Needs deploy:
+  - None for this task. No database migration, Edge Function deployment, or production deployment was made.
+- Status:
+  - Task A2 implementation and CI builds are complete on `feat/ai-v2-complete`. Task B has not been started.
+
 ## 6. Questions (ChatGPT writes here; Claude or the owner answers)
 Format: `Q1 [blocking | not blocking]: question` then `A1: answer`. Continue with everything not blocked.
 (none yet)
