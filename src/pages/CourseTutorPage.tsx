@@ -1933,7 +1933,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         await drainDone;
       }
       // The streaming bubble stays on screen until the final message replaces it.
-      const gate = mode === 'learn' && !lessonIntent ? parseBlockGate(reply) : { reply: reply.replace(/<!--VERDICT:(?:correct|incorrect|partial)-->\s*/gi, '').replace(/<!--BLOCK_COMPLETE:[^>]*-->/g, '').replace(/<!--ALL_BLOCKS_COMPLETE-->/g, ''), awaitingConfirmation: false, nextBlock: null, allDone: false };
+      const gate = mode === 'learn' && !AI_V2 ? parseBlockGate(reply) : { reply: reply.replace(/<!--VERDICT:(?:correct|incorrect|partial)-->\s*/gi, '').replace(/<!--BLOCK_COMPLETE:[^>]*-->/g, '').replace(/<!--ALL_BLOCKS_COMPLETE-->/g, ''), awaitingConfirmation: false, nextBlock: null, allDone: false };
 
       // ── Supplementary blocks injection ────────────────────────────────────
       // If this was a new teaching block, fire a separate lightweight call to
