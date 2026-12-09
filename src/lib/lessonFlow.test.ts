@@ -20,6 +20,13 @@ describe('lesson flow', () => {
     expect(normalizeLessonPlan(plan(['abacus', 'place value']), 2)).toHaveLength(1);
     expect(normalizeLessonPlan(plan(['addition', 'carry', 'gears', 'ratios']), 4)).toHaveLength(2);
     expect(normalizeLessonPlan(plan(['addition', 'carry', 'gears', 'ratios', 'escapement', 'failure modes']), 6)).toHaveLength(3);
+    expect(normalizeLessonPlan({
+      parts: [
+        { title: 'Input stage', ideas: ['Input'] },
+        { title: 'Processing stage', ideas: ['Processing'] },
+        { title: 'Output stage', ideas: ['Output'] },
+      ],
+    }, 3)).toHaveLength(3);
   });
 
   it('splits evaluation feedback from the next Logic Check label', () => {
@@ -40,7 +47,7 @@ describe('lesson flow', () => {
     let state = createLessonFlow(3);
     expect(state.phase).toBe('teach');
     state = continueLesson(state);
-    expect(state).toMatchObject({ part: 2, phase: 'teach', check: 0 });
+    expect(state).toMatchObject({ part: 2, phase: 'teach', check: 0, partIdeas: [] });
     state = continueLesson(state);
     expect(state).toMatchObject({ part: 3, phase: 'teach', check: 0 });
     state = continueLesson(state);
@@ -107,6 +114,19 @@ describe('lesson flow', () => {
       partTitles: ['Mechanical counting', 'Gear transmission'],
       partPlan: [{ title: 'Mechanical counting', ideas: [] }, { title: 'Gear transmission', ideas: [] }],
       currentQuestion: 'How does a gear ratio change the output?',
+    });
+  });
+
+  it('restores older saved lesson states without discarding their part titles', () => {
+    const legacy = {
+      part: 2, parts: 2, check: 0, checks: 3, phase: 'teach',
+      retryCount: 0, currentQuestion: null, previousQuestions: [],
+      blockName: 'Early Mechanical Calculation',
+      partTitles: ['Abacus', 'Gear ratios'],
+    };
+    expect(restoreLessonFlow(legacy)).toMatchObject({
+      partPlan: [{ title: 'Abacus', ideas: [] }, { title: 'Gear ratios', ideas: [] }],
+      partIdeas: [],
     });
   });
 
