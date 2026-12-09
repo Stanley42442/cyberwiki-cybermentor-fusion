@@ -54,7 +54,8 @@ export async function fetchLessonPartTitles(courseId: string, topicName: string,
   const wanted = normalize(blockName);
   const card = data.find(row => normalize(row.title) === wanted)
     ?? data.find(row => normalize(row.title).includes(wanted) || wanted.includes(normalize(row.title)));
-  const points = (card?.key_points ?? []).filter((point): point is string => typeof point === 'string' && !!point.trim());
+  const rawPoints: unknown = card?.key_points;
+  const points = Array.isArray(rawPoints) ? rawPoints.filter((point): point is string => typeof point === 'string' && !!point.trim()) : [];
   return points.length >= 2 && points.length <= 3 ? points.map(point => point.trim()) : null;
 }
 
