@@ -39,14 +39,24 @@ export async function fetchCardContext(courseId: string, topicName: string): Pro
 }
 
 
-/** Returns the selected block's 2–3 planned parts from its lesson-card key points. */
-export async function fetchLessonPartTitles(courseId: string, topicName: string, blockName: string): Promise<string[] | null> {
+export interface LessonBlockContext {
+  title: string;
+  content: string;
+  keyPoints: string[];
+}
+
+/** Reads the selected lesson card so the adaptive planner can use its full content and key points. */
+export async function fetchLessonBlockContext(
+  courseId: string,
+  topicName: string,
+  blockName: string,
+): Promise<LessonBlockContext | null> {
   const { data: topic } = await supabase.from('course_topics')
     .select('id').eq('course_id', courseId).eq('name', topicName).maybeSingle();
   if (!topic?.id) return null;
 
   const { data, error } = await supabase.from('lesson_cards')
-    .select('title, key_points, level, position')
+    .select('title, content, key_points, level, position')
     .eq('topic_id', topic.id).order('position', { ascending: true });
   if (error || !data?.length) return null;
 
@@ -54,9 +64,16 @@ export async function fetchLessonPartTitles(courseId: string, topicName: string,
   const wanted = normalize(blockName);
   const card = data.find(row => normalize(row.title) === wanted)
     ?? data.find(row => normalize(row.title).includes(wanted) || wanted.includes(normalize(row.title)));
-  const rawPoints: unknown = card?.key_points;
-  const points = Array.isArray(rawPoints) ? rawPoints.filter((point): point is string => typeof point === 'string' && !!point.trim()) : [];
-  return points.length >= 2 ? points.slice(0, 3).map(point => point.trim()) : null;
+  if (!card) return null;
+  const rawPoints: unknown = card.key_points;
+  const keyPoints = Array.isArray(rawPoints)
+    ? rawPoints.filter((point): point is string => typeof point === 'string' && !!point.trim()).map(point => point.trim())
+    : [];
+  return {
+    title: card.title,
+    content: typeof card.content === 'string' ? card.content : '',
+    keyPoints,
+  };
 }
 
 /** Non-streaming JSON generation (quiz / exam / marking). The server charges only for valid JSON. */
