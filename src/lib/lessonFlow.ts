@@ -112,7 +112,10 @@ export function shouldStartChecksAfterTeachingReply(state: LessonFlowState, inte
 /** Advances teaching only; the last part opens check 1 without asking it in the same reply. */
 export function continueLesson(state: LessonFlowState): LessonFlowState {
   if (state.phase !== 'teach') return state;
-  if (state.part < state.parts) return { ...state, part: state.part + 1 };
+  if (state.part < state.parts) {
+    const nextPart = state.part + 1;
+    return { ...state, part: nextPart, partIdeas: state.partPlan[nextPart - 1]?.ideas ?? [] };
+  }
   return { ...state, phase: 'check', check: 1, retryCount: 0, currentQuestion: null };
 }
 
