@@ -1001,7 +1001,25 @@ End every response with a single specific instruction — the exact next action 
 4. STRUCTURED DEBRIEF (at scenario end): Number your breakdown — (1) what the student got right, (2) what a senior professional would have added, (3) the one concept from this scenario to remember for the UNIPORT exam.`,
   };
 
-  return `${base}\n\n${modeDirectives[mode]}`;
+  const prompt = `${base}\n\n${modeDirectives[mode]}`;
+  if (!AI_V2 || mode !== 'learn') return prompt;
+
+  // The V2 client owns the lesson state machine. This final instruction
+  // neutralises legacy pacing/check/marker rules above without changing the
+  // flag-off prompt or the non-learn modes.
+  return prompt + `
+
+AI V2 CLIENT-OWNED LESSON FLOW — AUTHORITATIVE OVERRIDE:
+- The client, not you, decides which teaching part or Logic Check comes next.
+- Teach ONLY the single part named in the final per-call instruction. Each part is 150–300 words and covers one idea with at most one worked example.
+- Never append a Logic Check to teaching. Never ask a Logic Check after each concept. Never combine teaching with a check or check evaluation.
+- Never emit BLOCK_COMPLETE or ALL_BLOCKS_COMPLETE markers. The client marks a block complete only after all configured checks are resolved.
+- During a teaching part, end with exactly: "Did that make sense? Continue, or ask me anything about this part." Do not advance until the client sends the next instruction.
+- During a check call, ask only the one check requested; do not evaluate it.
+- During an evaluation call, evaluate only the student's answer and follow the retry rule in that call's instruction. Do not ask a new check in the same evaluation response.
+- Preserve all safety, factuality, [RESPONSE_START], and callout-formatting requirements. These V2 rules override any earlier conflicting pacing, Logic Check, or completion-marker examples in this prompt.
+`;
+
 }
 
 // ── Dedicated grading prompt — deliberately separate from buildPrompt ────────
@@ -1978,9 +1996,13 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
 
       // The final teaching part and Logic Check 1 are separate assistant messages.
       // The client advances the state, then makes a distinct check-only model call.
-      if (AI_V2 && lessonIntent === 'teach' && flowForCall && flowForCall.phase === 'teach' && flowForCall.part === flowForCall.parts) {
+      const shouldAskNextCheck = AI_V2 && !!flowForCall && (
+        (lessonIntent === 'teach' && flowForCall.phase === 'teach' && flowForCall.part === flowForCall.parts) ||
+        (lessonIntent === 'evaluate' && flowForCall.phase === 'check' && !flowForCall.currentQuestion)
+      );
+      if (shouldAskNextCheck && flowForCall) {
         try {
-        let checkFlow = continueLesson(flowForCall);
+        let checkFlow = lessonIntent === 'teach' ? continueLesson(flowForCall) : flowForCall;
         setLessonFlow(checkFlow);
         await saveLessonProgress(activeCourseId, activeTopic, 'learn', checkFlow);
         const checkSystem = getPrompt('learn') + earlier + '\n\n' + buildLessonInstruction(checkFlow, 'check');
