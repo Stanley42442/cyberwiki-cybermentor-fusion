@@ -230,8 +230,8 @@ type PatternEntry = { pattern: RegExp; type: string };
 
 const CALLOUT_PATTERNS: PatternEntry[] = [
   // ── Course tutor ─────────────────────────────────────────────────────────
-  { pattern: /^🔍?\s*Logic\s*Check\s*:/i,                                                         type: 'logic-check'            },
-  { pattern: /^Logic\s*Check\s*:/i,                                                               type: 'logic-check'            },
+  // Accept headings, bold labels, optional emoji, and an optional colon.
+  { pattern: /^(?:#{1,6}\s*)?(?:🔍\s*)?(?:\*\*|__)?Logic\s*Check\s*:?(?:\*\*|__)?\s*/i, type: 'logic-check' },
   { pattern: /^⚠️?\s*Common\s*Mistake\s*:/i,                                                      type: 'common-mistake'         },
   { pattern: /^Common\s*Mistake\s*:/i,                                                            type: 'common-mistake'         },
   { pattern: /^📝\s*Exam\s*Tip\s*:/i,                                                             type: 'exam-tip'               },
