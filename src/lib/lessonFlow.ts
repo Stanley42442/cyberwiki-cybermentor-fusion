@@ -12,9 +12,11 @@ export interface LessonFlowState {
   retryCount: 0 | 1;
   currentQuestion: string | null;
   previousQuestions: string[];
+  blockName: string;
+  partTitles: string[];
 }
 
-export function createLessonFlow(parts: number, checks = LOGIC_CHECKS_PER_BLOCK): LessonFlowState {
+export function createLessonFlow(parts: number, checks = LOGIC_CHECKS_PER_BLOCK, partTitles: string[] = [], blockName = ''): LessonFlowState {
   const safeParts = Math.max(1, Math.floor(parts));
   const safeChecks = Math.max(1, Math.floor(checks));
   return {
@@ -26,6 +28,8 @@ export function createLessonFlow(parts: number, checks = LOGIC_CHECKS_PER_BLOCK)
     retryCount: 0,
     currentQuestion: null,
     previousQuestions: [],
+    blockName,
+    partTitles: Array.from({ length: safeParts }, (_, i) => partTitles[i] ?? `Part ${i + 1}`),
   };
 }
 
@@ -77,5 +81,7 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
     retryCount: v.retryCount === 1 ? 1 : 0,
     currentQuestion: typeof v.currentQuestion === 'string' ? v.currentQuestion : null,
     previousQuestions: (v.previousQuestions as unknown[]).filter((q): q is string => typeof q === 'string'),
+    blockName: typeof v.blockName === 'string' ? v.blockName : '',
+    partTitles: Array.isArray(v.partTitles) ? v.partTitles.filter((p): p is string => typeof p === 'string').slice(0, 3) : [],
   };
 }
