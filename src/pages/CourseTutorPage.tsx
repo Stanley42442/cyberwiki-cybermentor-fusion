@@ -1071,10 +1071,6 @@ function lessonVerdictKind(raw: string): 'correct' | 'partial' | 'incorrect' {
   return /^\s*Correct\.\s/im.test(raw) ? 'correct' : 'incorrect';
 }
 
-function lessonVerdict(raw: string): boolean {
-  return lessonVerdictKind(raw) === 'correct';
-}
-
 function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'question' | 'check' | 'evaluate'): string {
   const previous = flow.previousQuestions.length ? flow.previousQuestions.map((q, i) => (i + 1) + '. ' + q).join('\n') : '(none yet)';
   const earlierParts = flow.partPlan.slice(0, flow.part - 1)
@@ -1884,9 +1880,11 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           );
           const plan = parseAIJson<{ parts?: Array<{ title?: string; ideas?: string[] }> }>(planRaw, 'Adaptive lesson planning');
           const plannerIdeas = (plan.parts ?? []).flatMap(part => Array.isArray(part.ideas) ? part.ideas : []);
-          const ideaSource = [...plannerIdeas, ...fallbackIdeas];
+          // Trust the planner's deduplicated concept list; key points are a fallback,
+          // not extra ideas to append (which would split short topics unnecessarily).
+          const ideaSource = plannerIdeas.length ? plannerIdeas : fallbackIdeas;
           const ideaCount = Math.max(1, new Set(ideaSource.map(idea => idea.toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()).filter(Boolean)).size);
-          const partPlan = normalizeLessonPlan(plan, ideaCount, fallbackIdeas);
+          const partPlan = normalizeLessonPlan(plan, ideaCount, plannerIdeas.length ? [] : fallbackIdeas);
           flowForCall = createLessonFlow(
             partPlan.length,
             LOGIC_CHECKS_PER_BLOCK,
