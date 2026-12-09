@@ -1060,7 +1060,8 @@ function extractTopicBlocks(content: string): string[] {
 
 function lessonQuestionFromReply(raw: string): string {
   return stripAIThinking(raw).replace(/<!--VERDICT:(?:correct|incorrect|partial)-->\s*/gi, '')
-    .replace(/^\s*(?:#{1,6}\s*)?(?:🔍\s*)?(?:\*\*)?Logic\s*Check(?:\*\*)?\s*:?\s*/i, '').trim();
+    .replace(/^\s*(?:#{1,6}\s*)?(?:🔍\s*)?(?:\*\*|__)?Logic\s*Check(?:\*\*|__)?\s*:?\s*/i, '')
+    .replace(/^(?:\*\*|__)\s*/, '').trim();
 }
 
 function lessonVerdict(raw: string): boolean {
@@ -1091,6 +1092,7 @@ function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'questi
   ].join('\n');
   return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — evaluate the student answer to Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '".',
+    'Evaluate this exact check question: ' + (flow.currentQuestion ?? '(use the latest check question in the conversation)'),
     'First line must be the verdict, then specific feedback. Include exactly one hidden marker: <!--VERDICT:correct-->, <!--VERDICT:partial-->, or <!--VERDICT:incorrect--> according to the verdict.',
     flow.retryCount === 0 ? 'This is the FIRST attempt. If incorrect/partial, give feedback and one targeted hint, then repeat the SAME check once. Do not show the model answer yet.' : 'This is the SECOND attempt. If incorrect/partial, give feedback and show the complete model answer; do not ask the check again.',
     'If correct, explain briefly and stop. Do not ask another fresh check.',
