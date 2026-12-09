@@ -2015,7 +2015,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       );
       if (shouldAskNextCheck && flowForCall) {
         try {
-        let checkFlow = lessonIntent === 'teach' ? continueLesson(flowForCall) : flowForCall;
+        let checkFlow = flowForCall.phase === 'teach' ? continueLesson(flowForCall) : flowForCall;
         setLessonFlow(checkFlow);
         await saveLessonProgress(activeCourseId, activeTopic, 'learn', checkFlow);
         const checkSystem = getPrompt('learn') + earlier + '\n\n' + buildLessonInstruction(checkFlow, 'check');
