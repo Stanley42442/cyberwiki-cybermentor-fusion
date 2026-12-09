@@ -1975,8 +1975,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // teaching prose had the full token budget to itself.
       let teachingReply = stripAIThinking(gate.reply);
       if ((lessonIntent === 'teach' || lessonIntent === 'question') &&
-          !/Did that make sense\\? Continue, or ask me anything about this part\\.?$/i.test(teachingReply.trim())) {
-        teachingReply = teachingReply.trim() + '\\n\\nDid that make sense? Continue, or ask me anything about this part.';
+          !/Did that make sense\? Continue, or ask me anything about this part\.?$/i.test(teachingReply.trim())) {
+        teachingReply = teachingReply.trim() + '\n\nDid that make sense? Continue, or ask me anything about this part.';
       }
       let evaluationQuestion: string | null = null;
       if (lessonIntent === 'evaluate' && flowForCall) {
