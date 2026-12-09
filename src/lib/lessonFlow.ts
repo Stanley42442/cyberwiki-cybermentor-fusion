@@ -41,7 +41,7 @@ export function normalizeLessonPlan(
   const unique = (values: string[]) => {
     const seen = new Set<string>();
     return values.filter(value => {
-      const key = value.toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
+      const key = value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
       if (!key || seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -66,8 +66,8 @@ export interface SplitCheckReply {
 
 /** Separates the verdict/feedback from an optional next Logic Check in one model reply. */
 export function splitCheckReply(raw: string): SplitCheckReply {
-  const clean = raw.replace(/\\[RESPONSE_START\\]/g, '').replace(/<!--VERDICT:(?:correct|incorrect|partial)-->\\s*/gi, '').trim();
-  const match = /(?:^|\\n)\\s*(?:#{1,6}\\s*)?(?:\\*\\*|__)?Logic\\s*Check(?:\\*\\*|__)?\\s*:\\s*/i.exec(clean);
+  const clean = raw.replace(/\[RESPONSE_START\]/g, '').replace(/<!--VERDICT:(?:correct|incorrect|partial)-->\s*/gi, '').trim();
+  const match = /(?:^|\n)\s*(?:#{1,6}\s*)?(?:\*\*|__)?Logic\s*Check(?:\*\*|__)?\s*:\s*/i.exec(clean);
   if (!match || match.index === undefined) return { feedback: clean, question: null };
   const feedback = clean.slice(0, match.index).trim();
   const question = clean.slice(match.index + match[0].length).trim();
@@ -77,8 +77,8 @@ export function splitCheckReply(raw: string): SplitCheckReply {
 /** Drops model-authored block transitions or new teaching after the client has completed a block. */
 export function stripNextBlockLeak(text: string, blockDone: boolean): string {
   if (!blockDone) return text;
-  const transition = /(?:^|\\n)\\s*(?:we(?:'ll| will) now|let'?s|now we can)\\s+(?:move|go|proceed) to (?:the )?next block\\b|(?:^|\\n)\\s*(?:next block(?: is|:)|ready for the next block|moving on to the next block)\\b/i.exec(text);
-  const check = /(?:^|\\n)\\s*(?:#{1,6}\\s*)?(?:\\*\\*|__)?Logic\\s*Check(?:\\*\\*|__)?\\s*:/i.exec(text);
+  const transition = /(?:^|\n)\s*(?:we(?:'ll| will) now|let'?s|now we can)\s+(?:move|go|proceed) to (?:the )?next block\b|(?:^|\n)\s*(?:next block(?: is|:)|ready for the next block|moving on to the next block)\b/i.exec(text);
+  const check = /(?:^|\n)\s*(?:#{1,6}\s*)?(?:\*\*|__)?Logic\s*Check(?:\*\*|__)?\s*:/i.exec(text);
   const cut = [transition?.index, check?.index].filter((value): value is number => value !== undefined);
   return cut.length ? text.slice(0, Math.min(...cut)).trim() : text.trim();
 }
