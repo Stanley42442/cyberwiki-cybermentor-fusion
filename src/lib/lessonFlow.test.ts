@@ -6,6 +6,7 @@ import {
   resolveCheck,
   restoreLessonFlow,
   setCheckQuestion,
+  shouldStartChecksAfterTeachingReply,
 } from './lessonFlow';
 
 describe('lesson flow', () => {
@@ -18,6 +19,13 @@ describe('lesson flow', () => {
     expect(state).toMatchObject({ part: 3, phase: 'teach', check: 0 });
     state = continueLesson(state);
     expect(state).toMatchObject({ part: 3, phase: 'check', check: 1 });
+  });
+
+  it('opens checks after the final part even when the student asks a clarification question', () => {
+    const finalPart = { ...createLessonFlow(2), part: 2 };
+    expect(shouldStartChecksAfterTeachingReply(finalPart, 'question')).toBe(true);
+    expect(shouldStartChecksAfterTeachingReply({ ...finalPart, part: 1 }, 'question')).toBe(false);
+    expect(shouldStartChecksAfterTeachingReply(finalPart, 'teach')).toBe(true);
   });
 
   it('uses three checks by default and advances one at a time', () => {
