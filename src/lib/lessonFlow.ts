@@ -45,8 +45,8 @@ export function setCheckQuestion(state: LessonFlowState, question: string): Less
   if (state.phase !== 'check' || !question.trim()) return state;
   const normalize = (value: string) => value
     .toLocaleLowerCase()
-    .replace(/^\\s*(?:logic\\s*check\\s*:?\\s*)/i, '')
-    .replace(/[^\\p{L}\\p{N}]+/gu, ' ')
+    .replace(/^\s*(?:logic\s*check\s*:?\s*)/i, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
   const normalized = normalize(question);
   if (!normalized || state.previousQuestions.some(q => normalize(q) === normalized)) return state;
