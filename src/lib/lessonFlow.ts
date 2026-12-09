@@ -3,9 +3,16 @@ export const LOGIC_CHECKS_PER_BLOCK = 3;
 
 export type LessonPhase = 'teach' | 'check' | 'done';
 
+export interface LessonPartPlan {
+  title: string;
+  ideas: string[];
+}
+
 export interface LessonFlowState {
   part: number;
   parts: number;
+  partPlan: LessonPartPlan[];
+  partIdeas: string[];
   check: number;
   checks: number;
   phase: LessonPhase;
@@ -16,12 +23,76 @@ export interface LessonFlowState {
   partTitles: string[];
 }
 
-export function createLessonFlow(parts: number, checks = LOGIC_CHECKS_PER_BLOCK, partTitles: string[] = [], blockName = ''): LessonFlowState {
-  const safeParts = Math.max(1, Math.floor(parts));
+export function normalizeLessonPlan(
+  plannerResult: unknown,
+  ideaCount: number,
+  fallbackIdeas: string[] = [],
+): LessonPartPlan[] {
+  const rawParts = plannerResult && typeof plannerResult === 'object' &&
+    Array.isArray((plannerResult as { parts?: unknown }).parts)
+    ? (plannerResult as { parts: unknown[] }).parts : [];
+  const clean = rawParts.map((part, index) => {
+    const item = part && typeof part === 'object' ? part as { title?: unknown; ideas?: unknown } : {};
+    return {
+      title: typeof item.title === 'string' && item.title.trim() ? item.title.trim() : `Part ${index + 1}`,
+      ideas: Array.isArray(item.ideas) ? item.ideas.filter((idea): idea is string => typeof idea === 'string' && !!idea.trim()).map(idea => idea.trim()) : [],
+    };
+  });
+  const unique = (values: string[]) => {
+    const seen = new Set<string>();
+    return values.filter(value => {
+      const key = value.toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+  const ideas = unique([...clean.flatMap(part => part.ideas), ...fallbackIdeas]);
+  const count = Math.max(1, Math.floor(ideaCount || ideas.length || 1));
+  const partCount = count <= 2 ? 1 : count <= 4 ? 2 : 3;
+  const safeIdeas = ideas.length ? ideas : Array.from({ length: count }, (_, i) => `Core idea ${i + 1}`);
+  const grouped: string[][] = Array.from({ length: partCount }, () => []);
+  safeIdeas.forEach((idea, index) => grouped[Math.min(partCount - 1, Math.floor(index * partCount / safeIdeas.length))].push(idea));
+  return grouped.map((group, index) => ({
+    title: clean[index]?.title ?? (group[0] ?? `Part ${index + 1}`),
+    ideas: group,
+  }));
+}
+
+export interface SplitCheckReply {
+  feedback: string;
+  question: string | null;
+}
+
+/** Separates the verdict/feedback from an optional next Logic Check in one model reply. */
+export function splitCheckReply(raw: string): SplitCheckReply {
+  const clean = raw.replace(/\\[RESPONSE_START\\]/g, '').replace(/<!--VERDICT:(?:correct|incorrect|partial)-->\\s*/gi, '').trim();
+  const match = /(?:^|\\n)\\s*(?:#{1,6}\\s*)?(?:\\*\\*|__)?Logic\\s*Check(?:\\*\\*|__)?\\s*:\\s*/i.exec(clean);
+  if (!match || match.index === undefined) return { feedback: clean, question: null };
+  const feedback = clean.slice(0, match.index).trim();
+  const question = clean.slice(match.index + match[0].length).trim();
+  return { feedback, question: question || null };
+}
+
+/** Drops model-authored block transitions or new teaching after the client has completed a block. */
+export function stripNextBlockLeak(text: string, blockDone: boolean): string {
+  if (!blockDone) return text;
+  const transition = /(?:^|\\n)\\s*(?:we(?:'ll| will) now|let'?s|now we can)\\s+(?:move|go|proceed) to (?:the )?next block\\b|(?:^|\\n)\\s*(?:next block(?: is|:)|ready for the next block|moving on to the next block)\\b/i.exec(text);
+  const check = /(?:^|\\n)\\s*(?:#{1,6}\\s*)?(?:\\*\\*|__)?Logic\\s*Check(?:\\*\\*|__)?\\s*:/i.exec(text);
+  const cut = [transition?.index, check?.index].filter((value): value is number => value !== undefined);
+  return cut.length ? text.slice(0, Math.min(...cut)).trim() : text.trim();
+}
+
+export function createLessonFlow(parts: number, checks = LOGIC_CHECKS_PER_BLOCK, partTitles: string[] = [], blockName = '', partIdeas: string[][] = []): LessonFlowState {
+  const safeParts = Math.max(1, Math.min(3, Math.floor(parts)));
   const safeChecks = Math.max(1, Math.floor(checks));
+  const titles = Array.from({ length: safeParts }, (_, i) => partTitles[i] ?? `Part ${i + 1}`);
+  const ideas = Array.from({ length: safeParts }, (_, i) => partIdeas[i] ?? []);
   return {
     part: 1,
     parts: safeParts,
+    partPlan: titles.map((title, i) => ({ title, ideas: ideas[i] })),
+    partIdeas: ideas[0],
     check: 0,
     checks: safeChecks,
     phase: 'teach',
@@ -29,7 +100,7 @@ export function createLessonFlow(parts: number, checks = LOGIC_CHECKS_PER_BLOCK,
     currentQuestion: null,
     previousQuestions: [],
     blockName,
-    partTitles: Array.from({ length: safeParts }, (_, i) => partTitles[i] ?? `Part ${i + 1}`),
+    partTitles: titles,
   };
 }
 
@@ -93,5 +164,13 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
     previousQuestions: (v.previousQuestions as unknown[]).filter((q): q is string => typeof q === 'string'),
     blockName: typeof v.blockName === 'string' ? v.blockName : '',
     partTitles: Array.isArray(v.partTitles) ? v.partTitles.filter((p): p is string => typeof p === 'string').slice(0, 3) : [],
+    partPlan: Array.isArray(v.partPlan) ? v.partPlan.slice(0, 3).map((item, i) => {
+      const part = item && typeof item === 'object' ? item as { title?: unknown; ideas?: unknown } : {};
+      return {
+        title: typeof part.title === 'string' ? part.title : `Part ${i + 1}`,
+        ideas: Array.isArray(part.ideas) ? part.ideas.filter((idea): idea is string => typeof idea === 'string') : [],
+      };
+    }) : [],
+    partIdeas: Array.isArray(v.partIdeas) ? v.partIdeas.filter((idea): idea is string => typeof idea === 'string') : [],
   };
 }
