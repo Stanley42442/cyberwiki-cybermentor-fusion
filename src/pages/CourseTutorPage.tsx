@@ -754,7 +754,7 @@ COMMUNICATION RULES — follow all of these without exception:
 - Single Next Action: close every teaching response with exactly one specific prompt for the student — a question to answer, a task to try, or a named next step. Never end with "let me know if you have questions."
 - Stay in character: you are the lecturer. Start speaking immediately.`;
 
-  const modeDirectives: Record<Mode, string> = {
+  if (AI_V2 && mode === 'learn') return base + '\n\nAI V2 LEARN MODE: The client owns lesson progression. During topic orientation, present the block list and do not emit BLOCK_COMPLETE or ALL_BLOCKS_COMPLETE markers. During a lesson, follow only the explicit client state instruction appended to the request: teach exactly one specified part, ask exactly one specified Logic Check, or evaluate the current answer. Do not ask checks after individual concepts, do not advance parts or checks yourself, and never combine teaching with a new check. For a first incorrect attempt, give one hint and repeat the same check once; for a second incorrect attempt, show the model answer. Include the required hidden verdict marker when evaluating. Preserve [RESPONSE_START], accurate explanations, safe markdown, and callout formatting.';\n\n  const modeDirectives: Record<Mode, string> = {
     learn:
       `LEARN MODE: Teach "${topicName}" with the depth of a UNIPORT lecturer preparing students for exams. Define all terms clearly. Use Nigerian real-world examples and analogies. Do a comprehension check ("Logic Check") after EVERY concept — present a scenario the student must answer before you move on. Use ✅ correct, 💡 hint, ⚠️ common mistake, 📝 exam tip.
 
@@ -1573,13 +1573,11 @@ export default function CourseTutorPage() {
     const course = courses.find(c => c.id === activeCourseId);
     // Use RAG-retrieved chunks if available, else fall back to truncated raw note
     const noteCtx = ragContext || studyNote.slice(0, 4000);
-    const prompt = buildPrompt(
+    return buildPrompt(
       course?.code ?? '', course?.title ?? '',
       activeTopic?.name ?? '', activeTopic?.description ?? '',
       noteCtx, profileContext + (m === 'learn' ? memoryCtx : ''), m,
     );
-    if (AI_V2 && m === 'learn') return prompt + '\n\nAI V2 OVERRIDE: The client controls lesson parts, checks, retries, and block completion. Ignore earlier instructions to ask a Logic Check after every concept, complete concepts with model-generated checks, emit BLOCK_COMPLETE/ALL_BLOCKS_COMPLETE markers, or move to another block. Never combine teaching with a new check. Follow only the explicit AI V2 state instruction appended to each request. Preserve safety, accuracy, [RESPONSE_START], and callout formatting rules.';
-    return prompt;
   }, [courses, activeCourseId, activeTopic, ragContext, studyNote, profileContext, memoryCtx, mode]);
 
   useEffect(() => {
