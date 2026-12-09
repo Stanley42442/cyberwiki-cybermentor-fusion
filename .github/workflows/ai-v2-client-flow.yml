@@ -1,0 +1,35 @@
+name: AI V2 client lesson flow
+
+on:
+  push:
+    branches: ["feat/ai-v2-complete"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  client-flow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Run Vitest suite
+        run: npx vitest run
+      - name: Type-check application
+        run: npx tsc --noEmit -p tsconfig.app.json
+      - name: Build with AI V2 enabled
+        run: npm run build
+        env:
+          VITE_AI_V2: "true"
+      - name: Build with AI V2 disabled
+        run: npm run build
+        env:
+          VITE_AI_V2: "false"
