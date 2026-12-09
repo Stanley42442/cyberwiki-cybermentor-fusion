@@ -19,6 +19,9 @@ Never commit `.envrc` or tokens.
 - Block complete = N checks done. Then show "Ready for <next block>" (existing behaviour).
 - **Memory per thread:** a new thread starts with a fresh recent-message window (no old messages sent), but it receives a short "Earlier in this topic" block: the stored rolling summary and facts (`chat_memory`) of the OTHER threads under the same parent topic, capped at about 1,500 characters in total. The tutor may refer back to them ("as we saw with the Analytical Engine") but must not re-teach them. Threads never see other topics' memory.
 - **Each subtopic starts a new chat thread.** The first message of every thread is the AI's overview of that subtopic (same first reply as today). Reuse the existing named-threads feature (`chat_threads`, `ChatThreads.tsx`); do not build a new store.
+- **Topic recap chat:** after the last subtopic is done, the topic gets one final "Topic recap" thread. It receives the "Earlier in this topic" summaries of all subtopic threads and does: (1) a 5 to 8 line summary tying the subtopics together, (2) 3 mixed logic checks across subtopics (same one-at-a-time rules), (3) shows the topic's closing outcomes ("By the end of this topic you will be able to...") as a tick list based on the student's results. Completing it marks the topic done.
+- **Resume:** reopening a thread returns to its saved state; if the student left mid-check, show that same check again.
+- **Progress bar:** the topic header shows parts and checks done (for example "Block 2 of 5, check 1 of 3").
 - Callouts (Professional Vocabulary, Real-World Example, Common Mistake, Exam Tip, Hint, Logic Check) must **always keep their colours**.
 
 ## 3. Implementation rules
@@ -39,6 +42,8 @@ Never commit `.envrc` or tokens.
 - Part 1 to P shows Continue, never a Logic Check.
 - After part P, the check count goes 1 to N, each asked once, none repeated.
 - A wrong answer: feedback plus the same check once, then advances.
+- The recap thread appears only after all subtopics are complete and receives all their summaries.
+- Leaving mid-check and returning shows the same check.
 - State survives reload and thread switching.
 - A new subtopic creates a new thread whose first message is the overview.
 - A reply with "Logic Check" and no colon still renders coloured.
