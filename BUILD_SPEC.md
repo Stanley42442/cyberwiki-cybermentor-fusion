@@ -67,6 +67,23 @@ Not done from section 3 (everything that makes students see a change): nothing u
 8. Header progress line, for example "Block 2 of 5 · check 1 of 3".
 9. Flag off must behave exactly as before.
 
+### Task A2 (do this FIRST, before Task B): adaptive teaching length and block-boundary bugs
+Reported from a real session (CSC 101, "Early Mechanical Calculation"): the block was taught in 3 turns of about 100 words each, parts 2 and 3 repeated the same carry idea, and the first part's callouts were attached to a tiny abacus paragraph. Short topics must not be split. Students have 20 messages a day, so every extra turn costs them.
+
+1. **Adaptive part count.** Replace "2 or 3 parts from key_points" with a plan of 1, 2 or 3 parts decided by content:
+   - Plan with ONE `json: true` call returning `{ "parts": [{ "title": "...", "ideas": ["..."] }] }`, given the block name, its lesson card content and key points.
+   - 1 part when the block has 1 or 2 distinct ideas or mechanisms (about 250 to 450 words in total). 2 parts for 3 or 4 ideas. 3 parts only for 5 or more ideas or a multi-step mechanism that needs separate worked examples. Never more than 3.
+   - Each part targets 250 to 500 words, includes its own worked example with real numbers where the block has one, and ends with the understanding prompt. A part expands to fit its ideas; it is not capped at a paragraph.
+   - Cache the plan in the flow state so reloads do not re-plan.
+2. **No overlap.** Each teach instruction receives the titles and ideas of the earlier parts and the line "Do not re-explain these. Cover only: {this part's ideas}". Never end a part by summarising the next one.
+3. **Callouts once per block, at the end of the last teaching part**, not on the first small part. (The vocabulary, real-world example, common mistake, professional expression and in-simple-terms callouts come from the follow-up call; run it for the last part only.)
+4. **Last part:** shows the understanding prompt and a button labelled "I'm ready for the Logic Checks" (instead of a plain Continue). Earlier parts keep "Continue".
+5. **Next check asked automatically.** One call per student answer: the reply gives the verdict and feedback, then (unless this is a retry, or the last check) a new line `Logic Check:` followed by the next question. The client renders the text before the label as plain feedback with the verdict style (correct / partial / incorrect) and the part from the label onward as the logic-check callout. Remove the separate "next check" button and its extra call. After the last check the reply ends with the verdict and a short block summary only.
+6. **Evaluation replies are not logic-check callouts.** Today every reply in the check phase is forced into the logic-check colour, including "Correct." / "Incorrect." feedback. Force the callout only on the question part (see 5).
+7. **Block boundary bug.** In the log, after the last check was marked correct, the model wrote "We will now move to the next block" and the next block's whole teaching plus a new Logic Check appeared in ONE message, wrapped in the logic-check callout, with no Continue and no flow state. Fix: the model must never mention or start the next block. After phase `done` the client shows only the "Ready for <next block>" button; pressing it creates the new flow state (and, once Task B is done, the new thread). Add a guard that drops any teaching text received in a reply to an evaluation.
+8. **Tests.** Add vitest tests for: the part-count rule (pass the planner result and the idea count, check 1, 2 and 3 part cases), reply splitting into feedback and question, and "no next-block text accepted after done".
+9. Fill in "Report back" for A2 before starting Task B.
+
 ### Task B: one thread per subtopic with cross-thread memory
 Spec section 2, bullets "Memory per thread" and "Each subtopic starts a new chat thread". Reuse `chat_threads`, `chat_memory` and `src/lib/chatMemory.ts`. Add a helper that returns the capped "Earlier in this topic" text from sibling threads. Add tests for the cap and for excluding other topics.
 
