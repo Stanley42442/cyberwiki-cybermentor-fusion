@@ -1399,12 +1399,14 @@ export default function CourseTutorPage() {
     `course-${cid}-${slug}:course-${m}${threadRef.current ? `::${threadRef.current}` : ''}`;
   const legacyKey = (cid: string, slug: string) => `course-${cid}-${slug}`;  // backward compat
   const lessonSessionKey = (cid: string, slug: string, m: Mode) => `lesson-flow:${modeKey(cid, slug, m)}`;
-  const loadLessonProgress = useCallback(async (cid: string, topic: CourseTopic, m: Mode) => {
-    if (!AI_V2 || !user) { setLessonFlow(null); return; }
+  const loadLessonProgress = useCallback(async (cid: string, topic: CourseTopic, m: Mode): Promise<LessonFlowState | null> => {
+    if (!AI_V2 || !user) { setLessonFlow(null); return null; }
     const key = lessonSessionKey(cid, topic.slug, m);
     const { data, error } = await supabase.from('session_states').select('state').eq('user_id', user.id).eq('session_key', key).maybeSingle();
-    if (error) { console.warn('[ai-v2] lesson progress load failed:', error.message); setLessonFlow(null); return; }
-    setLessonFlow(restoreLessonFlow(data?.state));
+    if (error) { console.warn('[ai-v2] lesson progress load failed:', error.message); setLessonFlow(null); return null; }
+    const restored = restoreLessonFlow(data?.state);
+    setLessonFlow(restored);
+    return restored;
   }, [user]);
   const saveLessonProgress = useCallback(async (cid: string, topic: CourseTopic, m: Mode, flow: LessonFlowState | null) => {
     if (!AI_V2 || !user) return;
@@ -1610,7 +1612,22 @@ export default function CourseTutorPage() {
       setStarted(true);
       if (!AI_V2) restoreBlockGate(cid, topic.id);
     }
-    await loadLessonProgress(cid, topic, 'learn');
+    const restoredFlow = await loadLessonProgress(cid, topic, 'learn');
+    if (AI_V2 && saved?.length) {
+      const blockNames = extractTopicBlocks(saved[0]?.content ?? '');
+      if (!restoredFlow) {
+        setAwaitingConfirmation(!!blockNames[0]);
+        setNextBlockName(blockNames[0] ?? null);
+      } else if (restoredFlow.phase === 'done') {
+        const currentIndex = blockNames.findIndex(name => name.toLocaleLowerCase() === restoredFlow.blockName.toLocaleLowerCase());
+        const nextName = currentIndex >= 0 ? blockNames[currentIndex + 1] ?? null : null;
+        setAwaitingConfirmation(!!nextName);
+        setNextBlockName(nextName);
+      } else {
+        setAwaitingConfirmation(false);
+        setNextBlockName(null);
+      }
+    }
   }, [user, navigate, urlCourseId, loadConversation, restoreBlockGate, loadLessonProgress]);
 
   // ── Switch mode ──────────────────────────────────────────────────────────────
@@ -1637,7 +1654,8 @@ export default function CourseTutorPage() {
       setMessages(saved);
       setStarted(true);
     }
-  }, [activeCourseId, activeTopic, loadConversation]);
+    if (m === 'learn') await loadLessonProgress(activeCourseId, activeTopic, m);
+  }, [activeCourseId, activeTopic, loadConversation, loadLessonProgress]);
 
   // ── Smooth character-drain ───────────────────────────────────────────────────
   const startDrain = (): Promise<void> => new Promise(resolve => {
@@ -1939,6 +1957,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // The final teaching part and Logic Check 1 are separate assistant messages.
       // The client advances the state, then makes a distinct check-only model call.
       if (AI_V2 && lessonIntent === 'teach' && flowForCall && flowForCall.phase === 'teach' && flowForCall.part === flowForCall.parts) {
+        try {
         let checkFlow = continueLesson(flowForCall);
         setLessonFlow(checkFlow);
         await saveLessonProgress(activeCourseId, activeTopic, 'learn', checkFlow);
@@ -1959,6 +1978,10 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         setMessages(withCheck);
         await saveLessonProgress(activeCourseId, activeTopic, 'learn', checkFlow);
         await saveConv(activeCourseId, activeTopic, 'learn', withCheck);
+        } catch (checkError) {
+          console.warn('[ai-v2] first Logic Check generation failed:', (checkError as Error).message);
+          setError('The teaching part was saved, but the first Logic Check could not be generated. Try the check button again.');
+        }
       }
       if (AI_V2) rememberOlder(chatKey, final).catch(() => {});
       const tok = await getToken();
@@ -2102,7 +2125,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
 
   // ── Derived ──────────────────────────────────────────────────────────────────
   const visibleMessages  = messages.filter(m => !m.isSummary && !m.isInternal);
-  const condensedCount   = messages.length - visibleMessages.length;
+  const condensedCount   = messages.filter(m => m.isSummary).length;
   const activeCourse     = courses.find(c => c.id === activeCourseId);
   const flatExamQs       = examSecs.flatMap((sec, si) =>
     sec.questions.map((q, qi) => ({ ...q, si, qi, secName: sec.name }))
