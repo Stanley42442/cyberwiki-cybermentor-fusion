@@ -26,6 +26,8 @@ describe('lesson flow', () => {
     expect(shouldStartChecksAfterTeachingReply(finalPart, 'question')).toBe(true);
     expect(shouldStartChecksAfterTeachingReply({ ...finalPart, part: 1 }, 'question')).toBe(false);
     expect(shouldStartChecksAfterTeachingReply(finalPart, 'teach')).toBe(true);
+    expect(continueLesson(finalPart).phase).toBe('check');
+    expect(continueLesson(finalPart).check).toBe(1);
   });
 
   it('uses three checks by default and advances one at a time', () => {
