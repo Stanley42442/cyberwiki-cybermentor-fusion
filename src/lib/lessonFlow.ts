@@ -80,7 +80,8 @@ export function stripNextBlockLeak(text: string, blockDone: boolean): string {
   if (!blockDone) return text;
   const transition = /(?:^|\n)\s*(?:we(?:'ll| will) now|let'?s|now we can)\s+(?:move|go|proceed) to (?:the )?next block\b|(?:^|\n)\s*(?:next block(?: is|:)|ready for the next block|moving on to the next block)\b/i.exec(text);
   const check = /(?:^|\n)\s*(?:#{1,6}\s*)?(?:\*\*|__)?Logic\s*Check(?:\*\*|__)?\s*:/i.exec(text);
-  const cut = [transition?.index, check?.index].filter((value): value is number => value !== undefined);
+  const teachingHeading = /(?:^|\n)\s*#{1,3}\s+/.exec(text);
+  const cut = [transition?.index, check?.index, teachingHeading?.index].filter((value): value is number => value !== undefined);
   return cut.length ? text.slice(0, Math.min(...cut)).trim() : text.trim();
 }
 
