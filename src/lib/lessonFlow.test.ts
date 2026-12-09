@@ -47,6 +47,20 @@ describe('lesson flow', () => {
     expect(state.previousQuestions).toHaveLength(1);
   });
 
+  it('persists the planned part titles and current unanswered check', () => {
+    let state = createLessonFlow(2, LOGIC_CHECKS_PER_BLOCK, ['Mechanical counting', 'Gear transmission'], 'Early Mechanical Calculation');
+    state = continueLesson(state);
+    state = continueLesson(state);
+    state = setCheckQuestion(state, 'How does a gear ratio change the output?');
+    const restored = restoreLessonFlow(JSON.parse(JSON.stringify(state)));
+    expect(restored).toMatchObject({
+      phase: 'check', part: 2, check: 1,
+      blockName: 'Early Mechanical Calculation',
+      partTitles: ['Mechanical counting', 'Gear transmission'],
+      currentQuestion: 'How does a gear ratio change the output?',
+    });
+  });
+
   it('restores valid saved state and rejects invalid state', () => {
     const state = continueLesson(createLessonFlow(2));
     expect(restoreLessonFlow(JSON.parse(JSON.stringify(state)))).toEqual(state);
