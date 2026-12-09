@@ -27,7 +27,8 @@ import UsageLimitModal from '@/components/UsageLimitModal';
 import { useLearnerProfile } from '@/lib/learner-profile';
 import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
-import { TUTOR_V2_URL, fetchCardContext } from '@/lib/tutorV2';
+import { TUTOR_V2_URL, fetchCardContext, fetchLessonPartTitles } from '@/lib/tutorV2';
+import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, resolveCheck, restoreLessonFlow, setCheckQuestion, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -147,7 +148,7 @@ const SUMMARY_TRIGGER = 20;
 type Mode = 'learn' | 'quiz' | 'exam' | 'lab' | 'scenario';
 type QuizPhase  = 'idle' | 'loading' | 'form' | 'grading' | 'done';
 type ExamPhase  = 'idle' | 'loading' | 'form' | 'grading' | 'done';
-interface Msg       { role: 'user' | 'assistant'; content: string; isSummary?: boolean }
+interface Msg       { role: 'user' | 'assistant'; content: string; isSummary?: boolean; isLogicCheck?: boolean }
 
 // ── Block gate parser ─────────────────────────────────────────────────────────
 // The AI appends a hidden HTML comment marker when it finishes a block.
@@ -1028,6 +1029,32 @@ RULES — no exceptions:
 - Keep explanations concise and specific to the student's actual answer.${refSection}`;
 }
 
+function extractTopicBlocks(content: string): string[] {
+  const found: string[] = [];
+  const pattern = /^\\s*[-*]\\s+\\*\\*(.+?)\\*\\*\\s*[—–-]/gm;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(content))) found.push(match[1].trim());
+  return found;
+}
+
+function lessonQuestionFromReply(raw: string): string {
+  return stripAIThinking(raw).replace(/<!--VERDICT:(?:correct|incorrect|partial)-->\\s*/gi, '')
+    .replace(/^\\s*(?:#{1,6}\\s*)?(?:🔍\\s*)?(?:\\*\\*)?Logic\\s*Check(?:\\*\\*)?\\s*:?\\s*/i, '').trim();
+}
+
+function lessonVerdict(raw: string): boolean {
+  const marker = raw.match(/<!--VERDICT:(correct|incorrect|partial)-->/i)?.[1]?.toLowerCase();
+  if (marker) return marker === 'correct';
+  return /^\\s*Correct\\.\\s/im.test(raw) && !/^\\s*Partially correct/im.test(raw);
+}
+
+function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'question' | 'check' | 'evaluate'): string {
+  const previous = flow.previousQuestions.length ? flow.previousQuestions.map((q, i) => (i + 1) + '. ' + q).join('\\n') : '(none yet)';
+  if (intent === 'teach') return 'AI V2 CLIENT-DRIVEN LESSON FLOW — authoritative state:\nBlock: "' + flow.blockName + '". Teach part ' + flow.part + ' of ' + flow.parts + ': "' + (flow.partTitles[flow.part - 1] ?? ('Part ' + flow.part)) + '". Write 150–300 words, covering only this one idea, with at most one worked example. Do not ask a Logic Check, do not start another part, and do not emit BLOCK_COMPLETE or ALL_BLOCKS_COMPLETE markers.';
+  if (intent === 'question') return 'AI V2 CLIENT-DRIVEN LESSON FLOW — the student asked a question about part ' + flow.part + ' of ' + flow.parts + ' of "' + flow.blockName + '". Answer that exact question directly and completely. Do not restart the lesson, advance the part, teach unrelated material, ask a Logic Check, or emit completion markers. End with: "Did that make sense? Continue, or ask me anything about this part."';
+  if (intent === 'check') return 'AI V2 CLIENT-DRIVEN LESSON FLOW — ask Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '". Ask exactly ONE new scenario-based question testing a different idea from earlier checks. Previously asked questions (never repeat or paraphrase these):\n' + previous + '\nDo not teach new material or evaluate an answer. Start the reply with "Logic Check:" and stop after the question. Do not emit completion markers.';
+  return 'AI V2 CLIENT-DRIVEN LESSON FLOW — evaluate the student answer to Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '". First line must be the verdict, then specific feedback. Include exactly one hidden verdict marker: <!--VERDICT:correct--> when fully correct, <!--VERDICT:partial--> when partially correct, or <!--VERDICT:incorrect--> when incorrect. If incorrect/partial on the first attempt, give one targeted hint and repeat the SAME check once; do not ask a new check. If incorrect/partial on the second attempt, show the model answer and stop. If correct, explain briefly and stop. Do not teach new material, ask another fresh check, or emit completion markers.';
+}
 // ─── Component ────────────────────────────────────────────────────────────────
 export default function CourseTutorPage() {
   const { id: urlCourseId } = useParams<{ id: string }>();
@@ -1074,6 +1101,7 @@ export default function CourseTutorPage() {
 
   // Chat
   const [messages,    setMessages]    = useState<Msg[]>([]);
+  const [lessonFlow, setLessonFlow] = useState<LessonFlowState | null>(null);
   const [streamingContent, setStreamingContent] = useState<string | null>(null);
   const [memoryCtx, setMemoryCtx] = useState('');  // v2: this student's weak/strong concepts
   const [askMode, setAskMode] = useState(false);   // v2: look the question up in the bubble map
@@ -1370,6 +1398,24 @@ export default function CourseTutorPage() {
   const modeKey = (cid: string, slug: string, m: Mode) =>
     `course-${cid}-${slug}:course-${m}${threadRef.current ? `::${threadRef.current}` : ''}`;
   const legacyKey = (cid: string, slug: string) => `course-${cid}-${slug}`;  // backward compat
+  const lessonSessionKey = (cid: string, slug: string, m: Mode) => `lesson-flow:${modeKey(cid, slug, m)}`;
+  const loadLessonProgress = useCallback(async (cid: string, topic: CourseTopic, m: Mode) => {
+    if (!AI_V2 || !user) { setLessonFlow(null); return; }
+    const key = lessonSessionKey(cid, topic.slug, m);
+    const { data, error } = await supabase.from('session_states').select('state').eq('user_id', user.id).eq('session_key', key).maybeSingle();
+    if (error) { console.warn('[ai-v2] lesson progress load failed:', error.message); setLessonFlow(null); return; }
+    setLessonFlow(restoreLessonFlow(data?.state));
+  }, [user]);
+  const saveLessonProgress = useCallback(async (cid: string, topic: CourseTopic, m: Mode, flow: LessonFlowState | null) => {
+    if (!AI_V2 || !user) return;
+    const key = lessonSessionKey(cid, topic.slug, m);
+    if (!flow) { await supabase.from('session_states').delete().eq('user_id', user.id).eq('session_key', key); return; }
+    const { error } = await supabase.from('session_states').upsert(
+      { user_id: user.id, session_key: key, state: flow as unknown as import('@/integrations/supabase/types').Json, updated_at: new Date().toISOString() },
+      { onConflict: 'user_id,session_key' }
+    );
+    if (error) throw error;
+  }, [user]);
 
   const loadTopics = useCallback(async (cid: string) => {
     if (topicsByCourse[cid] !== undefined || topicsLoading[cid]) return;
@@ -1503,11 +1549,13 @@ export default function CourseTutorPage() {
     const course = courses.find(c => c.id === activeCourseId);
     // Use RAG-retrieved chunks if available, else fall back to truncated raw note
     const noteCtx = ragContext || studyNote.slice(0, 4000);
-    return buildPrompt(
+    const prompt = buildPrompt(
       course?.code ?? '', course?.title ?? '',
       activeTopic?.name ?? '', activeTopic?.description ?? '',
       noteCtx, profileContext + (m === 'learn' ? memoryCtx : ''), m,
     );
+    if (AI_V2 && m === 'learn') return prompt + '\n\nAI V2 OVERRIDE: The client controls lesson parts, checks, retries, and block completion. Ignore earlier instructions to ask a Logic Check after every concept, complete concepts with model-generated checks, emit BLOCK_COMPLETE/ALL_BLOCKS_COMPLETE markers, or move to another block. Never combine teaching with a new check. Follow only the explicit AI V2 state instruction appended to each request. Preserve safety, accuracy, [RESPONSE_START], and callout formatting rules.';
+    return prompt;
   }, [courses, activeCourseId, activeTopic, ragContext, studyNote, profileContext, memoryCtx, mode]);
 
   useEffect(() => {
@@ -1543,6 +1591,7 @@ export default function CourseTutorPage() {
     // Reset all mode UIs
     setMode('learn');
     setMessages([]);
+    setLessonFlow(null);
     setRagContext(''); // clear cached RAG so next session fetches fresh
     setAwaitingConfirmation(false); setNextBlockName(null);
     // Pre-fetch RAG context now so it's ready before the user clicks Start
@@ -1559,10 +1608,10 @@ export default function CourseTutorPage() {
     } else if (saved.length) {
       setMessages(saved);
       setStarted(true);
-      // Restore the "Ready for X" button if it was pending before the page closed
-      restoreBlockGate(cid, topic.id);
+      if (!AI_V2) restoreBlockGate(cid, topic.id);
     }
-  }, [user, navigate, urlCourseId, loadConversation, restoreBlockGate]);
+    await loadLessonProgress(cid, topic, 'learn');
+  }, [user, navigate, urlCourseId, loadConversation, restoreBlockGate, loadLessonProgress]);
 
   // ── Switch mode ──────────────────────────────────────────────────────────────
   const switchMode = useCallback(async (m: Mode) => {
@@ -1654,7 +1703,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         course?.code ?? '', course?.title ?? '',
         activeTopic.name, activeTopic.description ?? '',
         ctx, profileContext, mode,
-      );
+      ) + (AI_V2 && mode === 'learn' ? '\n\nAI V2 OVERRIDE: This is topic orientation only. Do not emit BLOCK_COMPLETE or ALL_BLOCKS_COMPLETE markers. Present the requested block list; the client will extract the first block and control progression.' : '');
       // callAI (non-streaming) — full 4-tier chat fallback chain (gemma → flash-lite →
       // groq-120b → groq-instant). This is real teaching content, not a background
       // enrichment job — it must NOT use task:'system', which is a lean 2-attempt
@@ -1689,11 +1738,13 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         reply = await callAI(sessionPrompt, [{ role: 'user', content: intro }], setAiUsage, 'chat');
       }
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
-      const msgs: Msg[] = [{ role: 'assistant', content: stripAIThinking(gate.reply) || gate.reply.trim() }];
+      const cleanIntro = stripAIThinking(gate.reply) || gate.reply.trim();
+      const firstClientBlock = AI_V2 && mode === 'learn' ? extractTopicBlocks(cleanIntro)[0] ?? null : null;
+      const msgs: Msg[] = [{ role: 'assistant', content: cleanIntro }];
       setMessages(msgs);
-      setAwaitingConfirmation(gate.awaitingConfirmation);
-      setNextBlockName(gate.nextBlock);
-      saveBlockGate(activeCourseId, activeTopic.id, gate.awaitingConfirmation, gate.nextBlock);
+      setAwaitingConfirmation(AI_V2 && mode === 'learn' ? !!firstClientBlock : gate.awaitingConfirmation);
+      setNextBlockName(AI_V2 && mode === 'learn' ? firstClientBlock : gate.nextBlock);
+      if (!AI_V2) saveBlockGate(activeCourseId, activeTopic.id, gate.awaitingConfirmation, gate.nextBlock);
       await saveConv(activeCourseId, activeTopic, mode, msgs);
     } catch (e) { setError((e as Error).message); }
     setLoading(false);
