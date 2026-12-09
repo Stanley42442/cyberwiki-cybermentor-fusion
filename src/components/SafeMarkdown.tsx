@@ -675,10 +675,11 @@ const mdComponents: Components = {
 };
 
 // ── Export ────────────────────────────────────────────────────────────────────
-interface Props { content: string; className?: string }
+interface Props { content: string; className?: string; forceCalloutType?: string }
 
-export default function SafeMarkdown({ content, className = '' }: Props) {
+export default function SafeMarkdown({ content, className = '', forceCalloutType }: Props) {
   if (content.startsWith('[SESSION SUMMARY')) return null;
+  if (forceCalloutType) return <div className={`prose-sm max-w-none ${className}`}><CalloutCard type={forceCalloutType} body={content} /></div>;
 
   const segments = segmentContent(content);
 
