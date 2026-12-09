@@ -1865,7 +1865,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           const cardContext = await fetchLessonBlockContext(activeCourseId, activeTopic.name, readyMatch);
           const fallbackIdeas = cardContext?.keyPoints ?? [];
           const planRaw = await callJsonV2(
-            'Plan a concise lesson using the supplied card. Return ONLY JSON in this shape: {"parts":[{"title":"...","ideas":["..."]}]}. Choose 1 part for 1–2 distinct ideas, 2 parts for 3–4 ideas, and 3 parts only for 5+ distinct ideas. Never exceed 3. Group related ideas without overlap; every idea must appear in exactly one part.',
+            'Plan a concise lesson using the supplied card. Return ONLY JSON in this shape: {"parts":[{"title":"...","ideas":["..."]}]}. Choose 1 part for 1–2 distinct ideas, 2 parts for 3–4 ideas, and 3 parts only for 5+ distinct ideas or a multi-step mechanism that genuinely needs separate worked examples. Never exceed 3. Group related ideas without overlap; every idea must appear in exactly one part.',
             [{
               role: 'user',
               content: [
