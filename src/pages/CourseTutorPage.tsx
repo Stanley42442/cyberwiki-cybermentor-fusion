@@ -1870,7 +1870,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       let callouts = '';
       let teachingSoFar = '';
       const extras: V2Extras | undefined = !AI_V2 ? undefined : {
-        v2: { courseId: activeCourseId, mode: askMode ? 'ask' : 'teach' },
+        v2: { courseId: activeCourseId, mode: lessonIntent === 'question' ? 'ask' : lessonIntent ? 'teach' : askMode ? 'ask' : 'teach' },
         followup: isTeachingBlock && teachingBlockName
           ? buildBlocksPrompt(teachingBlockName, '{{TEACHING}}', activeTopic.name, courseCode)
           : undefined,
@@ -1885,7 +1885,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           setStreamingContent(insertCallouts(teachingSoFar, callouts));
         },
       };
-      const flowInstruction = flowForCall && lessonIntent ? '\\n\\n' + buildLessonInstruction(flowForCall, lessonIntent) : '';
+      const flowInstruction = flowForCall && lessonIntent ? '\n\n' + buildLessonInstruction(flowForCall, lessonIntent) : '';
       const reply = await callAIStream(getPrompt(mode) + earlier + flowInstruction, AI_V2 ? recentWindow(condensed) : condensed, (partial) => {
         if (partial === '') {
           // Reset signal from server — model failed after already streaming content.
@@ -1983,12 +1983,14 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         let checkFlow = continueLesson(flowForCall);
         setLessonFlow(checkFlow);
         await saveLessonProgress(activeCourseId, activeTopic, 'learn', checkFlow);
-        const checkSystem = getPrompt('learn') + earlier + '\\n\\n' + buildLessonInstruction(checkFlow, 'check');
-        let checkReply = await callAIStream(checkSystem, recentWindow(final), () => {}, setAiUsage, 'chat');
+        const checkSystem = getPrompt('learn') + earlier + '\n\n' + buildLessonInstruction(checkFlow, 'check');
+        const checkHistory = [...recentWindow(final), { role: 'user' as const, content: 'Ask the next Logic Check now.', isInternal: true }];
+        const checkExtras: V2Extras = { v2: { courseId: activeCourseId, mode: 'teach' } };
+        let checkReply = await callAIStream(checkSystem, checkHistory, () => {}, setAiUsage, 'chat', undefined, 1, checkExtras);
         let checkQuestion = lessonQuestionFromReply(checkReply);
         let recorded = setCheckQuestion(checkFlow, checkQuestion);
         if (recorded === checkFlow) {
-          checkReply = await callAIStream(checkSystem + '\\nThe previous draft duplicated an earlier check. Generate a genuinely different question.', recentWindow(final), () => {}, setAiUsage, 'chat');
+          checkReply = await callAIStream(checkSystem + '\nThe previous draft duplicated an earlier check. Generate a genuinely different question.', checkHistory, () => {}, setAiUsage, 'chat', undefined, 1, checkExtras);
           checkQuestion = lessonQuestionFromReply(checkReply);
           recorded = setCheckQuestion(checkFlow, checkQuestion);
         }
