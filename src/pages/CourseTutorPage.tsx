@@ -1031,30 +1031,52 @@ RULES — no exceptions:
 
 function extractTopicBlocks(content: string): string[] {
   const found: string[] = [];
-  const pattern = /^\\s*[-*]\\s+\\*\\*(.+?)\\*\\*\\s*[—–-]/gm;
+  const pattern = /^\s*[-*]\s+\*\*(.+?)\*\*\s*[—–-]/gm;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(content))) found.push(match[1].trim());
   return found;
 }
 
 function lessonQuestionFromReply(raw: string): string {
-  return stripAIThinking(raw).replace(/<!--VERDICT:(?:correct|incorrect|partial)-->\\s*/gi, '')
-    .replace(/^\\s*(?:#{1,6}\\s*)?(?:🔍\\s*)?(?:\\*\\*)?Logic\\s*Check(?:\\*\\*)?\\s*:?\\s*/i, '').trim();
+  return stripAIThinking(raw).replace(/<!--VERDICT:(?:correct|incorrect|partial)-->\s*/gi, '')
+    .replace(/^\s*(?:#{1,6}\s*)?(?:🔍\s*)?(?:\*\*)?Logic\s*Check(?:\*\*)?\s*:?\s*/i, '').trim();
 }
 
 function lessonVerdict(raw: string): boolean {
   const marker = raw.match(/<!--VERDICT:(correct|incorrect|partial)-->/i)?.[1]?.toLowerCase();
   if (marker) return marker === 'correct';
-  return /^\\s*Correct\\.\\s/im.test(raw) && !/^\\s*Partially correct/im.test(raw);
+  return /^\s*Correct\.\s/im.test(raw) && !/^\s*Partially correct/im.test(raw);
 }
 
 function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'question' | 'check' | 'evaluate'): string {
-  const previous = flow.previousQuestions.length ? flow.previousQuestions.map((q, i) => (i + 1) + '. ' + q).join('\\n') : '(none yet)';
-  if (intent === 'teach') return 'AI V2 CLIENT-DRIVEN LESSON FLOW — authoritative state:\nBlock: "' + flow.blockName + '". Teach part ' + flow.part + ' of ' + flow.parts + ': "' + (flow.partTitles[flow.part - 1] ?? ('Part ' + flow.part)) + '". Write 150–300 words, covering only this one idea, with at most one worked example. Do not ask a Logic Check, do not start another part, and do not emit BLOCK_COMPLETE or ALL_BLOCKS_COMPLETE markers.' + (flow.part < flow.parts ? ' End with: Did that make sense? Continue, or ask me anything about this part.' : ' Finish the teaching part without asking a question or starting a Logic Check.');
-  if (intent === 'question') return 'AI V2 CLIENT-DRIVEN LESSON FLOW — the student asked a question about part ' + flow.part + ' of ' + flow.parts + ' of "' + flow.blockName + '". Answer that exact question directly and completely. Do not restart the lesson, advance the part, teach unrelated material, ask a Logic Check, or emit completion markers. End with: "Did that make sense? Continue, or ask me anything about this part."';
-  if (intent === 'check') return 'AI V2 CLIENT-DRIVEN LESSON FLOW — ask Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '". Ask exactly ONE new scenario-based question testing a different idea from earlier checks. Previously asked questions (never repeat or paraphrase these):\n' + previous + '\nDo not teach new material or evaluate an answer. Start the reply with "Logic Check:" and stop after the question. Do not emit completion markers.';
-  return 'AI V2 CLIENT-DRIVEN LESSON FLOW — evaluate the student answer to Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '". First line must be the verdict, then specific feedback. Include exactly one hidden verdict marker: <!--VERDICT:correct--> when fully correct, <!--VERDICT:partial--> when partially correct, or <!--VERDICT:incorrect--> when incorrect. If incorrect/partial on the first attempt, give one targeted hint and repeat the SAME check once; do not ask a new check. If incorrect/partial on the second attempt, show the model answer and stop. If correct, explain briefly and stop. Do not teach new material, ask another fresh check, or emit completion markers.';
+  const previous = flow.previousQuestions.length ? flow.previousQuestions.map((q, i) => (i + 1) + '. ' + q).join('\n') : '(none yet)';
+  if (intent === 'teach') return [
+    'AI V2 CLIENT-DRIVEN LESSON FLOW — authoritative state.',
+    'Block: "' + flow.blockName + '". Teach part ' + flow.part + ' of ' + flow.parts + ': "' + (flow.partTitles[flow.part - 1] ?? ('Part ' + flow.part)) + '".',
+    'Write 150–300 words, covering only this one idea, with at most one worked example.',
+    'Do not ask a Logic Check, start another part, or emit BLOCK_COMPLETE/ALL_BLOCKS_COMPLETE markers.',
+    flow.part < flow.parts ? 'End with: Did that make sense? Continue, or ask me anything about this part.' : 'Finish the teaching part without asking a question or starting a Logic Check.'
+  ].join('\n');
+  if (intent === 'question') return [
+    'AI V2 CLIENT-DRIVEN LESSON FLOW — the student asked a question about part ' + flow.part + ' of ' + flow.parts + ' of "' + flow.blockName + '".',
+    'Answer that exact question directly and completely. Do not restart the lesson, advance the part, teach unrelated material, ask a Logic Check, or emit completion markers.',
+    'End with: Did that make sense? Continue, or ask me anything about this part.'
+  ].join('\n');
+  if (intent === 'check') return [
+    'AI V2 CLIENT-DRIVEN LESSON FLOW — ask Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '".',
+    'Ask exactly ONE new scenario-based question testing a different idea from earlier checks. Never repeat or paraphrase these earlier questions:',
+    previous,
+    'Do not teach new material or evaluate an answer. Start with "Logic Check:" and stop after the question. Do not emit completion markers.'
+  ].join('\n');
+  return [
+    'AI V2 CLIENT-DRIVEN LESSON FLOW — evaluate the student answer to Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '".',
+    'First line must be the verdict, then specific feedback. Include exactly one hidden marker: <!--VERDICT:correct-->, <!--VERDICT:partial-->, or <!--VERDICT:incorrect--> according to the verdict.',
+    'If incorrect/partial on the first attempt, give one targeted hint and repeat the SAME check once; do not ask a new check.',
+    'If incorrect/partial on the second attempt, show the model answer and stop. If correct, explain briefly and stop.',
+    'Do not teach new material, ask another fresh check, or emit completion markers.'
+  ].join('\n');
 }
+
 // ─── Component ────────────────────────────────────────────────────────────────
 export default function CourseTutorPage() {
   const { id: urlCourseId } = useParams<{ id: string }>();
@@ -1782,7 +1804,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     if (!isRetry) { setInput(''); if (taRef.current) taRef.current.style.height = 'auto'; }
     setError(null);
     // AI V2 uses explicit client controls; legacy messages remain untouched when the flag is off.
-    const readyMatch = mode === 'learn' && /^Ready for /i.test(text) ? text.replace(/^Ready for\\s+/i, '').trim() : '';
+    const readyMatch = mode === 'learn' && /^Ready for /i.test(text) ? text.replace(/^Ready for\s+/i, '').trim() : '';
     const isLessonContinue = text === '[LESSON_CONTINUE]';
     const isLessonNextCheck = text === '[LESSON_NEXT_CHECK]';
     const isLessonControl = isLessonContinue || isLessonNextCheck;
