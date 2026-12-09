@@ -38,6 +38,26 @@ export async function fetchCardContext(courseId: string, topicName: string): Pro
   return parts.join('\n\n').slice(0, 24000);
 }
 
+
+/** Returns the selected block's 2–3 planned parts from its lesson-card key points. */
+export async function fetchLessonPartTitles(courseId: string, topicName: string, blockName: string): Promise<string[] | null> {
+  const { data: topic } = await supabase.from('course_topics')
+    .select('id').eq('course_id', courseId).eq('name', topicName).maybeSingle();
+  if (!topic?.id) return null;
+
+  const { data, error } = await supabase.from('lesson_cards')
+    .select('title, key_points, level, position')
+    .eq('topic_id', topic.id).order('position', { ascending: true });
+  if (error || !data?.length) return null;
+
+  const normalize = (value: string) => value.trim().toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ');
+  const wanted = normalize(blockName);
+  const card = data.find(row => normalize(row.title) === wanted)
+    ?? data.find(row => normalize(row.title).includes(wanted) || wanted.includes(normalize(row.title)));
+  const points = (card?.key_points ?? []).filter((point): point is string => typeof point === 'string' && !!point.trim());
+  return points.length >= 2 && points.length <= 3 ? points.map(point => point.trim()) : null;
+}
+
 /** Non-streaming JSON generation (quiz / exam / marking). The server charges only for valid JSON. */
 export async function callJsonV2(
   system: string,
