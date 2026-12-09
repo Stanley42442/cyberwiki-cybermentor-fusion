@@ -230,8 +230,9 @@ type PatternEntry = { pattern: RegExp; type: string };
 
 const CALLOUT_PATTERNS: PatternEntry[] = [
   // ── Course tutor ─────────────────────────────────────────────────────────
-  // Accept headings, bold labels, optional emoji, and an optional colon.
-  { pattern: /^(?:#{1,6}\s*)?(?:🔍\s*)?(?:\*\*|__)?Logic\s*Check\s*:?(?:\*\*|__)?\s*/i, type: 'logic-check' },
+  // Accept headings, bold labels and an emoji. A colon is optional only when the label ends its line,
+  // so a sentence that merely starts with "Logic checks..." is not styled as a callout.
+  { pattern: /^(?:#{1,6}\s*)?(?:🔍\s*)?(?:\*\*|__)?Logic\s*Check(?:\s*:|(?=(?:\*\*|__)?[ \t]*(?:\r?\n|$)))(?:\*\*|__)?\s*/i, type: 'logic-check' },
   { pattern: /^⚠️?\s*Common\s*Mistake\s*:/i,                                                      type: 'common-mistake'         },
   { pattern: /^Common\s*Mistake\s*:/i,                                                            type: 'common-mistake'         },
   { pattern: /^📝\s*Exam\s*Tip\s*:/i,                                                             type: 'exam-tip'               },

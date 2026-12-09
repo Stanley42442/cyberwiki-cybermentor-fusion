@@ -52,6 +52,27 @@ Never commit `.envrc` or tokens.
 ## Definition of done
 Done means all of these: tests pass (`npx vitest run`), the build passes with `VITE_AI_V2` on and off, no new type errors, the work is committed and pushed to the branch, and "Report back" below is filled in.
 
+## 4b. Review of round 1 (Claude, 2026-12-09)
+Accepted: `src/lib/lessonFlow.ts` and its tests; the colour pattern (Claude tightened it so only a label ending its line or followed by a colon matches).
+Not done from section 3 (everything that makes students see a change): nothing uses `lessonFlow.ts` yet. Do these as three tasks, in order, one push each. Fill in "Report back" after EACH task, listing exactly which spec items are done and which are not. Do not mark a task done if a listed item is missing.
+
+### Task A: connect the flow to the tutor (flag on only)
+1. In `CourseTutorPage.tsx`, keep a `LessonFlowState` per thread (persist it with the thread; restore with `restoreLessonFlow`).
+2. Parts: get the part count and titles from the block's lesson card `key_points` (2 or 3 parts), else one `json: true` call returning 2 or 3 part titles; cache them in the state.
+3. Build the per-call instruction from the state (teach part i of P / ask check k of N / evaluate) and append it to the prompt. Do not allow teaching and a new check in one reply.
+4. After a teaching part that is not the last: show a **Continue** button and the line "Did that make sense? Continue, or ask me anything about this part." A typed question is answered, then Continue is shown again.
+5. Wire `continueLesson`, `setCheckQuestion` (pass previous questions into the next check instruction so nothing repeats) and `resolveCheck` (decide correct/incorrect from the evaluation's verdict marker; add a hidden marker such as `<!--VERDICT:correct-->` to the evaluate instruction and strip it before display).
+6. Remove or neutralise the old prompt rules in `buildPrompt` that conflict (Logic Check after every concept, BLOCK_COMPLETE emitted by the model). The client now decides when a block is complete (phase `done`).
+7. Render every reply made in phase `check` inside the logic-check callout in the client.
+8. Header progress line, for example "Block 2 of 5 · check 1 of 3".
+9. Flag off must behave exactly as before.
+
+### Task B: one thread per subtopic with cross-thread memory
+Spec section 2, bullets "Memory per thread" and "Each subtopic starts a new chat thread". Reuse `chat_threads`, `chat_memory` and `src/lib/chatMemory.ts`. Add a helper that returns the capped "Earlier in this topic" text from sibling threads. Add tests for the cap and for excluding other topics.
+
+### Task C: topic recap thread, resume behaviour
+Spec section 2, bullets "Topic recap chat" and "Resume".
+
 ## 5. Report back (fill in when done)
 - What changed (files):
 - What you could not do:
