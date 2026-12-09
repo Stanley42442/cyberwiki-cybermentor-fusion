@@ -30,10 +30,10 @@ jobs:
         run: pnpm exec tsc --noEmit -p tsconfig.app.json
         continue-on-error: true
       - name: Build with AI V2 enabled
-        run: pnpm run build
+        run: pnpm exec vite build
         env:
           VITE_AI_V2: "true"
       - name: Build with AI V2 disabled
-        run: pnpm run build
+        run: pnpm exec vite build
         env:
           VITE_AI_V2: "false"
