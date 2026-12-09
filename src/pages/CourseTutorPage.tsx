@@ -28,7 +28,7 @@ import { useLearnerProfile } from '@/lib/learner-profile';
 import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchLessonPartTitles } from '@/lib/tutorV2';
-import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, resolveCheck, restoreLessonFlow, setCheckQuestion, type LessonFlowState } from '@/lib/lessonFlow';
+import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, resolveCheck, restoreLessonFlow, setCheckQuestion, shouldStartChecksAfterTeachingReply, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -2007,7 +2007,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // The final teaching part and Logic Check 1 are separate assistant messages.
       // The client advances the state, then makes a distinct check-only model call.
       const shouldAskNextCheck = AI_V2 && !!flowForCall && (
-        (lessonIntent === 'teach' && flowForCall.phase === 'teach' && flowForCall.part === flowForCall.parts) ||
+        ((lessonIntent === 'teach' || lessonIntent === 'question') &&
+          shouldStartChecksAfterTeachingReply(flowForCall, lessonIntent)) ||
         (lessonIntent === 'evaluate' && flowForCall.phase === 'check' && !flowForCall.currentQuestion)
       );
       if (shouldAskNextCheck && flowForCall) {
