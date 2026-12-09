@@ -1082,7 +1082,9 @@ function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'questi
   if (intent === 'question') return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — the student asked a question about part ' + flow.part + ' of ' + flow.parts + ' of "' + flow.blockName + '".',
     'Answer that exact question directly and completely. Do not restart the lesson, advance the part, teach unrelated material, ask a Logic Check, or emit completion markers.',
-    'End with: Did that make sense? Continue, or ask me anything about this part.'
+    flow.part < flow.parts
+      ? 'End with: Did that make sense? Continue, or ask me anything about this part.'
+      : 'End after answering the clarification. Do not show a Continue prompt; the client will begin Logic Check 1 next.'
   ].join('\n');
   if (intent === 'check') return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — ask Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '".',
