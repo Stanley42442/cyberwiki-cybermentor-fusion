@@ -1863,7 +1863,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     // On retry, the user's message is already sitting in `messages` from the
     // failed attempt — re-appending it here was duplicating it in the
     // transcript every time "Try again" was clicked.
-    let updated: Msg[] = isRetry ? messages : [...messages, { role: 'user', content: text, ...(AI_V2 && isLessonControl ? { isInternal: true } : {}) }];
+    let updated: Msg[] = isRetry ? messages : [...messages, { role: 'user', content: text, ...(AI_V2 && (isLessonControl || !!readyMatch) ? { isInternal: true } : {}) }];
     if (!isRetry) setMessages(updated);
     setLoading(true);
     const controller = new AbortController();
@@ -1974,6 +1974,11 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           return;
         }
         const midx = partial.indexOf('[RESPONSE_START]');
+        if (lessonIntent === 'check') {
+          // The first-check request is not an answer evaluation; keep all model text hidden until sanitized.
+          streamRecvRef.current = '';
+          return;
+        }
         if (midx !== -1) {
           streamRecvRef.current = partial.slice(midx + 17).trimStart();
         }
