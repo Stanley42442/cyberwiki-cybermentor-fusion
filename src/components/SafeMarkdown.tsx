@@ -187,7 +187,12 @@ function renderInline(text: string): React.ReactNode {
 // ── CalloutCard ───────────────────────────────────────────────────────────────
 function CalloutCard({ type, body }: { type: string; body: string }) {
   const style = CALLOUT_STYLES[type] ?? CALLOUT_STYLES['professional-expression'];
-  const paragraphs = body.split(/\n\n+/).map(p => p.trim()).filter(Boolean);
+  // Some models collapse vocabulary bullets into one paragraph. Split inline
+  // "- **Term** — definition" entries so each term remains independently readable.
+  const normalizedBody = type === 'professional-vocabulary'
+    ? body.replace(/\s+-\s+(?=\*\*)/g, '\n- ')
+    : body;
+  const paragraphs = normalizedBody.split(/\n\n+/).map(p => p.trim()).filter(Boolean);
   return (
     <div className={`my-4 rounded-r-lg border-l-4 ${style.border} ${style.bg} px-4 py-3`}>
       <span className={`text-[10px] font-mono font-bold tracking-widest ${style.labelColor} block mb-2`}>
