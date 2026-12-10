@@ -388,7 +388,7 @@ Output EXACTLY these 5 callout sections in this exact order. NO preamble, NO [RE
 
 Professional Vocabulary:
 - **[term]** — [one-sentence definition]
-[list every key technical term introduced in the teaching content above — minimum 4 terms]
+[list every key technical term introduced in the teaching content above — minimum 4 terms. Each term MUST be its own bullet line in the exact "- **Term** — definition" format. Never combine multiple terms into one paragraph or one line.]
 
 Real-World Example:
 [2-3 sentences grounding ${blockName} in a specific Nigerian or African organisation — MTN, GTBank, CBN, EFCC, a Nigerian fintech or hospital. Be specific, not generic.]
