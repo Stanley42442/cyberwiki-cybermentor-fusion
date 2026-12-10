@@ -54,7 +54,7 @@ describe('lesson flow', () => {
 
 
   it('strips an unsolicited leading verdict before recording the first check', () => {
-    const raw = 'Correct. The abacus and gear-based calculators were indeed specialized.\\n\\nLogic Check:\\nHow did the abacus represent a carry?';
+    const raw = 'Correct. The abacus and gear-based calculators were indeed specialized.\n\nLogic Check:\nHow did the abacus represent a carry?';
     expect(stripLeadingVerdictBlock(raw)).toBe('How did the abacus represent a carry?');
   });
 
@@ -71,7 +71,7 @@ describe('lesson flow', () => {
   });
 
   it('removes a duplicated client-owned understanding prompt', () => {
-    const raw = 'Teaching content.\\n\\nDid that make sense? Continue, or ask me anything about this part.';
+    const raw = 'Teaching content.\n\nDid that make sense? Continue, or ask me anything about this part.';
     expect(stripUnderstandingPrompt(raw)).toBe('Teaching content.');
   });
 
@@ -80,7 +80,7 @@ describe('lesson flow', () => {
       { role: 'assistant', content: 'Earlier block teaching must be excluded.' },
       { role: 'user', content: 'Ready for Early Mechanical Calculation' },
       { role: 'assistant', content: 'The abacus uses beads to represent values.' },
-      { role: 'assistant', content: 'Logic Check:\\nWhat does a bead represent?', isLogicCheck: true },
+      { role: 'assistant', content: 'Logic Check:\nWhat does a bead represent?', isLogicCheck: true },
       { role: 'assistant', content: 'Correct. The bead represents a value.', verdict: 'correct' },
       { role: 'assistant', content: 'Gear-based calculators use linked gears.' },
     ], 'Early Mechanical Calculation');
