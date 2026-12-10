@@ -132,7 +132,7 @@ export function untaughtTerms(question: string, taughtText: string): string[] {
   // Judged one word at a time so a sentence like "Leibniz considered ..." is not read as a technical phrase.
   const sentences = question.split(/(?<=[.?!])\s+/);
   for (const sentence of sentences) {
-    const tokens = sentence.match(/[A-Za-z][A-Za-z'-]*/g) ?? [];
+    const tokens: string[] = sentence.match(/[A-Za-z][A-Za-z'-]*/g) ?? [];
     tokens.forEach((word, i) => {
       if (!/^[A-Z][a-z]/.test(word) || stop.has(word.toLocaleLowerCase())) return;
       const startsSentence = i === 0;
