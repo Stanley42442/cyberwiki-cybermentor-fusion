@@ -10,6 +10,10 @@ import {
   normalizeLessonPlan,
   splitCheckReply,
   stripNextBlockLeak,
+  stripLeadingVerdictBlock,
+  stripUnderstandingPrompt,
+  taughtMaterialForBlock,
+  untaughtTerms,
 } from './lessonFlow';
 
 describe('lesson flow', () => {
@@ -48,6 +52,44 @@ describe('lesson flow', () => {
     expect(stripNextBlockLeak(reply, false)).toBe(reply);
   });
 
+
+  it('strips an unsolicited leading verdict before recording the first check', () => {
+    const raw = 'Correct. The abacus and gear-based calculators were indeed specialized.\\n\\nLogic Check:\\nHow did the abacus represent a carry?';
+    expect(stripLeadingVerdictBlock(raw)).toBe('How did the abacus represent a carry?');
+  });
+
+  it('detects untaught technical terms from the second-session example', () => {
+    const taught = [
+      'The abacus uses beads to represent quantities and carry values between place columns.',
+      'Gear-based calculators transfer motion through gears to add and subtract numbers.',
+      'The carry mechanism moves one unit into the next place when a column reaches its base.',
+    ].join(' ');
+    expect(untaughtTerms(
+      'How do the Leibniz wheel, stepped drum, and accumulator wheels store values?',
+      taught,
+    )).toEqual(expect.arrayContaining(['Leibniz wheel', 'stepped drum', 'accumulator wheels']));
+  });
+
+  it('removes a duplicated client-owned understanding prompt', () => {
+    const raw = 'Teaching content.\\n\\nDid that make sense? Continue, or ask me anything about this part.';
+    expect(stripUnderstandingPrompt(raw)).toBe('Teaching content.');
+  });
+
+  it('collects only teaching material from the active block', () => {
+    const material = taughtMaterialForBlock([
+      { role: 'assistant', content: 'Earlier block teaching must be excluded.' },
+      { role: 'user', content: 'Ready for Early Mechanical Calculation' },
+      { role: 'assistant', content: 'The abacus uses beads to represent values.' },
+      { role: 'assistant', content: 'Logic Check:\\nWhat does a bead represent?', isLogicCheck: true },
+      { role: 'assistant', content: 'Correct. The bead represents a value.', verdict: 'correct' },
+      { role: 'assistant', content: 'Gear-based calculators use linked gears.' },
+    ], 'Early Mechanical Calculation');
+    expect(material).toContain('The abacus uses beads');
+    expect(material).toContain('Gear-based calculators');
+    expect(material).not.toContain('Earlier block');
+    expect(material).not.toContain('Logic Check');
+    expect(material).not.toContain('Correct.');
+  });
 
   it('teaches all parts before opening the first check', () => {
     let state = createLessonFlow(3);
