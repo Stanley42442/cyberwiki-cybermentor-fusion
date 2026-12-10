@@ -61,6 +61,77 @@ export function normalizeLessonPlan(
   }));
 }
 
+/**
+ * Removes an unsolicited verdict/feedback paragraph from a check-generation reply.
+ * A check request has no student answer to evaluate; only the question is displayable.
+ */
+export function stripLeadingVerdictBlock(raw: string): string {
+  let text = raw.replace(/\\[RESPONSE_START\\]/g, '')
+    .replace(/<!--VERDICT:(?:correct|incorrect|partial)-->\\s*/gi, '').trim();
+  const verdict = /^\\s*(?:#{1,6}\\s*)?(?:\\*\\*|__)?(?:Correct[.!]?|Incorrect[.!]?|Partially\\s+correct(?:\\s*[—–-][^\\n]*)?|Not\\s+quite\\s+(?:right|correct)\\.?)[^\\n]*(?:\\r?\\n\\s*\\r?\\n|\\r?\\n(?=\\s*(?:#{1,6}\\s*)?(?:\\*\\*|__)?Logic\\s*Check))/i;
+  const match = verdict.exec(text);
+  if (match) text = text.slice(match[0].length).trimStart();
+  return text.replace(/^\\s*(?:#{1,6}\\s*)?(?:\\*\\*|__)?Logic\\s*Check(?:\\*\\*|__)?\\s*:?\\s*/i, '').trim();
+}
+
+/** Removes a model-authored understanding prompt; the client appends it once after callouts. */
+export function stripUnderstandingPrompt(raw: string): string {
+  return raw
+    .replace(/^[ \\t]*(?:>\\s*)?Did that make sense\\? Continue, or ask me anything about this part\\.?[ \\t]*$/gim, '')
+    .replace(/\\n{3,}/g, '\\n\\n')
+    .trim();
+}
+
+/** Collects only teaching replies from the active block, excluding checks and evaluations. */
+export function taughtMaterialForBlock(
+  messages: Array<{ role: string; content: string; isLogicCheck?: boolean; verdict?: string; isSummary?: boolean; isInternal?: boolean }>,
+  blockName: string,
+  maxChars = 2500,
+): string {
+  const normalized = (value: string) => value.toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
+  const target = normalized(blockName);
+  let start = -1;
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    if (message.role === 'user' && /^Ready for\\s+/i.test(message.content) &&
+        normalized(message.content.replace(/^Ready for\\s+/i, '')) === target) start = i + 1;
+  }
+  const teaching = messages.slice(start >= 0 ? start : 0)
+    .filter(message => message.role === 'assistant' && !message.isLogicCheck && !message.verdict && !message.isSummary && !message.isInternal)
+    .map(message => stripUnderstandingPrompt(message.content))
+    .filter(Boolean)
+    .join('\\n\\n');
+  return teaching.length > maxChars ? teaching.slice(-maxChars) : teaching;
+}
+
+/**
+ * Finds proper names and multi-word technical phrases in a question that are absent
+ * from the material actually taught in this block.
+ */
+export function untaughtTerms(question: string, taughtText: string): string[] {
+  const candidates = new Set<string>();
+  const stop = new Set([
+    'a','an','and','are','as','at','be','by','can','could','did','do','does','for','from','had','has','have',
+    'how','if','in','into','is','it','its','may','might','of','on','or','should','that','the','their','them',
+    'then','there','these','this','those','to','was','were','what','when','where','which','who','why','will',
+    'with','would','you','your','logic','check','explain','describe','compare','using','used','use',
+  ]);
+  const technicalHeads = /\\b([a-z][a-z-]+)\\s+(wheels?|drums?|gears?|engines?|calculators?|accumulators?|counters?|registers?|mechanisms?|pulleys?|levers?|shafts?|cranks?|escapements?|circuits?|protocols?|algorithms?|architectures?)\\b/gi;
+  let match: RegExpExecArray | null;
+  while ((match = technicalHeads.exec(question)) !== null) candidates.add(match[0].trim());
+  const properPhrase = /\\b([A-Z][a-z]+(?:['’][A-Z]?[a-z]+)?(?:\\s+[a-z][a-z-]+){1,2})\\b/g;
+  while ((match = properPhrase.exec(question)) !== null) {
+    const phrase = match[1].trim();
+    const first = phrase.split(/\\s+/)[0].toLocaleLowerCase();
+    if (!stop.has(first)) candidates.add(phrase);
+  }
+  const taught = taughtText.toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').replace(/\\s+/g, ' ').trim();
+  return [...candidates].filter(term => {
+    const normalized = term.toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').replace(/\\s+/g, ' ').trim();
+    return normalized && !taught.includes(normalized);
+  });
+}
+
 export interface SplitCheckReply {
   feedback: string;
   question: string | null;
