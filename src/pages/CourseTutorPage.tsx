@@ -28,7 +28,7 @@ import { useLearnerProfile } from '@/lib/learner-profile';
 import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchLessonBlockContext } from '@/lib/tutorV2';
-import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, type LessonFlowState } from '@/lib/lessonFlow';
+import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -1059,7 +1059,7 @@ function extractTopicBlocks(content: string): string[] {
 }
 
 function lessonQuestionFromReply(raw: string): string {
-  return stripAIThinking(raw).replace(/<!--VERDICT:(?:correct|incorrect|partial)-->\s*/gi, '')
+  return stripLeadingVerdictBlock(stripAIThinking(raw))
     .replace(/^\s*(?:#{1,6}\s*)?(?:🔍\s*)?(?:\*\*|__)?Logic\s*Check(?:\*\*|__)?\s*:?\s*/i, '')
     .replace(/^(?:\*\*|__)\s*/, '').trim();
 }
@@ -1071,12 +1071,18 @@ function lessonVerdictKind(raw: string): 'correct' | 'partial' | 'incorrect' {
   return /^\s*Correct\.\s/im.test(raw) ? 'correct' : 'incorrect';
 }
 
-function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'question' | 'check' | 'evaluate'): string {
+function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'question' | 'check' | 'evaluate', taughtMaterial = ''): string {
   const previous = flow.previousQuestions.length ? flow.previousQuestions.map((q, i) => (i + 1) + '. ' + q).join('\n') : '(none yet)';
   const earlierParts = flow.partPlan.slice(0, flow.part - 1)
     .map((part, index) => `Part ${index + 1} — ${part.title}: ${part.ideas.join('; ')}`).join('\n') || '(none)';
   const currentPart = flow.partPlan[flow.part - 1];
   const currentIdeas = currentPart?.ideas ?? flow.partIdeas;
+  const allTaughtIdeas = flow.partPlan.flatMap(part => part.ideas);
+  const targetCheck = intent === 'evaluate' ? Math.min(flow.check + 1, flow.checks) : flow.check;
+  const assignedIdea = allTaughtIdeas.length ? allTaughtIdeas[Math.max(0, targetCheck - 1) % allTaughtIdeas.length] : '(use only a clearly named idea in the taught material)';
+  const taughtSection = taughtMaterial.trim()
+    ? 'Taught material from this block (authoritative scope):\n' + taughtMaterial.slice(-2500)
+    : 'Taught material: no teaching transcript was available; use only the listed part-plan ideas.';
   if (intent === 'teach') return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — authoritative state.',
     'Block: "' + flow.blockName + '". Teach part ' + flow.part + ' of ' + flow.parts + ': "' + (currentPart?.title ?? flow.partTitles[flow.part - 1] ?? ('Part ' + flow.part)) + '".',
@@ -1084,22 +1090,28 @@ function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'questi
     'Earlier parts already covered (do not re-explain or summarise them):\n' + earlierParts,
     'Do not re-explain these. Cover ONLY this part’s ideas: ' + currentIdeas.join('; '),
     'Do not preview, summarise, or teach the next part. Do not ask a Logic Check or emit completion markers.',
-    'End with exactly: Did that make sense? Continue, or ask me anything about this part.'
+    'Do not write the understanding prompt. The client displays it exactly once after supplementary callouts.'
   ].join('\n');
   if (intent === 'question') return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — the student asked a question about part ' + flow.part + ' of ' + flow.parts + ' of "' + flow.blockName + '".',
     'Answer that exact question directly and completely. Do not restart the lesson, repeat earlier-part ideas, introduce the next part, ask a Logic Check, or emit completion markers.',
-    'End with exactly: Did that make sense? Continue, or ask me anything about this part.'
+    'Do not write the understanding prompt. The client displays it exactly once after supplementary callouts.'
   ].join('\n');
   if (intent === 'check') return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — ask Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '".',
-    'Ask exactly ONE new scenario-based question testing an idea taught in this block that has not been tested before. Never repeat or paraphrase these earlier questions:',
+    'The student has not answered anything yet. Do not give a verdict, praise, confirmation, or feedback. Output ONLY the question.',
+    'This check is assigned to this taught idea: ' + assignedIdea,
+    taughtSection,
+    'Test ONLY ideas and terms that appear in this taught material. Do not introduce new people, devices, terms, or facts.',
+    'Never repeat or paraphrase these earlier questions:',
     previous,
-    'Do not teach new material or evaluate an answer. Start with "Logic Check:" and stop after the question. Do not mention the next block or emit completion markers.'
+    'Do not teach new material. Start with "Logic Check:" and stop after the question. Do not mention the next block, emit completion markers, or write the understanding prompt.'
   ].join('\n');
   return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — evaluate the student answer to Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '".',
     'Evaluate this exact check question: ' + (flow.currentQuestion ?? '(use the latest check question in the conversation)'),
+    taughtSection,
+    'If advancing to another check, it is assigned to this taught idea: ' + assignedIdea + '. Test ONLY ideas and terms in the taught material. Do not introduce new people, devices, terms, or facts.',
     'First line must be the verdict, then concise, specific feedback. Include exactly one hidden marker: <!--VERDICT:correct-->, <!--VERDICT:partial-->, or <!--VERDICT:incorrect--> according to the verdict.',
     flow.retryCount === 0
       ? 'This is the FIRST attempt. If incorrect or partial, give brief feedback and one targeted hint, then repeat the EXACT SAME Logic Check under a new "Logic Check:" line. Do not show the model answer and do not ask a new check.'
@@ -1918,6 +1930,14 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       const condensed = AI_V2 ? updated : await condense(updated);
       const chatKey = modeKey(activeCourseId, activeTopic.slug, mode);
       const earlier = AI_V2 ? await memoryBlock(chatKey).catch(() => '') : '';
+      const taughtMaterial = flowForCall
+        ? [
+            'Block: ' + flowForCall.blockName,
+            'Taught plan ideas: ' + flowForCall.partPlan.flatMap(part => part.ideas).join('; '),
+            taughtMaterialForBlock(updated, flowForCall.blockName, 2500),
+          ].filter(Boolean).join('\n\n')
+        : '';
+      const modelHistory = AI_V2 ? recentWindow(condensed.filter(message => !message.isInternal)) : condensed;
       if (condensed.length !== updated.length) { updated = condensed; setMessages(condensed); }
       streamRecvRef.current = ''; streamDispRef.current = ''; streamDoneRef.current = false;
       setStreamingContent('');
@@ -1943,8 +1963,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           setStreamingContent(insertCallouts(teachingSoFar, callouts));
         },
       };
-      const flowInstruction = flowForCall && lessonIntent ? '\n\n' + buildLessonInstruction(flowForCall, lessonIntent) : '';
-      const reply = await callAIStream(getPrompt(mode) + earlier + flowInstruction, AI_V2 ? recentWindow(condensed) : condensed, (partial) => {
+      const flowInstruction = flowForCall && lessonIntent ? '\n\n' + buildLessonInstruction(flowForCall, lessonIntent, taughtMaterial) : '';
+      let reply = await callAIStream(getPrompt(mode) + earlier + flowInstruction, modelHistory, (partial) => {
         if (partial === '') {
           // Reset signal from server — model failed after already streaming content.
           // Wipe both refs so the drain timer clears the display before the next
@@ -1960,9 +1980,57 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         // No marker yet: keep streamRecvRef empty so drain shows nothing (hides thinking bullets).
       }, setAiUsage, 'chat', controller.signal, 1, extras);
       if (!callouts) {
-        streamRecvRef.current = stripAIThinking(reply);
+        // Do not expose an unsolicited verdict while the first Logic Check is being generated.
+        streamRecvRef.current = lessonIntent === 'check' ? '' : stripAIThinking(reply);
         streamDoneRef.current = true;
         await drainDone;
+      }
+
+      // Validate newly generated questions against the material actually taught.
+      // A single replacement call is allowed when the first candidate introduces untaught terminology.
+      const regenerateCheckQuestion = async (targetFlow: LessonFlowState, blockedTerms: string[]): Promise<string> => {
+        streamRecvRef.current = ''; streamDispRef.current = ''; streamDoneRef.current = false;
+        setStreamingContent('');
+        const retryDrain = startDrain();
+        const retryInstruction = getPrompt(mode) + earlier + '\n\n' +
+          buildLessonInstruction(targetFlow, 'check', taughtMaterial) +
+          '\nDo not use these untaught terms or phrases: ' + blockedTerms.join('; ') +
+          '. Replace them with a question using only the taught material. Output only the question.';
+        const replacement = await callAIStream(
+          retryInstruction,
+          [{ role: 'user', content: 'Generate the replacement Logic Check question only.' }],
+          () => { /* keep the unvalidated replacement hidden until complete */ },
+          setAiUsage, 'chat', controller.signal,
+        );
+        streamRecvRef.current = '';
+        streamDoneRef.current = true;
+        await retryDrain;
+        return replacement;
+      };
+      if (AI_V2 && flowForCall && taughtMaterial && lessonIntent === 'check') {
+        const firstQuestion = lessonQuestionFromReply(reply);
+        const blocked = untaughtTerms(firstQuestion, taughtMaterial);
+        if (blocked.length) {
+          const replacement = await regenerateCheckQuestion(flowForCall, blocked);
+          if (!lessonQuestionFromReply(replacement)) throw new Error('The tutor could not produce a replacement Logic Check using only taught material. Retry to continue.');
+          reply = replacement;
+        }
+      } else if (AI_V2 && flowForCall && taughtMaterial && lessonIntent === 'evaluate') {
+        const candidate = splitCheckReply(reply);
+        const nextFlow = resolveCheck(flowForCall, lessonVerdictKind(reply) === 'correct');
+        const retryingSameCheck = nextFlow.phase === 'check' &&
+          nextFlow.check === flowForCall.check && nextFlow.retryCount === 1;
+        if (!retryingSameCheck && nextFlow.phase === 'check' && candidate.question) {
+          const blocked = untaughtTerms(candidate.question, taughtMaterial);
+          if (blocked.length) {
+            const replacement = await regenerateCheckQuestion(nextFlow, blocked);
+            const replacementQuestion = lessonQuestionFromReply(replacement);
+            if (!replacementQuestion) throw new Error('The tutor could not replace an untaught Logic Check term. Retry to continue.');
+            const label = /(?:^|\n)\s*(?:#{1,6}\s*)?(?:\*\*|__)?Logic\s*Check(?:\*\*|__)?\s*:\s*/i.exec(reply);
+            const prefix = label ? reply.slice(0, label.index).trimEnd() : reply.trimEnd();
+            reply = prefix + '\n\nLogic Check:\n' + replacementQuestion;
+          }
+        }
       }
       // The streaming bubble stays on screen until the final message replaces it.
       const gate = mode === 'learn' && !AI_V2 ? parseBlockGate(reply) : { reply: reply.replace(/<!--VERDICT:(?:correct|incorrect|partial)-->\s*/gi, '').replace(/<!--BLOCK_COMPLETE:[^>]*-->/g, '').replace(/<!--ALL_BLOCKS_COMPLETE-->/g, ''), awaitingConfirmation: false, nextBlock: null, allDone: false };
@@ -1974,7 +2042,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // These are inserted into the stored message before the Logic Check so
       // the student sees them in the correct reading order, while the main
       // teaching prose had the full token budget to itself.
-      let teachingReply = stripAIThinking(gate.reply);
+      let teachingReply = stripUnderstandingPrompt(stripAIThinking(gate.reply));
       let evaluationQuestion: string | null = null;
       if (lessonIntent === 'evaluate' && flowForCall) {
         const previousFlow = flowForCall;
@@ -2005,6 +2073,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         const recorded = setCheckQuestion(flowForCall, question);
         if (recorded === flowForCall) throw new Error('The tutor repeated an earlier Logic Check. The repeated question was blocked; try again for a fresh check.');
         flowForCall = recorded;
+        teachingReply = 'Logic Check:\n' + question;
         setLessonFlow(flowForCall);
         await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
       }
@@ -2043,6 +2112,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         ...(evaluationQuestion ? [{ role: 'assistant' as const, content: evaluationQuestion, isLogicCheck: true }] : []),
       ];
       setStreamingContent(null);
+      setStreamingCallout(false);
       setMessages(final);
       if (lessonIntent && flowForCall) {
         if (lessonIntent === 'evaluate' && flowForCall.phase === 'done') {
@@ -2074,6 +2144,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // permanently frozen even after the request itself had already failed.
       if (streamTimerRef.current) { clearInterval(streamTimerRef.current); streamTimerRef.current = null; }
       setStreamingContent(null);
+      setStreamingCallout(false);
       const aborted = (e as Error).name === 'AbortError';
       if (!aborted) {
         console.error('[AI] request failed:', (e as Error).message);
