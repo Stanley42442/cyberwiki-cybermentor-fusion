@@ -116,9 +116,19 @@ export function untaughtTerms(question: string, taughtText: string): string[] {
     'then','there','these','this','those','to','was','were','what','when','where','which','who','why','will',
     'with','would','you','your','logic','check','explain','describe','compare','using','used','use',
   ]);
-  const technicalHeads = /\b([a-z][a-z-]+)\s+(wheels?|drums?|gears?|engines?|calculators?|accumulators?|counters?|registers?|mechanisms?|pulleys?|levers?|shafts?|cranks?|escapements?|circuits?|protocols?|algorithms?|architectures?)\b/gi;
+  const technicalHeads = new Set([
+    'wheel','wheels','drum','drums','gear','gears','engine','engines','calculator','calculators',
+    'accumulator','accumulators','counter','counters','register','registers','mechanism','mechanisms',
+    'pulley','pulleys','lever','levers','shaft','shafts','crank','cranks','escapement','escapements',
+    'circuit','circuits','protocol','protocols','algorithm','algorithms','architecture','architectures',
+  ]);
+  const words = question.match(/[A-Za-z][A-Za-z'-]*/g) ?? [];
+  for (let i = 0; i < words.length - 1; i++) {
+    const first = words[i].toLocaleLowerCase();
+    const second = words[i + 1].toLocaleLowerCase();
+    if (!stop.has(first) && technicalHeads.has(second)) candidates.add(words[i] + ' ' + words[i + 1]);
+  }
   let match: RegExpExecArray | null;
-  while ((match = technicalHeads.exec(question)) !== null) candidates.add(match[0].trim());
   const properPhrase = /\b([A-Z][a-z]+(?:['’][A-Z]?[a-z]+)?(?:\s+[a-z][a-z-]+){1,2})\b/g;
   while ((match = properPhrase.exec(question)) !== null) {
     const phrase = match[1].trim();
