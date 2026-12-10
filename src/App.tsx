@@ -26,6 +26,7 @@ import Profile from "./pages/Profile";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import AdminDashboard from "./pages/AdminDashboard";
+import LessonCardsAdmin from "./pages/LessonCardsAdmin";
 import TutorPage from "./pages/TutorPage";
 import TutorSelectPage from "./pages/TutorSelectPage";
 import CourseTutorPage from "./pages/CourseTutorPage";
@@ -33,6 +34,9 @@ import PastQuestionsPage from "./pages/PastQuestionsPage";
 import DeptLandingPage from "./pages/DeptLandingPage";
 import IssuesPage from "./pages/IssuesPage";
 import NotFound from "./pages/NotFound";
+import PlacementPage from "./pages/PlacementPage";
+import PlacementPrompt from "./components/PlacementPrompt";
+import { AI_V2 } from "./lib/featureFlags";
 import SubscribePage from "./pages/SubscribePage";
 import SessionPage from "./pages/SessionPage";
 import ResetPassword from "./pages/ResetPassword";
@@ -88,6 +92,7 @@ function AnimatedRoutes() {
           <Route path="/signup"                    element={<Signup />} />
           <Route path="/reset-password"            element={<ResetPassword />} />
           <Route path="/admin"                     element={<AdminDashboard />} />
+          <Route path="/admin/lesson-cards"        element={<LessonCardsAdmin />} />
           <Route path="/issues"                    element={<IssuesPage />} />
           <Route path="/tutor"                     element={<TutorSelectPage />} />
           <Route path="/tutor/career"              element={<TutorPage />} />
@@ -99,6 +104,7 @@ function AnimatedRoutes() {
           <Route path="/about"                       element={<AboutUs />} />
           <Route path="/notifications"               element={<NotificationsPage />} />
           <Route path="/my-submissions"               element={<MySubmissionsPage />} />
+          {AI_V2 && <Route path="/placement" element={<PlacementPage />} />}
           <Route path="*"                          element={<NotFound />} />
         </Routes>
       </motion.div>
@@ -123,6 +129,7 @@ const App = () => (
                 <CoursesProvider>
                   <ContributionsProvider>
                     <AnimatedRoutes />
+                    {AI_V2 && <PlacementPrompt />}
                   </ContributionsProvider>
                 </CoursesProvider>
               </AuthProvider>

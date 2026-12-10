@@ -1,0 +1,174 @@
+# BUILD SPEC: Lesson flow (written by Claude, to be built by ChatGPT, reviewed by Claude)
+
+Branch: work on `feat/ai-v2-complete` (or a branch off it). Never touch `main`.
+Do NOT deploy edge functions or run migrations. List any you need under "Needs deploy" at the bottom of this file and the owner will run them.
+Never commit `.envrc` or tokens.
+
+## 1. Problems seen in the user's real session (CSC 101, "Early Mechanical Calculation")
+1. The whole subtopic was taught in ONE long message (abacus + gears + failure modes + common mistake), then a Logic Check.
+2. The tutor went straight to a NEW Logic Check right after the student's correct answer, instead of continuing the teaching.
+3. The same Logic Check was repeated four times in a row.
+4. Callouts keep their colours, but some Logic Checks render uncoloured. The frontend colours a block only when a line matches `/^Logic\s*Check\s*:/i` (src/components/SafeMarkdown.tsx ~line 233). The model sometimes writes "Logic Check" with no colon or in bold, so it renders as plain text.
+
+## 2. Decisions (final, do not re-debate)
+- Each subtopic (block) is taught in **2 or 3 short messages (parts)**, never in one. Each part covers one idea, roughly 150 to 300 words, with at most one worked example.
+- After each part except the last, the student sees a **Continue** button plus a short understanding prompt ("Did that make sense? Continue, or ask me anything about this part."). The student can type a question instead of pressing Continue; the tutor answers it, then re-shows the Continue button. No Logic Check yet.
+- After the LAST part, the tutor asks **Logic Check 1**. The student answers, the tutor evaluates it (verdict first, then feedback), then asks **Logic Check 2**, and so on until **N checks** are done. Default N = 3, one constant `LOGIC_CHECKS_PER_BLOCK` in one place.
+- A check is never repeated. A wrong answer gets feedback and a hint, then the SAME check once more, then move on with the model answer shown.
+- A message contains EITHER teaching OR a logic check evaluation plus the next check. Never teaching and a fresh check together.
+- Block complete = N checks done. Then show "Ready for <next block>" (existing behaviour).
+- **Memory per thread:** a new thread starts with a fresh recent-message window (no old messages sent), but it receives a short "Earlier in this topic" block: the stored rolling summary and facts (`chat_memory`) of the OTHER threads under the same parent topic, capped at about 1,500 characters in total. The tutor may refer back to them ("as we saw with the Analytical Engine") but must not re-teach them. Threads never see other topics' memory.
+- **Each subtopic starts a new chat thread.** The first message of every thread is the AI's overview of that subtopic (same first reply as today). Reuse the existing named-threads feature (`chat_threads`, `ChatThreads.tsx`); do not build a new store.
+- **Topic recap chat:** after the last subtopic is done, the topic gets one final "Topic recap" thread. It receives the "Earlier in this topic" summaries of all subtopic threads and does: (1) a 5 to 8 line summary tying the subtopics together, (2) 3 mixed logic checks across subtopics (same one-at-a-time rules), (3) shows the topic's closing outcomes ("By the end of this topic you will be able to...") as a tick list based on the student's results. Completing it marks the topic done.
+- **Resume:** reopening a thread returns to its saved state; if the student left mid-check, show that same check again.
+- **Progress bar:** the topic header shows parts and checks done (for example "Block 2 of 5, check 1 of 3").
+- Callouts (Professional Vocabulary, Real-World Example, Common Mistake, Exam Tip, Hint, Logic Check) must **always keep their colours**.
+
+## 3. Implementation rules
+1. **The client drives the flow, not the prompt.** Keep a small state per thread: `{ part: 1..P, check: 0..N, phase: 'teach' | 'check' | 'done' }`. Store it with the thread (reuse existing progress storage; add a column only if unavoidable, and then add a migration file and tell the owner under "Needs deploy").
+2. Each model call gets ONE instruction line built from that state, appended to the prompt:
+   - teach: "Teach part {i} of {P} of '{block}': {the idea for this part}. 150-300 words. Do NOT ask a Logic Check. Do NOT start the next part."
+   - check: "Ask Logic Check {k} of {N} on '{block}'. Test something not tested in earlier checks: {list previous check questions}. Do NOT teach new material."
+   - evaluate: existing evaluation sequence, then stop. The client asks for the next check on the next turn.
+3. Plan the parts cheaply: use the block's lesson card key_points when they exist (`lesson_cards.key_points`), otherwise ask the model once for 2 or 3 part titles as JSON (use `json: true` mode of tutor-v2) and cache them in the thread state.
+4. **Logic Check rendering fix, two layers:**
+   a. Loosen the pattern in `SafeMarkdown.tsx` to match `Logic Check` with or without a colon, bold, emoji or heading marks, at the start of a line.
+   b. Better: the client wraps the check itself. For `phase: 'check'` replies, the client renders the whole reply as a `logic-check` callout, so colour no longer depends on the model's formatting.
+5. Remove or neutralise the prompt rules that now conflict (the many "Logic Check after every concept" lines in `buildPrompt`, `src/pages/CourseTutorPage.tsx` ~lines 690 to 1000). Keep the safety and format rules. Keep `[RESPONSE_START]` and the callout follow-up call working.
+6. Keep everything behind `VITE_AI_V2`. With the flag off, behaviour must be unchanged.
+7. Career Tutor (`TutorPage.tsx`) is out of scope.
+
+## 4. Acceptance tests (add vitest tests for the pure state logic)
+- Part 1 to P shows Continue, never a Logic Check.
+- After part P, the check count goes 1 to N, each asked once, none repeated.
+- A wrong answer: feedback plus the same check once, then advances.
+- The recap thread appears only after all subtopics are complete and receives all their summaries.
+- Leaving mid-check and returning shows the same check.
+- State survives reload and thread switching.
+- A new subtopic creates a new thread whose first message is the overview.
+- A reply with "Logic Check" and no colon still renders coloured.
+- `npm run build` passes with the flag on and off. `npx vitest run` passes. Do not add new type errors.
+
+## Definition of done
+Done means all of these: tests pass (`npx vitest run`), the build passes with `VITE_AI_V2` on and off, no new type errors, the work is committed and pushed to the branch, and "Report back" below is filled in.
+
+## 4b. Review of round 1 (Claude, 2026-12-09)
+Accepted: `src/lib/lessonFlow.ts` and its tests; the colour pattern (Claude tightened it so only a label ending its line or followed by a colon matches).
+Not done from section 3 (everything that makes students see a change): nothing uses `lessonFlow.ts` yet. Do these as three tasks, in order, one push each. Fill in "Report back" after EACH task, listing exactly which spec items are done and which are not. Do not mark a task done if a listed item is missing.
+
+### Task A: connect the flow to the tutor (flag on only)
+1. In `CourseTutorPage.tsx`, keep a `LessonFlowState` per thread (persist it with the thread; restore with `restoreLessonFlow`).
+2. Parts: get the part count and titles from the block's lesson card `key_points` (2 or 3 parts), else one `json: true` call returning 2 or 3 part titles; cache them in the state.
+3. Build the per-call instruction from the state (teach part i of P / ask check k of N / evaluate) and append it to the prompt. Do not allow teaching and a new check in one reply.
+4. After a teaching part that is not the last: show a **Continue** button and the line "Did that make sense? Continue, or ask me anything about this part." A typed question is answered, then Continue is shown again.
+5. Wire `continueLesson`, `setCheckQuestion` (pass previous questions into the next check instruction so nothing repeats) and `resolveCheck` (decide correct/incorrect from the evaluation's verdict marker; add a hidden marker such as `<!--VERDICT:correct-->` to the evaluate instruction and strip it before display).
+6. Remove or neutralise the old prompt rules in `buildPrompt` that conflict (Logic Check after every concept, BLOCK_COMPLETE emitted by the model). The client now decides when a block is complete (phase `done`).
+7. Render every reply made in phase `check` inside the logic-check callout in the client.
+8. Header progress line, for example "Block 2 of 5 · check 1 of 3".
+9. Flag off must behave exactly as before.
+
+### Task A2 (do this FIRST, before Task B): adaptive teaching length and block-boundary bugs
+Reported from a real session (CSC 101, "Early Mechanical Calculation"): the block was taught in 3 turns of about 100 words each, parts 2 and 3 repeated the same carry idea, and the first part's callouts were attached to a tiny abacus paragraph. Short topics must not be split. Students have 20 messages a day, so every extra turn costs them.
+
+1. **Adaptive part count.** Replace "2 or 3 parts from key_points" with a plan of 1, 2 or 3 parts decided by content:
+   - Plan with ONE `json: true` call returning `{ "parts": [{ "title": "...", "ideas": ["..."] }] }`, given the block name, its lesson card content and key points.
+   - 1 part when the block has 1 or 2 distinct ideas or mechanisms (about 250 to 450 words in total). 2 parts for 3 or 4 ideas. 3 parts only for 5 or more ideas or a multi-step mechanism that needs separate worked examples. Never more than 3.
+   - Each part targets 250 to 500 words, includes its own worked example with real numbers where the block has one, and ends with the understanding prompt. A part expands to fit its ideas; it is not capped at a paragraph.
+   - Cache the plan in the flow state so reloads do not re-plan.
+2. **No overlap.** Each teach instruction receives the titles and ideas of the earlier parts and the line "Do not re-explain these. Cover only: {this part's ideas}". Never end a part by summarising the next one.
+3. **Callouts once per block, at the end of the last teaching part**, not on the first small part. (The vocabulary, real-world example, common mistake, professional expression and in-simple-terms callouts come from the follow-up call; run it for the last part only.)
+4. **Last part:** shows the understanding prompt and a button labelled "I'm ready for the Logic Checks" (instead of a plain Continue). Earlier parts keep "Continue".
+5. **Next check asked automatically.** One call per student answer: the reply gives the verdict and feedback, then (unless this is a retry, or the last check) a new line `Logic Check:` followed by the next question. The client renders the text before the label as plain feedback with the verdict style (correct / partial / incorrect) and the part from the label onward as the logic-check callout. Remove the separate "next check" button and its extra call. After the last check the reply ends with the verdict and a short block summary only.
+6. **Evaluation replies are not logic-check callouts.** Today every reply in the check phase is forced into the logic-check colour, including "Correct." / "Incorrect." feedback. Force the callout only on the question part (see 5).
+7. **Block boundary bug.** In the log, after the last check was marked correct, the model wrote "We will now move to the next block" and the next block's whole teaching plus a new Logic Check appeared in ONE message, wrapped in the logic-check callout, with no Continue and no flow state. Fix: the model must never mention or start the next block. After phase `done` the client shows only the "Ready for <next block>" button; pressing it creates the new flow state (and, once Task B is done, the new thread). Add a guard that drops any teaching text received in a reply to an evaluation.
+8. **Tests.** Add vitest tests for: the part-count rule (pass the planner result and the idea count, check 1, 2 and 3 part cases), reply splitting into feedback and question, and "no next-block text accepted after done".
+9. Fill in "Report back" for A2 before starting Task B.
+
+### Task A3 (do before Task B): logic check quality, from the second real session
+Findings in the log (CSC 101, Early Mechanical Calculation, 2 teaching parts then 3 checks):
+1. **Check 1 started with a verdict nobody asked for.** The first check message began "Correct. The Abacus and the gear-based calculators ... were indeed specialized" before the student had answered anything. The "I'm ready for the Logic Checks" click was treated as an answer.
+2. **Check 3 tested something that was never taught.** It asked about "Leibniz wheel / stepped drum", which appeared in neither teaching part. Check 2 relied on "accumulator wheels", also never introduced. This breaks the existing rule that a check may only test terms taught in the block.
+3. **"Did that make sense? Continue, or ask me anything about this part." appears twice** at the end of part 2 (once from the model before the callouts, once from the client after them).
+4. (Low priority) The vocabulary callout prints all terms in one run-on paragraph (" - Term — definition - Term ..."). Render one term per line.
+
+Do:
+1. **First check.** When the check phase starts from the ready button, send a dedicated instruction: "Ask Logic Check 1 of N. The student has not answered anything yet. Do not give a verdict, praise, or feedback. Output only the question." In the client, if the reply to a first check, or to any check request with no pending answer, starts with a verdict word (Correct, Incorrect, Partially), strip that leading verdict block before display and before recording the question.
+2. **Only taught material.**
+   - Give each check instruction the taught ideas for the block (the plan's ideas, plus the text of the teaching parts, trimmed to about 2,500 characters) and the line: "Test ONLY ideas and terms that appear in this taught material. Do not introduce new people, devices, terms or facts."
+   - Assign each check its own ideas (check k uses ideas round-robin from the plan) so the three checks cover different ground.
+   - Add a pure function `untaughtTerms(question, taughtText)` in `lessonFlow.ts` that returns capitalised names and multi-word technical phrases from the question that do not occur in the taught text (case-insensitive, ignore common words and the block name). If it returns any, re-ask ONCE with the list ("Do not use: ...") and accept the second result. Count the re-ask as the same message in quota if possible; if not, note it in "Questions".
+3. **Duplicate prompt.** Tell the model not to write the understanding line, strip it from model output if present, and have the client show it once, after the callouts.
+4. **Vocabulary callout formatting** (low priority): one term per line.
+5. **Tests:** leading-verdict stripping, `untaughtTerms` (with the "Leibniz wheel / stepped drum / accumulator wheels" case against the real part 1 and 2 text from this log), duplicate prompt stripping.
+6. Fill in "Report back" for A3 before starting Task B.
+
+### Task B: one thread per subtopic with cross-thread memory
+Spec section 2, bullets "Memory per thread" and "Each subtopic starts a new chat thread". Reuse `chat_threads`, `chat_memory` and `src/lib/chatMemory.ts`. Add a helper that returns the capped "Earlier in this topic" text from sibling threads. Add tests for the cap and for excluding other topics.
+
+### Task C: topic recap thread, resume behaviour
+Spec section 2, bullets "Topic recap chat" and "Resume".
+
+## 5. Report back — Task A (completed 2026-12-09)
+
+- What changed (files):
+  - `src/pages/CourseTutorPage.tsx`: connected the client-owned lesson flow to the tutor; state is loaded and saved per thread, lesson parts are planned from card key points with JSON fallback, each tutor call receives a state-specific instruction, Continue and clarification handling are wired, checks are generated/evaluated one at a time, verdict markers are stripped, check replies use the logic-check callout, and block progress is shown in the header. A clarification on the final part now opens Logic Check 1 without showing a misleading Continue prompt.
+  - `src/lib/lessonFlow.ts`: added the pure state transitions for parts, checks, retries, duplicate-question prevention, restoration, and the final-part clarification transition.
+  - `src/lib/lessonFlow.test.ts`: added Vitest coverage for part progression, three-check progression, one retry, duplicate checks, saved-state restoration, and final-part clarification.
+  - `src/lib/tutorV2.ts`: retrieves 2–3 part titles from lesson-card key points, with JSON planning as the fallback path.
+  - `src/components/SafeMarkdown.tsx`: accepts Logic Check labels with the supported formatting variations and supports forced client-side callout rendering.
+  - `.github/workflows/ai-v2-client-flow.yml`: runs tests and type-check once, then builds separately with `VITE_AI_V2=true` and `VITE_AI_V2=false` without repeating the full package build script.
+- What you could not do:
+  - No authenticated interactive browser walkthrough was run. CI verifies tests, type-checking, and both builds; the live tutor UI still needs a manual session smoke test.
+- Needs deploy:
+  - None. The existing `session_states` table, unique `(user_id, session_key)` index, and row-level security were verified read-only. No migration or Edge Function deployment is required.
+
+## 5.1 Report back — Task A2 (completed 2026-12-10)
+
+- What changed (files):
+  - `src/pages/CourseTutorPage.tsx`: replaced fixed 2–3-part planning with one `json: true` planning call that receives the block name, lesson-card content and key points. The planner's distinct ideas determine the 1/2/3-part count; key points are only a fallback when the planner returns no ideas, so fallback points cannot inflate a short lesson. The plan is persisted in `LessonFlowState`. Teaching instructions target 250–500 words, include only the assigned ideas, identify earlier parts to avoid overlap, and request a worked numerical/practical example where relevant. Supplementary callouts run only after the final teaching part. The final teaching control is labelled "I'm ready for the Logic Checks". Check evaluation returns verdict feedback and the next check in the same model call; the client splits the feedback from the next-check callout, records the next question, and no longer exposes a separate "Generate Logic Check" action. Feedback receives distinct correct/partial/incorrect styling. Completed-block evaluation text is guarded so next-block teaching/checks are discarded; the next block starts only after the client shows and the student presses "Ready for <next block>".
+  - `src/lib/lessonFlow.ts`: added the persisted part-plan shape, adaptive plan normalization, feedback/question splitting, completed-block leak guard, and restoration of older saved flow records. Part transitions update the active part's assigned ideas.
+  - `src/lib/lessonFlow.test.ts`: added tests for 1/2/3-part planning, fallback key points not inflating short plans, feedback/question splitting, next-block leak removal, and legacy plan restoration; retained progression, retry and duplicate-question coverage.
+  - `src/lib/tutorV2.ts`: added retrieval of the selected lesson card's full content and key points for the planner.
+  - `.github/workflows/ai-v2-client-flow.yml`: added a CI guard to prevent reintroducing the separate next-check action.
+- Verification:
+  - GitHub Actions run `48427693392` for latest branch commit `735a3a0cbaea14dc622e5cad3d442bd8be6fea9c`: Vitest passed; AI V2 enabled build passed; AI V2 disabled build passed. The workflow's type-check step completed with `continue-on-error`; it is not a clean type-check and existing repository diagnostics remain.
+  - Edge Function security workflow `48427693114` for the same commit also passed.
+  - Application type-check still reports existing repository diagnostics in unrelated profile/contribution/session-state typing and pre-existing lines in `CourseTutorPage.tsx`. The workflow marks this step non-blocking; it is not being reported as a clean type-check.
+- What could not be done:
+  - No authenticated, live tutor session walkthrough was available, so the revised teaching length, callout placement and check UX still need a manual smoke test in the running app.
+- Needs deploy:
+  - None for this task. No database migration, Edge Function deployment, or production deployment was made.
+- Status:
+  - Task A2 implementation and CI builds are complete on `feat/ai-v2-complete`. Task B has not been started.
+
+
+## 5.2 Report back — Task A3 (implementation pushed; one regression fixture detail remains pending)
+
+- What changed (files):
+  - `src/pages/CourseTutorPage.tsx`: client control messages (`[LESSON_CONTINUE]` and `Ready for <block>`) are now excluded from the model's conversation history, so a readiness click cannot be evaluated as a student answer. The first-check instruction explicitly says the student has not answered and requests only a question, with no verdict or feedback. New check instructions include the plan's taught ideas, the active block's teaching text (up to about 2,500 characters), and a round-robin assigned idea. The same taught-material restriction is applied to next checks appended to evaluation replies. New questions are checked for untaught terminology; if found, the client makes one replacement-question request with the blocked terms listed. First-check output is sanitized before both display and persistence. The model is told not to write the understanding prompt; the client strips duplicates and appends it once after callouts.
+  - `src/lib/lessonFlow.ts`: added pure helpers to strip unsolicited leading verdicts, strip duplicated understanding prompts, collect only teaching text for the active block, and detect absent proper names / multi-word technical phrases.
+  - `src/lib/lessonFlow.test.ts`: added regression coverage for leading-verdict removal, the three suspect terms (Leibniz wheel, stepped drum, accumulator wheels), duplicate-prompt removal, and excluding previous blocks/checks/evaluations from the taught-material window.
+  - `src/components/SafeMarkdown.tsx`: splits inline vocabulary entries into separate bullet lines when the model collapses them into one paragraph.
+  - `src/pages/CourseTutorPage.tsx` callout prompt: explicitly requires one vocabulary term per bullet line.
+- Verification:
+  - GitHub Actions run `48442157030` for source commit `419a250b2a53c876310707012e5cbe01d829062d`: full Vitest suite passed (19 tests across 3 files); client-owned next-check guard passed; AI V2 enabled build passed; AI V2 disabled build passed.
+  - Edge Function security workflow `48442157002` for the same source commit passed.
+  - Type-check still reports the same pre-existing repository diagnostics seen in the preceding A2 run; comparison found no additional diagnostics from A3. The workflow continues to treat this step as non-blocking, so this is not a clean type-check.
+- What could not be completed:
+  - The exact raw part 1 and part 2 text from the second real CSC 101 session was not present in the repository or available prior conversation context. The regression test uses representative teaching excerpts and the exact suspect terms named in this spec, not the original full transcript. To satisfy the literal "against the real part 1 and 2 text from this log" acceptance item, that transcript still needs to be supplied and added to the fixture.
+  - No authenticated live tutor walkthrough was available.
+- Needs deploy:
+  - None. No database migration, Edge Function deployment, or production deployment was made.
+- Questions:
+  - See Q1 in section 6.
+- Status:
+  - The A3 code changes are committed and pushed to `feat/ai-v2-complete`. The exact-transcript regression fixture is still outstanding; Task A3 is therefore not marked fully complete. Task B has not been started.
+
+## 6. Questions (ChatGPT writes here; Claude or the owner answers)
+Format: `Q1 [blocking | not blocking]: question` then `A1: answer`. Continue with everything not blocked.
+
+Q1 [not blocking]: The one-time replacement question is a second tutor request when an untaught term is detected. The current client/proxy API does not support a regenerate-within-the-same-request flow, so that rare correction may consume an additional AI call. Should this remain as-is, or be moved into a server-side single-message workflow later?
+
+## 7. Claude review notes
+- A3 reviewed 2026-12-10 and accepted. The exact CSC 101 teaching text is now a fixture (`src/lib/lessonFlow.fixture.ts`, test `lessonFlow.real.test.ts`); Claude added it. The real text exposed a false positive in `untaughtTerms` (a fair question was flagged as "Leibniz considered fixed-function"); Claude fixed it by judging proper names one word at a time. Do not revert that.
+- Next: Task B.

@@ -1,0 +1,376 @@
+// supabase/functions/tutor-v2/index.ts
+// v2 fast-AI streaming endpoint. Drop-in for gemini-proxy's streaming path:
+//   - same request body ({ system_instruction, contents, generationConfig })
+//   - same SSE events ({ text } | { usage } | { error })
+//
+// Why it is faster:
+//   - fast flash-lite models with little or no thinking, so there is no long hidden
+//     phase to wait through; order: Gemini 3.1, then 3.5, then Groq
+//   - the system prompt already carries pre-built lesson cards (client side), so no
+//     per-message document reading
+//   - short fallback chain; no multi-tier reconnect
+//
+// On any failure BEFORE the first token it emits { error } and the client falls back
+// to the old gemini-proxy, so a v2 problem never leaves a student without an answer.
+//
+// Optional extra field:  v2: { courseId, mode: 'teach' | 'ask' }
+//   'ask' → looks up the bubble map (concept nodes + neighbours + their cards) for the
+//   student's last message and appends it to the system prompt. Costs two DB reads.
+
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { blockedInput, looksLikeQuestion, redactSecrets, styleInstruction } from '../_shared/guard.ts';
+import { streamGroq } from '../_shared/groq.ts';
+import { forModel, TUTOR_MODELS } from '../_shared/gemini-models.ts';
+
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+
+const FIRST_TOKEN_MS = 8_000;   // per key
+const SILENCE_MS = 20_000;      // mid-stream inactivity
+// Thinking is off, so the old 8,192 'thinking eats the budget' ceiling should not bind. Override with the
+// TUTOR_V2_MAX_OUTPUT secret if a test (finishReason / output tokens) shows a different real limit.
+const MAX_OUTPUT = Number(Deno.env.get('TUTOR_V2_MAX_OUTPUT') ?? '16384');
+
+// ── Limits (mirrors gemini-proxy so counters stay consistent) ────────────────
+const RATE_PER_MINUTE = 20;
+const DAILY_LIMIT: Record<string, number> = { admin: 999, trusted_contributor: 200, subscriber: 100, verified_student: 20 };
+const DEFAULT_DAILY_LIMIT = 20;
+
+function resolveLimit(tier: string | null, expiresAt: string | null): number {
+  if (!tier) return DEFAULT_DAILY_LIMIT;
+  if (tier === 'subscriber') return expiresAt && new Date(expiresAt) > new Date() ? DAILY_LIMIT.subscriber : DEFAULT_DAILY_LIMIT;
+  return DAILY_LIMIT[tier] ?? DEFAULT_DAILY_LIMIT;
+}
+
+// deno-lint-ignore no-explicit-any
+type SB = any;
+
+// Counts the message up front in one locked step; refunded if nothing usable comes back.
+async function reserveCall(userId: string, dayLimit: number, sb: SB) {
+  const { data, error } = await sb.rpc('reserve_ai_call', { p_user_id: userId, p_day_limit: dayLimit, p_minute_limit: RATE_PER_MINUTE });
+  const row = data?.[0];
+  if (error || !row) throw new Error('Could not verify the AI quota');
+  const reason = row.reason === 'minute'
+    ? `Too many requests — max ${RATE_PER_MINUTE} per minute.`
+    : `Daily AI limit reached (${dayLimit} messages). ${dayLimit <= 20 ? 'Subscribe for 100/day.' : 'Resets at midnight.'}`;
+  return { ok: row.ok as boolean, reason, today: row.today as number, limit: dayLimit, bucket: row.bucket as string };
+}
+
+const errRes = (msg: string, status: number) =>
+  new Response(JSON.stringify({ error: { message: msg } }), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
+
+// ── Ask mode: bubble-map lookup (keyword scoring, no extra model call) ───────
+const STOP = new Set(['the', 'a', 'an', 'is', 'are', 'was', 'what', 'why', 'how', 'does', 'do', 'of', 'and', 'or', 'to', 'in', 'on', 'for', 'with', 'that', 'this', 'it', 'me', 'my', 'you', 'can', 'explain', 'about', 'difference', 'between', 'mean', 'means']);
+const tokens = (s: string) => s.toLowerCase().replace(/[^a-z0-9\s-]/g, ' ').split(/\s+/).filter(t => t.length > 2 && !STOP.has(t));
+
+async function askContext(sb: SB, courseId: string, question: string): Promise<string> {
+  const q = new Set(tokens(question));
+  if (!q.size) return '';
+  const { data: nodes } = await sb.from('concept_nodes').select('id, label, summary, card_id').eq('course_id', courseId);
+  if (!nodes?.length) return '';
+
+  const scored = nodes.map((n: { id: string; label: string; summary: string; card_id: string | null }) => {
+    const label = new Set(tokens(n.label));
+    const sum = new Set(tokens(n.summary ?? ''));
+    let score = 0;
+    for (const t of q) { if (label.has(t)) score += 3; else if (sum.has(t)) score += 1; }
+    return { ...n, score };
+  }).filter((n: { score: number }) => n.score > 0).sort((a: { score: number }, b: { score: number }) => b.score - a.score).slice(0, 4);
+  if (!scored.length) return '';
+
+  // one hop of neighbours
+  const ids = scored.map((n: { id: string }) => n.id);
+  const { data: edges } = await sb.from('concept_edges').select('from_id, to_id, relation')
+    .eq('course_id', courseId).or(`from_id.in.(${ids.join(',')}),to_id.in.(${ids.join(',')})`).limit(12);
+  const neighbourIds = new Set<string>();
+  for (const e of edges ?? []) { neighbourIds.add(e.from_id); neighbourIds.add(e.to_id); }
+  for (const id of ids) neighbourIds.delete(id);
+  const neighbours = nodes.filter((n: { id: string }) => neighbourIds.has(n.id)).slice(0, 4);
+
+  const cardIds = [...scored, ...neighbours].map((n: { card_id: string | null }) => n.card_id).filter(Boolean) as string[];
+  const { data: cards } = cardIds.length
+    ? await sb.from('lesson_cards').select('title, content, key_points, status').in('id', cardIds).eq('status', 'approved')
+    : { data: [] };
+
+  const map = scored.map((n: { label: string; summary: string }) => `- ${n.label}: ${n.summary}`).join('\n');
+  const related = neighbours.map((n: { label: string }) => n.label).join(', ');
+  let used = 0;
+  const body = (cards ?? []).map((c: { title: string; content: string; key_points: string[] }) => {
+    const part = `### ${c.title}\n${c.content}\nKey points: ${(c.key_points ?? []).join('; ')}`;
+    used += part.length;
+    return used > 9000 ? '' : part;
+  }).filter(Boolean).join('\n\n');
+
+  return `\n\nQUESTION LOOKUP (from the course concept map — answer the student's question from this):\nMatched concepts:\n${map}\n${related ? `Related concepts: ${related}\n` : ''}${body ? `\nCourse material:\n${body}` : ''}\n\nIf the question is not covered above, say so plainly and answer from general cybersecurity knowledge, labelled as such.`;
+}
+
+// ── Streaming Gemini call ────────────────────────────────────────────────────
+function geminiKeys(): string[] {
+  return (Deno.env.get('GEMINI_API_KEYS') ?? '').split(',').map(k => k.trim()).filter(Boolean);
+}
+
+// One streamed continuation/follow-up call. Returns the finishReason.
+async function complete(model: string, key: string, payload: Parameters<typeof forModel>[1], onText: (t: string) => void): Promise<string> {
+  const r = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${key}&alt=sse`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(forModel(model, payload)), signal: AbortSignal.timeout(45_000) },
+  );
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const reader = r.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = '', finish = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) return finish;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split('\n');
+    buf = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue;
+      let j; try { j = JSON.parse(line.slice(6)); } catch { continue; }
+      finish = j.candidates?.[0]?.finishReason ?? finish;
+      const text = ((j.candidates?.[0]?.content?.parts ?? []) as Array<{ text?: string; thought?: boolean }>)
+        .filter(p => p.text && !p.thought).map(p => p.text).join('');
+      if (text) onText(text);
+    }
+  }
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  if (req.method !== 'POST') return errRes('POST only', 405);
+  const t0 = Date.now();
+
+  try {
+    const auth = req.headers.get('Authorization');
+    if (!auth?.startsWith('Bearer ')) return errRes('Unauthorised', 401);
+    const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+    const { data: { user }, error: authErr } = await sb.auth.getUser(auth.replace('Bearer ', ''));
+    if (authErr || !user) return errRes('Unauthorised — invalid session', 401);
+
+    const { data: profile } = await sb.from('profiles').select('tier, subscription_expires_at').eq('id', user.id).maybeSingle();
+    const body = await req.json() as {
+      system_instruction?: { parts: { text: string }[] };
+      contents: { role: string; parts: { text: string }[] }[];
+      generationConfig?: { maxOutputTokens?: number; temperature?: number; topP?: number };
+      v2?: { courseId?: string; mode?: 'teach' | 'ask' };
+      json?: boolean;                  // quiz / exam / marking
+      followup?: { system?: string };  // callouts, streamed after the teaching, same charge
+    };
+    if (!body.contents?.length) return errRes('contents array required', 400);
+    if (JSON.stringify(body).length > 200_000) return errRes('Payload too large', 413);
+
+    const last = [...body.contents].reverse().find(c => c.role === 'user')?.parts?.map(p => p.text).join(' ') ?? '';
+    // Quiz and exam prompts are built by the app, so only chat messages are gated.
+    const refusal = body.json ? null : blockedInput(last);
+    if (refusal) {
+      return new Response(`data: ${JSON.stringify({ text: `[RESPONSE_START]\n${refusal}` })}\n\n`,
+        { headers: { ...cors, 'Content-Type': 'text/event-stream' } });
+    }
+
+    let system = body.system_instruction?.parts?.map(p => p.text).join('\n') ?? '';
+    // Ask mode: the student's toggle, or a message that reads like their own question.
+    const ask = !!body.v2?.courseId && (body.v2.mode === 'ask' || looksLikeQuestion(last));
+    if (ask) {
+      try { system += await askContext(sb, body.v2!.courseId!, last); }
+      catch (e) { console.warn('[tutor-v2] ask lookup failed, continuing without it:', (e as Error).message); }
+    }
+    if (!body.json) {
+      const { data: style } = await sb.from('student_learning_prefs')
+        .select('depth, tone, example_style').eq('user_id', user.id).maybeSingle();
+      system += styleInstruction(style);
+    }
+
+    const payload = {
+      ...(system ? { system_instruction: { parts: [{ text: system }] } } : {}),
+      contents: body.contents,
+      generationConfig: {
+        maxOutputTokens: Math.min(body.generationConfig?.maxOutputTokens ?? MAX_OUTPUT, MAX_OUTPUT),
+        temperature: body.generationConfig?.temperature ?? 0.4,
+        topP: body.generationConfig?.topP ?? 0.95,
+        // A little thinking for real questions only; teaching restyles cards and needs none.
+        thinkingConfig: { thinkingBudget: ask ? 512 : 0 },
+      },
+    };
+
+    const keys = geminiKeys();
+    if (!keys.length) return errRes('No Gemini API keys configured', 500);
+    const dbMs = Date.now() - t0;
+
+    const rl = await reserveCall(user.id, resolveLimit(profile?.tier ?? null, profile?.subscription_expires_at ?? null), sb);
+    if (!rl.ok) return errRes(rl.reason, 429);
+    const refund = () => sb.rpc('refund_ai_call', { p_user_id: user.id, p_bucket: rl.bucket });
+
+    // ── JSON mode: validate first, charge only if the student gets usable JSON ──
+    if (body.json) {
+      const errs: string[] = [];
+      // Two keys on each model
+      for (const [i, key] of keys.slice(0, 4).entries()) {
+        const model = TUTOR_MODELS[i < 2 ? 0 : 1];
+        try {
+          const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(forModel(model, { ...payload, generationConfig: { ...payload.generationConfig, maxOutputTokens: MAX_OUTPUT, responseMimeType: 'application/json' } })),
+            signal: AbortSignal.timeout(60_000),
+          });
+          if (!r.ok) { errs.push(`HTTP ${r.status}`); continue; }
+          const d = await r.json();
+          const text = ((d.candidates?.[0]?.content?.parts ?? []) as Array<{ text?: string; thought?: boolean }>)
+            .filter(p => p.text && !p.thought).map(p => p.text).join('');
+          JSON.parse(text); // throws on truncated or malformed output
+          return new Response(JSON.stringify({ text, usage: { today: rl.today, limit: rl.limit } }),
+            { headers: { ...cors, 'Content-Type': 'application/json' } });
+        } catch (e) { errs.push((e as Error).message); }
+      }
+      console.warn(`[tutor-v2] json mode failed: ${errs.join(' | ')}`);
+      await refund();
+      return errRes('Could not generate a valid response. You have not been charged for this attempt.', 502);
+    }
+
+    const enc = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(ctrl) {
+        const send = (o: unknown) => ctrl.enqueue(enc.encode(`data: ${JSON.stringify(o)}\n\n`));
+        let sentAny = false;
+        const errs: string[] = [];
+
+        try {
+          // The first 5xx or timeout moves 3.1 straight on to 3.5; 3.5 gets two tries.
+          // A 429 is per key, so it only rotates to the next key.
+          const failures: Record<string, number> = {};
+          const attempts = TUTOR_MODELS.flatMap((model, m) => keys.map(key => ({ model, key, allowed: m + 1 })));
+          for (const { model, key, allowed } of attempts) {
+            if ((failures[model] ?? 0) >= allowed) continue;
+            const fail = () => { failures[model] = (failures[model] ?? 0) + 1; };
+            const abort = new AbortController();
+            let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => abort.abort(new Error(`no first token in ${FIRST_TOKEN_MS}ms`)), FIRST_TOKEN_MS);
+            const rearm = (ms: number) => { if (timer) clearTimeout(timer); timer = setTimeout(() => abort.abort(new Error(`silent for ${ms}ms`)), ms); };
+
+            try {
+              const r = await fetch(
+                `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${key}&alt=sse`,
+                {
+                  method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
+                  // A retry skips thinking so it can start sooner.
+                  body: JSON.stringify(forModel(model, Object.keys(failures).length
+                    ? { ...payload, generationConfig: { ...payload.generationConfig, thinkingConfig: { thinkingBudget: 0 } } }
+                    : payload)),
+                },
+              );
+              if (!r.ok) {
+                errs.push(`${model} …${key.slice(-4)} HTTP ${r.status}`);
+                if (r.status >= 500) fail();
+                if (timer) clearTimeout(timer);
+                continue;
+              }
+              const reader = r.body!.getReader();
+              const dec = new TextDecoder();
+              let buf = '';
+              let full = '';
+              let finish = '';
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                buf += dec.decode(value, { stream: true });
+                const lines = buf.split('\n');
+                buf = lines.pop() ?? '';
+                for (const line of lines) {
+                  if (!line.startsWith('data: ')) continue;
+                  let j; try { j = JSON.parse(line.slice(6)); } catch { continue; }
+                  finish = j.candidates?.[0]?.finishReason ?? finish;
+                  const parts = j.candidates?.[0]?.content?.parts as Array<{ text?: string; thought?: boolean }> | undefined;
+                  const chunk = parts?.filter(p => p.text && !p.thought).map(p => p.text).join('') ?? '';
+                  if (!chunk) continue;
+                  if (!sentAny) {
+                    // The client waits for this marker (same contract as gemini-proxy); we can emit it
+                    // immediately because there is no thinking phase to hide.
+                    send({ text: '[RESPONSE_START]\n' });
+                    console.log(`[tutor-v2] ttft=${Date.now() - t0}ms (setup=${dbMs}ms) model=${model} user=${user.id.slice(0, 8)}`);
+                    sentAny = true;
+                  }
+                  rearm(SILENCE_MS);
+                  full += chunk;
+                  send({ text: redactSecrets(chunk) });
+                }
+              }
+              if (timer) clearTimeout(timer);
+              if (!sentAny) { errs.push(`…${key.slice(-4)} empty stream`); continue; }
+
+              // Cut off at the output ceiling: continue where it stopped (max 2 more calls)
+              for (let n = 0; n < 2 && finish === 'MAX_TOKENS'; n++) {
+                const more = await complete(model, key, {
+                  ...payload,
+                  contents: [...payload.contents,
+                    { role: 'model', parts: [{ text: full }] },
+                    { role: 'user', parts: [{ text: 'Continue exactly where you stopped. Do not repeat anything or add a preamble.' }] }],
+                }, chunk => { full += chunk; send({ text: redactSecrets(chunk) }); });
+                finish = more;
+              }
+
+              // Callouts: a second call with its own output budget. A failure here is not fatal;
+              // the client then generates them the old way.
+              if (body.followup?.system) {
+                try {
+                  await complete(model, key, {
+                    system_instruction: { parts: [{ text: body.followup.system.replace('{{TEACHING}}', () => full.slice(0, 6000)) }] },
+                    contents: [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
+                    generationConfig: { ...payload.generationConfig, maxOutputTokens: 4096, thinkingConfig: { thinkingBudget: 512 } },
+                  }, chunk => send({ callout: redactSecrets(chunk) }));
+                } catch (e) { console.warn('[tutor-v2] callouts failed:', (e as Error).message); }
+              }
+
+              // Success: the reserved message stands
+              send({ usage: { today: rl.today, limit: rl.limit } });
+              console.log(`[tutor-v2] done total=${Date.now() - t0}ms`);
+              ctrl.close();
+              return;
+            } catch (e) {
+              if (timer) clearTimeout(timer);
+              errs.push(`${model} …${key.slice(-4)} ${(e as Error).message}`);
+              fail();
+              if (sentAny) {
+                // Mid-stream failure: do not mix two models' text; let the client fall back and reset.
+                await refund();
+                send({ error: `stream interrupted: ${(e as Error).message}` });
+                ctrl.close();
+                return;
+              }
+            }
+          }
+          console.warn(`[tutor-v2] all keys failed after ${Date.now() - t0}ms: ${errs.join(' | ')}`);
+          const groqKey = Deno.env.get('GROQ_API_KEY');
+          if (groqKey) {
+            try {
+              const model = await streamGroq(groqKey, system, body.contents, chunk => {
+                if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
+                send({ text: redactSecrets(chunk) });
+              });
+              console.log(`[tutor-v2] served by Groq ${model} total=${Date.now() - t0}ms`);
+              send({ usage: { today: rl.today, limit: rl.limit } });
+              ctrl.close();
+              return;
+            } catch (e) {
+              errs.push(`groq: ${(e as Error).message}`);
+              console.warn(`[tutor-v2] groq failed: ${(e as Error).message}`);
+            }
+          } else console.warn('[tutor-v2] GROQ_API_KEY not set, no fast fallback');
+          await refund();
+          send({ error: `tutor-v2 unavailable: ${errs.slice(-2).join(' | ')}` });
+        } catch (unexpected) {
+          await refund();
+          send({ error: `tutor-v2 unexpected error: ${(unexpected as Error).message}` });
+        }
+        ctrl.close();
+      },
+    });
+
+    return new Response(stream, { headers: { ...cors, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } });
+  } catch (e) {
+    console.error('[tutor-v2] fatal:', e);
+    return errRes((e as Error).message, 500);
+  }
+});

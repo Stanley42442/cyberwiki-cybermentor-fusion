@@ -720,8 +720,8 @@ export const ContributionsProvider: React.FC<{ children: React.ReactNode }> = ({
               content: n.content,
               generatedAt: n.generated_at,
               sourceCount: n.source_count ?? 0,
-              syncMetadata: n.sync_metadata,
-              includedContribIds: n.included_contrib_ids ?? [],
+              syncMetadata: n.sync_meta as unknown as { videoUrl: string; timestamps: { time: number; sectionId: string }[] },
+              includedContribIds: n.included_contribution_ids ?? [],
             };
           }
           setStudyNotes(mapped);

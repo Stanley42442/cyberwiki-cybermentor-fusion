@@ -1,7 +1,9 @@
+import { AI_V2 } from '@/lib/featureFlags';
 import { useState, useRef, useCallback, useEffect } from "react";
 import { FONT_SIZES, type FontSizeKey, getSavedFontSize, applyFontSize } from "@/lib/font-size";
 import AvatarCropModal from "@/components/AvatarCropModal";
 import Layout from "@/components/Layout";
+import LearningProfile from "@/components/LearningProfile";
 import { useAuth } from "@/lib/auth-context";
 import { useContributions } from "@/lib/contributions-context";
 import { supabase } from "@/integrations/supabase/client";
@@ -296,6 +298,8 @@ const Profile = () => {
           </div>
         </div>
 
+        {AI_V2 && <LearningProfile userId={user.id} />}
+
         {/* ── Accessibility ── */}
         <div className="card-cyber p-6 mb-6">
           <h2 className="text-lg font-bold text-foreground mb-1">Accessibility</h2>
@@ -422,6 +426,11 @@ const Profile = () => {
           onConfirm={handleCropConfirm}
           onCancel={handleCropCancel}
         />
+      )}
+      {AI_V2 && (
+        <div className="container mx-auto px-4 pb-8 text-center">
+          <Link to="/placement" className="text-sm text-primary hover:underline">Tutor personalisation settings</Link>
+        </div>
       )}
     </Layout>
   );
