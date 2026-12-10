@@ -160,10 +160,11 @@ Spec section 2, bullets "Topic recap chat" and "Resume".
 - Needs deploy:
   - None. No database migration, Edge Function deployment, or production deployment was made.
 - Questions:
-  - Q1 [not blocking]: The one-time replacement question is a second tutor request when an untaught term is detected. The current client/proxy API does not support a regenerate-within-the-same-request flow, so that rare correction may consume an additional AI call. Should this remain as-is, or be moved into a server-side single-message workflow later?
+  - See Q1 in section 6.
 - Status:
   - The A3 code changes are committed and pushed to `feat/ai-v2-complete`. The exact-transcript regression fixture is still outstanding; Task A3 is therefore not marked fully complete. Task B has not been started.
 
 ## 6. Questions (ChatGPT writes here; Claude or the owner answers)
 Format: `Q1 [blocking | not blocking]: question` then `A1: answer`. Continue with everything not blocked.
-(none yet)
+
+Q1 [not blocking]: The one-time replacement question is a second tutor request when an untaught term is detected. The current client/proxy API does not support a regenerate-within-the-same-request flow, so that rare correction may consume an additional AI call. Should this remain as-is, or be moved into a server-side single-message workflow later?
