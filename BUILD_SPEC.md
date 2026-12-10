@@ -141,6 +141,29 @@ Spec section 2, bullets "Topic recap chat" and "Resume".
 - Status:
   - Task A2 implementation and CI builds are complete on `feat/ai-v2-complete`. Task B has not been started.
 
+
+## 5.2 Report back — Task A3 (implementation pushed; one regression fixture detail remains pending)
+
+- What changed (files):
+  - `src/pages/CourseTutorPage.tsx`: client control messages (`[LESSON_CONTINUE]` and `Ready for <block>`) are now excluded from the model's conversation history, so a readiness click cannot be evaluated as a student answer. The first-check instruction explicitly says the student has not answered and requests only a question, with no verdict or feedback. New check instructions include the plan's taught ideas, the active block's teaching text (up to about 2,500 characters), and a round-robin assigned idea. The same taught-material restriction is applied to next checks appended to evaluation replies. New questions are checked for untaught terminology; if found, the client makes one replacement-question request with the blocked terms listed. First-check output is sanitized before both display and persistence. The model is told not to write the understanding prompt; the client strips duplicates and appends it once after callouts.
+  - `src/lib/lessonFlow.ts`: added pure helpers to strip unsolicited leading verdicts, strip duplicated understanding prompts, collect only teaching text for the active block, and detect absent proper names / multi-word technical phrases.
+  - `src/lib/lessonFlow.test.ts`: added regression coverage for leading-verdict removal, the three suspect terms (Leibniz wheel, stepped drum, accumulator wheels), duplicate-prompt removal, and excluding previous blocks/checks/evaluations from the taught-material window.
+  - `src/components/SafeMarkdown.tsx`: splits inline vocabulary entries into separate bullet lines when the model collapses them into one paragraph.
+  - `src/pages/CourseTutorPage.tsx` callout prompt: explicitly requires one vocabulary term per bullet line.
+- Verification:
+  - GitHub Actions run `48442157030` for source commit `419a250b2a53c876310707012e5cbe01d829062d`: full Vitest suite passed (19 tests across 3 files); client-owned next-check guard passed; AI V2 enabled build passed; AI V2 disabled build passed.
+  - Edge Function security workflow `48442157002` for the same source commit passed.
+  - Type-check still reports the same pre-existing repository diagnostics seen in the preceding A2 run; comparison found no additional diagnostics from A3. The workflow continues to treat this step as non-blocking, so this is not a clean type-check.
+- What could not be completed:
+  - The exact raw part 1 and part 2 text from the second real CSC 101 session was not present in the repository or available prior conversation context. The regression test uses representative teaching excerpts and the exact suspect terms named in this spec, not the original full transcript. To satisfy the literal "against the real part 1 and 2 text from this log" acceptance item, that transcript still needs to be supplied and added to the fixture.
+  - No authenticated live tutor walkthrough was available.
+- Needs deploy:
+  - None. No database migration, Edge Function deployment, or production deployment was made.
+- Questions:
+  - Q1 [not blocking]: The one-time replacement question is a second tutor request when an untaught term is detected. The current client/proxy API does not support a regenerate-within-the-same-request flow, so that rare correction may consume an additional AI call. Should this remain as-is, or be moved into a server-side single-message workflow later?
+- Status:
+  - The A3 code changes are committed and pushed to `feat/ai-v2-complete`. The exact-transcript regression fixture is still outstanding; Task A3 is therefore not marked fully complete. Task B has not been started.
+
 ## 6. Questions (ChatGPT writes here; Claude or the owner answers)
 Format: `Q1 [blocking | not blocking]: question` then `A1: answer`. Continue with everything not blocked.
 (none yet)
