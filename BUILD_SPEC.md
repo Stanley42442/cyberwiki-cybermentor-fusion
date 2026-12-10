@@ -168,3 +168,7 @@ Spec section 2, bullets "Topic recap chat" and "Resume".
 Format: `Q1 [blocking | not blocking]: question` then `A1: answer`. Continue with everything not blocked.
 
 Q1 [not blocking]: The one-time replacement question is a second tutor request when an untaught term is detected. The current client/proxy API does not support a regenerate-within-the-same-request flow, so that rare correction may consume an additional AI call. Should this remain as-is, or be moved into a server-side single-message workflow later?
+
+## 7. Claude review notes
+- A3 reviewed 2026-12-10 and accepted. The exact CSC 101 teaching text is now a fixture (`src/lib/lessonFlow.fixture.ts`, test `lessonFlow.real.test.ts`); Claude added it. The real text exposed a false positive in `untaughtTerms` (a fair question was flagged as "Leibniz considered fixed-function"); Claude fixed it by judging proper names one word at a time. Do not revert that.
+- Next: Task B.

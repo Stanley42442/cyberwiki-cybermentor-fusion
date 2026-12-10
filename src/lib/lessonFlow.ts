@@ -128,17 +128,24 @@ export function untaughtTerms(question: string, taughtText: string): string[] {
     const second = words[i + 1].toLocaleLowerCase();
     if (!stop.has(first) && technicalHeads.has(second)) candidates.add(words[i] + ' ' + words[i + 1]);
   }
-  let match: RegExpExecArray | null;
-  const properPhrase = /\b([A-Z][a-z]+(?:['’][A-Z]?[a-z]+)?(?:\s+[a-z][a-z-]+){1,2})\b/g;
-  while ((match = properPhrase.exec(question)) !== null) {
-    const phrase = match[1].trim();
-    const first = phrase.split(/\s+/)[0].toLocaleLowerCase();
-    if (!stop.has(first)) candidates.add(phrase);
+  // Proper names: a capitalised word in mid-sentence, or a pair of capitalised words at a sentence start.
+  // Judged one word at a time so a sentence like "Leibniz considered ..." is not read as a technical phrase.
+  const sentences = question.split(/(?<=[.?!])\s+/);
+  for (const sentence of sentences) {
+    const tokens = sentence.match(/[A-Za-z][A-Za-z'-]*/g) ?? [];
+    tokens.forEach((word, i) => {
+      if (!/^[A-Z][a-z]/.test(word) || stop.has(word.toLocaleLowerCase())) return;
+      const startsSentence = i === 0;
+      if (startsSentence && !/^[A-Z][a-z]/.test(tokens[1] ?? '')) return;
+      candidates.add(word);
+    });
   }
   const taught = taughtText.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim();
   return [...candidates].filter(term => {
     const normalized = term.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim();
-    return normalized && !taught.includes(normalized);
+    if (!normalized) return false;
+    // A single name must appear as a whole word; a phrase must appear as written.
+    return normalized.includes(' ') ? !taught.includes(normalized) : !(' ' + taught + ' ').includes(' ' + normalized + ' ');
   });
 }
 
