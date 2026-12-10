@@ -84,6 +84,24 @@ Reported from a real session (CSC 101, "Early Mechanical Calculation"): the bloc
 8. **Tests.** Add vitest tests for: the part-count rule (pass the planner result and the idea count, check 1, 2 and 3 part cases), reply splitting into feedback and question, and "no next-block text accepted after done".
 9. Fill in "Report back" for A2 before starting Task B.
 
+### Task A3 (do before Task B): logic check quality, from the second real session
+Findings in the log (CSC 101, Early Mechanical Calculation, 2 teaching parts then 3 checks):
+1. **Check 1 started with a verdict nobody asked for.** The first check message began "Correct. The Abacus and the gear-based calculators ... were indeed specialized" before the student had answered anything. The "I'm ready for the Logic Checks" click was treated as an answer.
+2. **Check 3 tested something that was never taught.** It asked about "Leibniz wheel / stepped drum", which appeared in neither teaching part. Check 2 relied on "accumulator wheels", also never introduced. This breaks the existing rule that a check may only test terms taught in the block.
+3. **"Did that make sense? Continue, or ask me anything about this part." appears twice** at the end of part 2 (once from the model before the callouts, once from the client after them).
+4. (Low priority) The vocabulary callout prints all terms in one run-on paragraph (" - Term — definition - Term ..."). Render one term per line.
+
+Do:
+1. **First check.** When the check phase starts from the ready button, send a dedicated instruction: "Ask Logic Check 1 of N. The student has not answered anything yet. Do not give a verdict, praise, or feedback. Output only the question." In the client, if the reply to a first check, or to any check request with no pending answer, starts with a verdict word (Correct, Incorrect, Partially), strip that leading verdict block before display and before recording the question.
+2. **Only taught material.**
+   - Give each check instruction the taught ideas for the block (the plan's ideas, plus the text of the teaching parts, trimmed to about 2,500 characters) and the line: "Test ONLY ideas and terms that appear in this taught material. Do not introduce new people, devices, terms or facts."
+   - Assign each check its own ideas (check k uses ideas round-robin from the plan) so the three checks cover different ground.
+   - Add a pure function `untaughtTerms(question, taughtText)` in `lessonFlow.ts` that returns capitalised names and multi-word technical phrases from the question that do not occur in the taught text (case-insensitive, ignore common words and the block name). If it returns any, re-ask ONCE with the list ("Do not use: ...") and accept the second result. Count the re-ask as the same message in quota if possible; if not, note it in "Questions".
+3. **Duplicate prompt.** Tell the model not to write the understanding line, strip it from model output if present, and have the client show it once, after the callouts.
+4. **Vocabulary callout formatting** (low priority): one term per line.
+5. **Tests:** leading-verdict stripping, `untaughtTerms` (with the "Leibniz wheel / stepped drum / accumulator wheels" case against the real part 1 and 2 text from this log), duplicate prompt stripping.
+6. Fill in "Report back" for A3 before starting Task B.
+
 ### Task B: one thread per subtopic with cross-thread memory
 Spec section 2, bullets "Memory per thread" and "Each subtopic starts a new chat thread". Reuse `chat_threads`, `chat_memory` and `src/lib/chatMemory.ts`. Add a helper that returns the capped "Earlier in this topic" text from sibling threads. Add tests for the cap and for excluding other topics.
 
