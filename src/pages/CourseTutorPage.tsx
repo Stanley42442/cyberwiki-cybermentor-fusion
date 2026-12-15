@@ -4,7 +4,7 @@
 // Conversations keyed by topic_id + mode (course-learn, course-quiz, etc.)
 
 import { fetchMemoryContext, trackQuiz } from '@/lib/conceptMemory';
-import { forgetChat, memoryBlock, recentWindow, rememberOlder } from '@/lib/chatMemory';
+import { earlierTopicMemory, forgetChat, memoryBlock, recentWindow, rememberOlder } from '@/lib/chatMemory';
 import ChatThreads from '@/components/ChatThreads';
 import { extractJson } from '@/lib/aiJson';
 import { callJsonV2 } from '@/lib/tutorV2';
@@ -1086,6 +1086,7 @@ function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'questi
   if (intent === 'teach') return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — authoritative state.',
     'Block: "' + flow.blockName + '". Teach part ' + flow.part + ' of ' + flow.parts + ': "' + (currentPart?.title ?? flow.partTitles[flow.part - 1] ?? ('Part ' + flow.part)) + '".',
+    ...(flow.part === 1 ? ['Open with a concise overview of this subtopic and explain how it fits into the parent topic before teaching its assigned ideas.'] : []),
     'Target 250–500 words. Expand to fit the assigned ideas; do not stop at a short paragraph. Include a worked example with real numbers wherever the block has a numerical or practical mechanism.',
     'Earlier parts already covered (do not re-explain or summarise them):\n' + earlierParts,
     'Do not re-explain these. Cover ONLY this part’s ideas: ' + currentIdeas.join('; '),
@@ -1464,6 +1465,7 @@ export default function CourseTutorPage() {
   // A named chat adds its id to the key; the topic's main chat keeps the old key.
   const threadRef = useRef<string | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
+  const activeSubtopicRef = useRef<string | null>(null);
   const modeKey = (cid: string, slug: string, m: Mode) =>
     `course-${cid}-${slug}:course-${m}${threadRef.current ? `::${threadRef.current}` : ''}`;
   const legacyKey = (cid: string, slug: string) => `course-${cid}-${slug}`;  // backward compat
@@ -1639,6 +1641,7 @@ export default function CourseTutorPage() {
   const selectTopic = useCallback(async (cid: string, topic: CourseTopic, thread: string | null = null) => {
     threadRef.current = thread;
     setThreadId(thread);
+    activeSubtopicRef.current = null;
     setActiveCourseId(cid);
     setActiveTopic(topic);
     setInput('');
@@ -1863,12 +1866,32 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     // On retry, the user's message is already sitting in `messages` from the
     // failed attempt — re-appending it here was duplicating it in the
     // transcript every time "Try again" was clicked.
-    let updated: Msg[] = isRetry ? messages : [...messages, { role: 'user', content: text, ...(AI_V2 && (isLessonControl || !!readyMatch) ? { isInternal: true } : {}) }];
+    let updated: Msg[] = isRetry ? messages : AI_V2 && isTeachingBlock
+      ? [{ role: 'user', content: text, isInternal: true }]
+      : [...messages, { role: 'user', content: text, ...(AI_V2 && (isLessonControl || !!readyMatch) ? { isInternal: true } : {}) }];
     if (!isRetry) setMessages(updated);
     setLoading(true);
     const controller = new AbortController();
     abortControllerRef.current = controller;
     try {
+      // Every AI V2 subtopic begins in its own named thread. Keep the same
+      // thread when a failed first request is retried.
+      if (AI_V2 && mode === 'learn' && isTeachingBlock && user && activeTopic && activeCourseId
+        && activeSubtopicRef.current !== teachingBlockName) {
+        const { data: created, error: createError } = await supabase.from('chat_threads')
+          .insert({
+            user_id: user.id,
+            course_id: activeCourseId,
+            topic_id: activeTopic.id,
+            title: teachingBlockName,
+          })
+          .select('id')
+          .single();
+        if (createError || !created) throw createError ?? new Error('Could not create the subtopic chat.');
+        threadRef.current = created.id;
+        activeSubtopicRef.current = teachingBlockName;
+        setThreadId(created.id);
+      }
       // Prepare or advance the client-owned lesson state before constructing the model instruction.
       let flowForCall: LessonFlowState | null = AI_V2 && mode === 'learn' ? lessonFlow : null;
       let lessonIntent: 'teach' | 'question' | 'check' | 'evaluate' | null = null;
@@ -1930,6 +1953,15 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       const condensed = AI_V2 ? updated : await condense(updated);
       const chatKey = modeKey(activeCourseId, activeTopic.slug, mode);
       const earlier = AI_V2 ? await memoryBlock(chatKey).catch(() => '') : '';
+      const topicEarlier = AI_V2 && user && activeTopic && threadRef.current
+        ? await earlierTopicMemory({
+            userId: user.id,
+            courseId: activeCourseId,
+            topicId: activeTopic.id,
+            topicSlug: activeTopic.slug,
+            activeThreadId: threadRef.current,
+          }).catch(() => '')
+        : '';
       const taughtMaterial = flowForCall
         ? [
             'Block: ' + flowForCall.blockName,
@@ -1964,7 +1996,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         },
       };
       const flowInstruction = flowForCall && lessonIntent ? '\n\n' + buildLessonInstruction(flowForCall, lessonIntent, taughtMaterial) : '';
-      let reply = await callAIStream(getPrompt(mode) + earlier + flowInstruction, modelHistory, (partial) => {
+      let reply = await callAIStream(getPrompt(mode) + earlier + topicEarlier + flowInstruction, modelHistory, (partial) => {
         if (partial === '') {
           // Reset signal from server — model failed after already streaming content.
           // Wipe both refs so the drain timer clears the display before the next
