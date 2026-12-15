@@ -40,7 +40,11 @@ export async function streamGroq(key: string, system: string, contents: Turn[], 
         }),
         signal: AbortSignal.timeout(30_000),
       });
-      if (!r.ok) { errs.push(`${model} HTTP ${r.status}`); break; }
+      if (!r.ok) {
+        errs.push(`${model} HTTP ${r.status}`);
+        if (emittedAny) throw new Error(`${model} continuation failed after partial output (HTTP ${r.status})`);
+        break;
+      }
       const reader = r.body!.getReader();
       const dec = new TextDecoder();
       let buf = '';
@@ -72,7 +76,9 @@ export async function streamGroq(key: string, system: string, contents: Turn[], 
         errs.push(`${model} empty`);
         break;
       }
+      if (!finishReason) throw new Error(`${model} stream ended without a finish reason`);
       if (finishReason !== 'length') return { model, finishReason };
+      if (jsonMode) throw new Error(`${model} JSON output reached the token limit; partial JSON cannot be safely continued`);
       if (continuation === 2) throw new Error(`${model} reached the output limit after two continuations`);
       conversation = [
         ...conversation,
@@ -82,7 +88,6 @@ export async function streamGroq(key: string, system: string, contents: Turn[], 
       sent = false;
       responseText = '';
       }
-      if (sent) return { model, finishReason };
       if (emittedAny) throw new Error(`${model} continuation did not complete`);
       errs.push(`${model} empty`);
     } catch (e) {
