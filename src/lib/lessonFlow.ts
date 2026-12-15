@@ -218,6 +218,17 @@ export function clearPendingLessonAction(state: LessonFlowState): LessonFlowStat
   return { ...state, pendingAction: null };
 }
 
+/** Keep at most one assistant result for each durable action identifier. */
+export function dedupeActionMessages<T extends { actionId?: string }>(messages: T[]): T[] {
+  const completed = new Set<string>();
+  return messages.filter(message => {
+    if (!message.actionId) return true;
+    if (completed.has(message.actionId)) return false;
+    completed.add(message.actionId);
+    return true;
+  });
+}
+
 export function createLessonFlow(parts: number, checks = LOGIC_CHECKS_PER_BLOCK, partTitles: string[] = [], blockName = '', partIdeas: string[][] = []): LessonFlowState {
   const safeParts = Math.max(1, Math.min(3, Math.floor(parts)));
   const safeChecks = Math.max(1, Math.floor(checks));
