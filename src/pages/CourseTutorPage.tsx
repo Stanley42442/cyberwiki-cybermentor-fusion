@@ -1700,6 +1700,31 @@ export default function CourseTutorPage() {
     setQuizPhase('idle'); setQuizQs([]); setQuizAns({}); setQuizResult(null);
     setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null);
     setTimerOn(false); setExamTimer(2700);
+    // On a new device/session, recover the most recently updated pending V2
+    // subtopic thread from Supabase before loading a conversation. Browser storage
+    // is deliberately not the source of truth for the active lesson thread.
+    if (AI_V2 && user && !thread) {
+      const prefix = `lesson-flow:course-${cid}-${topic.slug}:course-learn::`;
+      const { data: savedThreadStates, error: threadStateError } = await supabase.from('session_states')
+        .select('session_key,state,updated_at')
+        .eq('user_id', user.id)
+        .like('session_key', `${prefix}%`)
+        .order('updated_at', { ascending: false })
+        .limit(30);
+      if (threadStateError) {
+        setHistoryLoadFailed(true);
+        setError('Your saved lesson thread could not be recovered. Reconnect and retry loading before continuing.');
+        return;
+      }
+      const pendingThreadState = (savedThreadStates ?? []).find(row => !!restoreLessonFlow(row.state)?.pendingAction);
+      if (pendingThreadState) {
+        const recoveredThreadId = pendingThreadState.session_key.slice(prefix.length);
+        if (recoveredThreadId) {
+          threadRef.current = recoveredThreadId;
+          setThreadId(recoveredThreadId);
+        }
+      }
+    }
     // Load existing learn conversation
     // null = query failed (network/timeout) — show a retry prompt, never start fresh
     setHistoryLoadFailed(false);
