@@ -1538,12 +1538,20 @@ export default function CourseTutorPage() {
   const saveConv = useCallback(async (cid: string, topic: CourseTopic, m: Mode, msgs: Msg[]) => {
     if (!user) return;
     const key = modeKey(cid, topic.slug, m);
-    convCache.current.set(key, msgs);
+    const seenActionIds = new Set<string>();
+    const durableMessages = msgs.filter(message => {
+      if (!message.actionId) return true;
+      if (seenActionIds.has(message.actionId)) return false;
+      seenActionIds.add(message.actionId);
+      return true;
+    });
     const { error } = await supabase.from('conversations').upsert(
-      { user_id: user.id, topic_id: key, mode: `course-${m}`, messages: msgs as unknown as Record<string, unknown>[], updated_at: new Date().toISOString() },
+      { user_id: user.id, topic_id: key, mode: `course-${m}`, messages: durableMessages as unknown as Record<string, unknown>[], updated_at: new Date().toISOString() },
       { onConflict: 'user_id,topic_id,mode' }
     );
     if (error) throw error;
+    // The in-memory cache must never claim a write succeeded before Supabase confirms it.
+    convCache.current.set(key, durableMessages);
   }, [user]);
 
   const condense = useCallback(async (msgs: Msg[]): Promise<Msg[]> => {
@@ -1885,38 +1893,90 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     const controller = new AbortController();
     abortControllerRef.current = controller;
     try {
-      // Every AI V2 subtopic begins in its own named thread. Keep the same
-      // thread when a failed first request is retried.
-      if (AI_V2 && mode === 'learn' && isTeachingBlock && user && activeTopic && activeCourseId
-        && activeSubtopicRef.current !== teachingBlockName) {
-        const { data: created, error: createError } = await supabase.from('chat_threads')
-          .insert({
-            user_id: user.id,
-            course_id: activeCourseId,
-            topic_id: activeTopic.id,
-            title: teachingBlockName,
-          })
-          .select('id')
-          .single();
-        if (createError || !created) throw createError ?? new Error('Could not create the subtopic chat.');
-        threadRef.current = created.id;
-        activeSubtopicRef.current = teachingBlockName;
-        setThreadId(created.id);
-      }
-      // Prepare or advance the client-owned lesson state before constructing the model instruction.
+      // Record a block transition on the source thread BEFORE creating or switching
+      // to the destination thread. The destination UUID is stable across retries.
       let flowForCall: LessonFlowState | null = AI_V2 && mode === 'learn' ? lessonFlow : null;
       let lessonIntent: 'teach' | 'question' | 'check' | 'evaluate' | null = null;
+      if (AI_V2 && mode === 'learn' && readyMatch && user) {
+        const prior = flowForCall?.pendingAction;
+        const pendingFlow = setPendingLessonAction(flowForCall ?? createLessonFlow(1, LOGIC_CHECKS_PER_BLOCK, [], readyMatch), {
+          id: prior?.id ?? crypto.randomUUID(),
+          kind: 'next_block',
+          text,
+          targetBlock: readyMatch,
+          targetThreadId: prior?.targetThreadId ?? crypto.randomUUID(),
+          sourceThreadId: prior?.sourceThreadId ?? threadRef.current,
+          sourceSessionKey: prior?.sourceSessionKey ?? lessonSessionKey(activeCourseId, activeTopic.slug, mode),
+          expectedState: 'destination_thread_created_and_first_response_saved',
+          context: prior?.context ?? {
+            courseId: activeCourseId,
+            topicId: activeTopic.id,
+            blockName: readyMatch,
+            phase: 'teach',
+            part: 1,
+            check: 0,
+            recentMessages: messages.filter(message => !message.isInternal).slice(-8).map(({ role, content }) => ({ role, content })),
+          },
+          createdAt: prior?.createdAt ?? new Date().toISOString(),
+        });
+        await saveLessonProgress(activeCourseId, activeTopic, 'learn', pendingFlow);
+        setLessonFlow(pendingFlow);
+        flowForCall = pendingFlow;
+      }
+      // Reuse the action's preallocated thread id. A retry after refresh finds the
+      // same row instead of creating another subtopic thread.
+      if (AI_V2 && mode === 'learn' && isTeachingBlock && user && activeTopic && activeCourseId
+        && activeSubtopicRef.current !== teachingBlockName) {
+        const targetThreadId = flowForCall?.pendingAction?.targetThreadId;
+        if (!targetThreadId) throw new Error('The saved block transition has no destination thread id. Retry the transition.');
+        const { data: existingThread, error: lookupError } = await supabase.from('chat_threads')
+          .select('id').eq('id', targetThreadId).eq('user_id', user.id).maybeSingle();
+        if (lookupError) throw lookupError;
+        let destination = existingThread;
+        if (!destination) {
+          const { data: inserted, error: createError } = await supabase.from('chat_threads')
+            .insert({ id: targetThreadId, user_id: user.id, course_id: activeCourseId, topic_id: activeTopic.id, title: teachingBlockName })
+            .select('id').single();
+          if (createError?.code === '23505') {
+            const { data: raced, error: raceError } = await supabase.from('chat_threads')
+              .select('id').eq('id', targetThreadId).eq('user_id', user.id).single();
+            if (raceError) throw raceError;
+            destination = raced;
+          } else if (createError || !inserted) {
+            throw createError ?? new Error('Could not create the subtopic chat.');
+          } else {
+            destination = inserted;
+          }
+        }
+        threadRef.current = destination.id;
+        activeSubtopicRef.current = teachingBlockName;
+        setThreadId(destination.id);
+      }
       if (AI_V2 && mode === 'learn') {
         if (readyMatch) {
           // Persist the block-start intent before even planning the lesson. If planning or
           // generation fails, the student can resume the exact action on another device.
-          const priorPlanningAction = isRetry ? lessonFlow?.pendingAction : null;
+          const priorPlanningAction = flowForCall?.pendingAction ?? (isRetry ? lessonFlow?.pendingAction : null);
           flowForCall = setPendingLessonAction(createLessonFlow(1, LOGIC_CHECKS_PER_BLOCK, [], readyMatch), {
             id: priorPlanningAction?.id ?? crypto.randomUUID(),
             kind: 'next_block',
             text,
             targetBlock: readyMatch,
-            sourceThreadId: pendingTransitionRef.current?.threadId ?? null,
+            targetThreadId: priorPlanningAction?.targetThreadId ?? crypto.randomUUID(),
+            sourceThreadId: priorPlanningAction?.sourceThreadId ?? pendingTransitionRef.current?.threadId ?? null,
+            sourceSessionKey: priorPlanningAction?.sourceSessionKey ?? (pendingTransitionRef.current?.threadId
+              ? `lesson-flow:course-${activeCourseId}-${activeTopic.slug}:course-learn::${pendingTransitionRef.current.threadId}`
+              : null),
+            expectedState: 'destination_thread_created_and_first_response_saved',
+            context: priorPlanningAction?.context ?? {
+              courseId: activeCourseId,
+              topicId: activeTopic.id,
+              blockName: readyMatch,
+              phase: 'teach',
+              part: 1,
+              check: 0,
+              recentMessages: messages.filter(message => !message.isInternal).slice(-8).map(({ role, content }) => ({ role, content })),
+            },
             createdAt: priorPlanningAction?.createdAt ?? new Date().toISOString(),
           });
           setLessonFlow(flowForCall);
@@ -1990,12 +2050,30 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       if (AI_V2 && mode === 'learn' && flowForCall) {
         const priorPending = flowForCall.pendingAction ?? (isRetry ? lessonFlow?.pendingAction : null);
         const actionId = priorPending?.id ?? crypto.randomUUID();
+        const actionKind = readyMatch
+          ? 'next_block'
+          : isLessonContinue
+            ? (flowForCall.phase === 'check' ? 'start_logic_checks' : 'continue_part')
+            : 'retry_response';
         flowForCall = setPendingLessonAction(flowForCall, {
           id: actionId,
-          kind: readyMatch ? 'next_block' : 'retry_response',
+          kind: actionKind,
           text,
           targetBlock: readyMatch || null,
+          targetThreadId: priorPending?.targetThreadId ?? null,
           sourceThreadId: priorPending?.sourceThreadId ?? null,
+          sourceSessionKey: priorPending?.sourceSessionKey ?? lessonSessionKey(activeCourseId, activeTopic.slug, mode),
+          expectedState: `${flowForCall.phase}:part-${flowForCall.part}:check-${flowForCall.check}`,
+          context: priorPending?.context ?? {
+            courseId: activeCourseId,
+            topicId: activeTopic.id,
+            blockName: flowForCall.blockName,
+            phase: flowForCall.phase,
+            part: flowForCall.part,
+            check: flowForCall.check,
+            currentQuestion: flowForCall.currentQuestion,
+            recentMessages: updated.filter(message => !message.isInternal).slice(-8).map(({ role, content }) => ({ role, content })),
+          },
           createdAt: priorPending?.createdAt ?? new Date().toISOString(),
         });
         setLessonFlow(flowForCall);
@@ -2228,24 +2306,28 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       await saveConv(activeCourseId, activeTopic, mode, final);
       const completedPendingAction = flowForCall?.pendingAction;
       if (AI_V2 && flowForCall?.pendingAction) {
-        flowForCall = clearPendingLessonAction(flowForCall);
-        setLessonFlow(flowForCall);
-        await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
+        const clearedFlow = clearPendingLessonAction(flowForCall);
+        // Persist the cleared marker first. If this write fails, the visible retry
+        // control and the database action both remain available.
+        await saveLessonProgress(activeCourseId, activeTopic, 'learn', clearedFlow);
+        flowForCall = clearedFlow;
+        setLessonFlow(clearedFlow);
       }
-      // Once the next block has produced and saved its first response, retire the
-      // previous block's gate. The source thread id is stored in the pending action,
-      // so this also works if the student refreshed or changed devices mid-transition.
-      const sourceThreadId = completedPendingAction?.sourceThreadId ?? pendingTransitionRef.current?.threadId ?? null;
-      if (AI_V2 && sourceThreadId && activeCourseId && activeTopic && user) {
-        const oldKey = `lesson-flow:course-${activeCourseId}-${activeTopic.slug}:course-learn::${sourceThreadId}`;
+      // Retire the source gate only after the destination thread, initial state,
+      // and first assistant response have all been saved successfully.
+      const sourceSessionKey = completedPendingAction?.sourceSessionKey ??
+        (completedPendingAction?.sourceThreadId
+          ? `lesson-flow:course-${activeCourseId}-${activeTopic.slug}:course-learn::${completedPendingAction.sourceThreadId}`
+          : null);
+      if (AI_V2 && sourceSessionKey && activeCourseId && activeTopic && user) {
         const { data: oldStateRow, error: oldStateError } = await supabase.from('session_states')
-          .select('state').eq('user_id', user.id).eq('session_key', oldKey).maybeSingle();
+          .select('state').eq('user_id', user.id).eq('session_key', sourceSessionKey).maybeSingle();
         if (oldStateError) throw oldStateError;
         const oldFlow = restoreLessonFlow(oldStateRow?.state);
-        if (oldFlow) {
+        if (oldFlow?.pendingAction?.id === completedPendingAction?.id) {
           const retiredFlow = { ...oldFlow, nextBlockName: null, pendingAction: null };
           const { error: transitionSaveError } = await supabase.from('session_states').upsert(
-            { user_id: user.id, session_key: oldKey, state: retiredFlow as unknown as import('@/integrations/supabase/types').Json, updated_at: new Date().toISOString() },
+            { user_id: user.id, session_key: sourceSessionKey, state: retiredFlow as unknown as import('@/integrations/supabase/types').Json, updated_at: new Date().toISOString() },
             { onConflict: 'user_id,session_key' },
           );
           if (transitionSaveError) throw transitionSaveError;
@@ -2271,7 +2353,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         console.error('[AI] request failed:', (e as Error).message);
         setError((e as Error).message);
       }
-      if (AI_V2 && readyMatch && activeSubtopicRef.current !== readyMatch) {
+      if (AI_V2 && readyMatch) {
         setAwaitingConfirmation(true);
         setNextBlockName(readyMatch);
       }
@@ -2972,7 +3054,15 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                     </button>
                   )}
                   {AI_V2 && mode === 'learn' && lessonFlow?.pendingAction && !loading && (
-                    <button type="button" onClick={() => send(lessonFlow.pendingAction!.text, true)} className="w-full mb-2 px-4 py-2.5 rounded-xl border border-destructive/40 bg-destructive/10 text-destructive text-sm font-semibold">{lessonFlow.pendingAction.kind === 'next_block' ? `Retry starting ${lessonFlow.pendingAction.targetBlock ?? 'the next block'} →` : 'Retry the pending AI response →'}</button>
+                    <button type="button" onClick={() => send(lessonFlow.pendingAction!.text, true)} className="w-full mb-2 px-4 py-2.5 rounded-xl border border-destructive/40 bg-destructive/10 text-destructive text-sm font-semibold">
+                      {lessonFlow.pendingAction.kind === 'next_block'
+                        ? `Continue to ${lessonFlow.pendingAction.targetBlock ?? 'the next block'} →`
+                        : lessonFlow.pendingAction.kind === 'continue_part'
+                          ? 'Continue →'
+                          : lessonFlow.pendingAction.kind === 'start_logic_checks'
+                            ? "I'm ready for the Logic Checks →"
+                            : 'Retry the pending AI response →'}
+                    </button>
                   )}
                   {AI_V2 && mode === 'learn' && lessonFlow?.phase === 'teach' && !loading && (
                     <div className="w-full mb-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2">
