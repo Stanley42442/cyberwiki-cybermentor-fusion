@@ -169,6 +169,23 @@ describe('lesson flow', () => {
     });
   });
 
+  it('restores the parent topic block order before the first subtopic is entered', () => {
+    const rootOverview = {
+      ...createLessonFlow(1, LOGIC_CHECKS_PER_BLOCK, [], ''),
+      topicBlocks: ['The Genesis of Computation', 'Information Theory and Data Representation', 'Digital Logic and Microarchitecture'],
+      blockIndex: 0,
+      blockCount: 3,
+      nextBlockName: 'The Genesis of Computation',
+    };
+    expect(restoreLessonFlow(JSON.parse(JSON.stringify(rootOverview)))).toMatchObject({
+      blockName: '',
+      blockIndex: 0,
+      blockCount: 3,
+      topicBlocks: rootOverview.topicBlocks,
+      nextBlockName: 'The Genesis of Computation',
+    });
+  });
+
   it('restores older saved lesson states without discarding their part titles', () => {
     const legacy = {
       part: 2, parts: 2, check: 0, checks: 3, phase: 'teach',
