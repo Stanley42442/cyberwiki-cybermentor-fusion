@@ -291,7 +291,7 @@ Deno.serve(async (req) => {
             try {
               let groqFull = '';
               const result = await streamGroq(groqKey, system, body.contents, chunk => {
-                if (!sentAny) { send({ text: '[RESPONSE_START]\\n' }); sentAny = true; }
+                if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
                 groqFull += chunk;
                 send({ text: redactSecrets(chunk) });
               });
@@ -353,7 +353,7 @@ Deno.serve(async (req) => {
                 const chunk = (candidates?.[0]?.content?.parts ?? []).filter(p => p.text && !p.thought).map(p => p.text).join('');
                 if (!chunk) return;
                 if (!sentAny) {
-                  send({ text: '[RESPONSE_START]\\n' });
+                  send({ text: '[RESPONSE_START]\n' });
                   console.log(`[tutor-v2] ttft=${Date.now() - t0}ms (setup=${dbMs}ms) model=${model} user=${user.id.slice(0, 8)}`);
                   sentAny = true;
                 }
