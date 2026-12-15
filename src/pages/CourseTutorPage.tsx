@@ -28,7 +28,7 @@ import { useLearnerProfile } from '@/lib/learner-profile';
 import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchLessonBlockContext } from '@/lib/tutorV2';
-import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, type LessonFlowState } from '@/lib/lessonFlow';
+import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, setPendingLessonAction, clearPendingLessonAction, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -148,7 +148,7 @@ const SUMMARY_TRIGGER = 20;
 type Mode = 'learn' | 'quiz' | 'exam' | 'lab' | 'scenario';
 type QuizPhase  = 'idle' | 'loading' | 'form' | 'grading' | 'done';
 type ExamPhase  = 'idle' | 'loading' | 'form' | 'grading' | 'done';
-interface Msg       { role: 'user' | 'assistant'; content: string; isSummary?: boolean; isLogicCheck?: boolean; isInternal?: boolean; verdict?: 'correct' | 'partial' | 'incorrect' }
+interface Msg       { role: 'user' | 'assistant'; content: string; isSummary?: boolean; isLogicCheck?: boolean; isInternal?: boolean; verdict?: 'correct' | 'partial' | 'incorrect'; actionId?: string }
 
 // ── Block gate parser ─────────────────────────────────────────────────────────
 // The AI appends a hidden HTML comment marker when it finishes a block.
@@ -1684,13 +1684,14 @@ export default function CourseTutorPage() {
     }
     const restoredFlow = await loadLessonProgress(cid, topic, 'learn');
     if (AI_V2 && saved?.length) {
-      const blockNames = extractTopicBlocks(saved[0]?.content ?? '');
+      const blockNames = extractTopicBlocks(saved.find(message => message.role === 'assistant' && !message.isInternal)?.content ?? '');
+      if (restoredFlow?.pendingAction) lastSentTextRef.current = restoredFlow.pendingAction.text;
       if (!restoredFlow) {
         setAwaitingConfirmation(!!blockNames[0]);
         setNextBlockName(blockNames[0] ?? null);
       } else if (restoredFlow.phase === 'done') {
         const currentIndex = blockNames.findIndex(name => name.toLocaleLowerCase() === restoredFlow.blockName.toLocaleLowerCase());
-        const nextName = currentIndex >= 0 ? blockNames[currentIndex + 1] ?? null : null;
+        const nextName = restoredFlow.nextBlockName ?? (currentIndex >= 0 ? blockNames[currentIndex + 1] ?? null : null);
         setAwaitingConfirmation(!!nextName);
         setNextBlockName(nextName);
       } else {
@@ -1927,6 +1928,9 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             readyMatch,
             partPlan.map(part => part.ideas),
           );
+          const topicBlocks = extractTopicBlocks(messages.find(message => message.role === 'assistant' && !message.isInternal)?.content ?? '');
+          const currentBlockIndex = topicBlocks.findIndex(name => name.toLocaleLowerCase() === readyMatch.toLocaleLowerCase());
+          flowForCall = { ...flowForCall, blockIndex: currentBlockIndex >= 0 ? currentBlockIndex + 1 : null, blockCount: topicBlocks.length || null, nextBlockName: currentBlockIndex >= 0 ? topicBlocks[currentBlockIndex + 1] ?? null : null };
           setLessonFlow(flowForCall);
           await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
           lessonIntent = 'teach';
@@ -1949,6 +1953,22 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           lessonIntent = 'evaluate';
         }
       }
+      // Persist the user's turn and retry intent before calling the provider. The saved
+      // action is restored after reload/sign-in and is cleared only after the reply is saved.
+      if (AI_V2 && mode === 'learn' && flowForCall) {
+        const priorPending = isRetry ? lessonFlow?.pendingAction : null;
+        const actionId = priorPending?.id ?? crypto.randomUUID();
+        flowForCall = setPendingLessonAction(flowForCall, {
+          id: actionId,
+          kind: readyMatch ? 'next_block' : 'retry_response',
+          text,
+          targetBlock: readyMatch || null,
+          createdAt: priorPending?.createdAt ?? new Date().toISOString(),
+        });
+        setLessonFlow(flowForCall);
+        await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
+      }
+      await saveConv(activeCourseId, activeTopic, mode, updated);
       // v2 keeps the full log and sends a window plus stored memory instead of rewriting history.
       const condensed = AI_V2 ? updated : await condense(updated);
       const chatKey = modeKey(activeCourseId, activeTopic.slug, mode);
@@ -2149,9 +2169,10 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         teachingReply = teachingReply.trim() + '\n\nDid that make sense? Continue, or ask me anything about this part.';
       }
 
+      const completedActionId = flowForCall?.pendingAction?.id;
       const final: Msg[] = [
         ...condensed,
-        { role: 'assistant', content: teachingReply, ...(lessonIntent === 'check' ? { isLogicCheck: true } : {}), ...(lessonIntent === 'evaluate' ? { verdict: lessonVerdictKind(reply) } : {}) },
+        { role: 'assistant', content: teachingReply, ...(completedActionId ? { actionId: completedActionId } : {}), ...(lessonIntent === 'check' ? { isLogicCheck: true } : {}), ...(lessonIntent === 'evaluate' ? { verdict: lessonVerdictKind(reply) } : {}) },
         ...(evaluationQuestion ? [{ role: 'assistant' as const, content: evaluationQuestion, isLogicCheck: true }] : []),
       ];
       setStreamingContent(null);
@@ -2159,9 +2180,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       setMessages(final);
       if (lessonIntent && flowForCall) {
         if (lessonIntent === 'evaluate' && flowForCall.phase === 'done') {
-          const blockNames = extractTopicBlocks(messages[0]?.content ?? '');
-          const currentIndex = blockNames.findIndex(name => name.toLocaleLowerCase() === flowForCall?.blockName.toLocaleLowerCase());
-          const nextName = currentIndex >= 0 ? blockNames[currentIndex + 1] ?? null : null;
+          const nextName = flowForCall.nextBlockName ?? null;
           setAwaitingConfirmation(!!nextName);
           setNextBlockName(nextName);
         } else {
@@ -2174,6 +2193,11 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         if (!AI_V2) saveBlockGate(activeCourseId, activeTopic.id, gate.awaitingConfirmation, gate.nextBlock);
       }
       await saveConv(activeCourseId, activeTopic, mode, final);
+      if (AI_V2 && flowForCall?.pendingAction) {
+        flowForCall = clearPendingLessonAction(flowForCall);
+        setLessonFlow(flowForCall);
+        await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
+      }
 
       // Each evaluation now carries its next check in the same model call.
       // The client only persists the split feedback/question and never starts the next block itself.
@@ -2473,10 +2497,9 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                   <div className="font-mono text-[0.6875rem] text-gold font-semibold">{activeCourse?.code}</div>
                   <div className="font-semibold text-sm text-foreground truncate">{activeTopic.name}</div>
               {AI_V2 && mode === 'learn' && lessonFlow && (() => {
-                const names = extractTopicBlocks(messages[0]?.content ?? '');
-                const index = names.findIndex(name => name.toLocaleLowerCase() === lessonFlow.blockName.toLocaleLowerCase());
                 const progress = lessonFlow.phase === 'teach' ? `part ${lessonFlow.part} of ${lessonFlow.parts}` : lessonFlow.phase === 'check' ? `check ${lessonFlow.check} of ${lessonFlow.checks}` : 'complete';
-                return <div className="text-[0.625rem] font-mono text-primary/80 mt-0.5">Block {index >= 0 ? index + 1 : '—'} of {names.length || '—'} · {progress}</div>;
+                const position = lessonFlow.blockIndex && lessonFlow.blockCount ? `Block ${lessonFlow.blockIndex} of ${lessonFlow.blockCount}` : `Block ${lessonFlow.blockName}`;
+                return <div className="text-[0.625rem] font-mono text-primary/80 mt-0.5">{position} · {progress}</div>;
               })()}
                 </>
               ) : (
@@ -2890,6 +2913,9 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                       Ask a question: {askMode ? 'on' : 'off'}
                     </button>
                   )}
+                  {AI_V2 && mode === 'learn' && lessonFlow?.pendingAction?.kind === 'retry_response' && !loading && (
+                    <button type="button" onClick={() => send(lessonFlow.pendingAction!.text, true)} className="w-full mb-2 px-4 py-2.5 rounded-xl border border-destructive/40 bg-destructive/10 text-destructive text-sm font-semibold">Retry the pending AI response →</button>
+                  )}
                   {AI_V2 && mode === 'learn' && lessonFlow?.phase === 'teach' && !loading && (
                     <div className="w-full mb-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2">
                       <button onClick={() => send('[LESSON_CONTINUE]')} className="w-full px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90">
@@ -2900,9 +2926,6 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                   {awaitingConfirmation && nextBlockName && mode === 'learn' && (
                     <button
                       onClick={async () => {
-                        setAwaitingConfirmation(false);
-                        setNextBlockName(null);
-                        if (activeCourseId && activeTopic) saveBlockGate(activeCourseId, activeTopic.id, false, null);
                         const text = `Ready for ${nextBlockName}`;
                         setInput(text);
                         await send(text);
