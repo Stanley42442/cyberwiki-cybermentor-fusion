@@ -28,6 +28,7 @@ import { useLearnerProfile } from '@/lib/learner-profile';
 import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchLessonBlockContext } from '@/lib/tutorV2';
+import { parseSseDataLine, splitSseLines } from '@/lib/sse';
 import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
@@ -288,35 +289,44 @@ async function callAIStreamCore(
   }
   if (!res.ok) throw new Error(`Proxy ${res.status}`);
   const reader = res.body!.getReader();
-  const dec    = new TextDecoder();
+  const dec = new TextDecoder();
   let fullText = '', buf = '';
+  let nextTier: number | null = null;
+  const processLine = (line: string) => {
+    const j = parseSseDataLine(line);
+    if (!j) return;
+    if (j.error) throw new Error(j.error as string);
+    if (j.reset) { fullText = ''; onChunk(''); return; }
+    if (j.nextTier) {
+      nextTier = j.nextTier as number;
+      return;
+    }
+    if (j.usage && onUsage) onUsage(j.usage as AIUsage);
+    if (j.callout) extras?.onCallout?.(j.callout as string);
+    if (j.text) { fullText += j.text as string; onChunk(fullText); }
+  };
+  const processBuffer = (flush: boolean) => {
+    const split = splitSseLines(buf, flush);
+    buf = split.remainder;
+    for (const line of split.lines) processLine(line);
+  };
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     buf += dec.decode(value, { stream: true });
-    const lines = buf.split('\n');
-    buf = lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue;
-      let j: Record<string, unknown>;
-      try {
-        j = JSON.parse(line.slice(6));
-      } catch {
-        continue; // malformed SSE line — skip just this one
-      }
-      if (j.error) throw new Error(j.error as string);
-      if (j.reset) { fullText = ''; onChunk(''); continue; }  // model failed mid-stream — wipe partial, next tier starts clean
-      if (j.nextTier) {
-        // Proxy exhausted this tier's keys — reconnect with the next tier so it
-        // gets a fresh 150s Supabase clock instead of sharing our depleted budget.
-        // The abort signal carries over so user cancellation still works.
-        if (signal?.aborted) return fullText;
-        return callAIStreamCore(sys, history, onChunk, onUsage, task, signal, j.nextTier as number, engine, extras);
-      }
-      if (j.usage && onUsage) onUsage(j.usage as AIUsage);
-      if (j.callout) extras?.onCallout?.(j.callout as string);
-      if (j.text) { fullText += j.text as string; onChunk(fullText); }
+    processBuffer(false);
+    if (nextTier !== null) {
+      if (signal?.aborted) return fullText;
+      return callAIStreamCore(sys, history, onChunk, onUsage, task, signal, nextTier, engine, extras);
     }
+  }
+  // TextDecoder may hold a partial UTF-8 sequence, and the final SSE event may
+  // legally end at EOF without a newline. Flush both before returning.
+  buf += dec.decode();
+  processBuffer(true);
+  if (nextTier !== null) {
+    if (signal?.aborted) return fullText;
+    return callAIStreamCore(sys, history, onChunk, onUsage, task, signal, nextTier, engine, extras);
   }
   return fullText;
 }
