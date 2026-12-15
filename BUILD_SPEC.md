@@ -154,15 +154,16 @@ Spec section 2, bullets "Topic recap chat" and "Resume".
   - GitHub Actions run `48442157030` for source commit `419a250b2a53c876310707012e5cbe01d829062d`: full Vitest suite passed (19 tests across 3 files); client-owned next-check guard passed; AI V2 enabled build passed; AI V2 disabled build passed.
   - Edge Function security workflow `48442157002` for the same source commit passed.
   - Type-check still reports the same pre-existing repository diagnostics seen in the preceding A2 run; comparison found no additional diagnostics from A3. The workflow continues to treat this step as non-blocking, so this is not a clean type-check.
-- What could not be completed:
-  - The exact raw part 1 and part 2 text from the second real CSC 101 session was not present in the repository or available prior conversation context. The regression test uses representative teaching excerpts and the exact suspect terms named in this spec, not the original full transcript. To satisfy the literal "against the real part 1 and 2 text from this log" acceptance item, that transcript still needs to be supplied and added to the fixture.
+- Review resolution (Claude, 2026-12-10; see section 7):
+  - The exact CSC 101 part 1 and part 2 transcript was added in `src/lib/lessonFlow.fixture.ts`, with `src/lib/lessonFlow.real.test.ts` covering the real-session terms. Claude also corrected the proper-name false positive in `untaughtTerms`.
+  - The earlier transcript-fixture blocker is resolved; Task A3 is accepted.
   - No authenticated live tutor walkthrough was available.
 - Needs deploy:
   - None. No database migration, Edge Function deployment, or production deployment was made.
 - Questions:
   - See Q1 in section 6.
 - Status:
-  - The A3 code changes are committed and pushed to `feat/ai-v2-complete`. The exact-transcript regression fixture is still outstanding; Task A3 is therefore not marked fully complete. Task B has not been started.
+  - Task A3 is accepted and complete following Claude's review and the real-session fixture addition documented in section 7.
 
 ## 5.3 Report back — Task B (implementation pushed 2026-12-15)
 
@@ -171,14 +172,18 @@ Spec section 2, bullets "Topic recap chat" and "Resume".
   - `src/pages/CourseTutorPage.tsx`: entering a subtopic creates a named `chat_threads` row and switches conversation/progress keys to that thread. The new thread starts with a clean recent-message window; the first teaching response is explicitly instructed to open with a subtopic overview. Earlier-in-topic memory is appended to the tutor context. The hidden readiness control remains excluded from model history; a neutral synthetic first user turn is supplied for a brand-new thread so the tutor endpoint never receives an empty contents array.
   - `src/components/ChatThreads.tsx`: refreshes the existing named-chat list when the active thread changes, so automatically created subtopic threads appear without introducing another store.
   - `src/lib/chatMemory.test.ts`: added tests for same-topic sibling memory, excluding the active thread and unrelated topics, the 1,500-character cap, and the empty-memory case.
-- Verification:
-  - GitHub Actions run `49554661854` (source commit `919d5b22e93be78e29f6a003da8a5f3f32f75055`) passed: Vitest, the client-owned progression guard, the type-check workflow step, and both AI V2 enabled/disabled builds.
-  - A final fresh-thread first-turn guard was added in commit `d3853efd519351510ff94d6406b5b1358dde6a7a` after that run. Its own CI run was not yet returned when this report was written; the earlier successful run does not include that last guard.
-  - No authenticated browser walkthrough was available. The named-thread creation, cross-thread recall, and reload experience still need a manual tutor-session smoke test.
+- Verification (final, 2026-12-15):
+  - Latest branch head at verification: `3eee265529ce03a423b2de205b887392c3edaaa3` (documentation-only commit on top of code commit `d3853efd519351510ff94d6406b5b1358dde6a7a`).
+  - GitHub Actions run `49555089781` for the latest head passed. The client-flow job completed all required steps: Vitest passed (25 tests across 4 files), the client-owned progression guard passed, and both `VITE_AI_V2=true` and `VITE_AI_V2=false` production builds passed.
+  - The Edge Function security workflow also passed for the latest head (run `49555089684`). This was a test workflow only; no Edge Function was deployed.
+  - TypeScript check is configured as non-blocking. It reports the same pre-existing diagnostics as the preceding Task B baseline run `49554661854`; comparison of the diagnostic messages found no new type errors introduced by Task B. This is not a clean repository type-check.
+  - No authenticated browser walkthrough was available. The new-thread first overview, sibling-memory recall, and switching/reopening behaviour still need a manual tutor-session smoke test before production rollout.
 - Needs deploy:
-  - None. No migration, Edge Function deployment, or production deployment was made.
+  - None for Task B. No migration, Edge Function deployment, or production deployment was made.
 - Status:
-  - Task B implementation is pushed to `feat/ai-v2-complete`. Final-head CI verification is pending. Task C has not been started.
+  - Task B implementation is committed and pushed. Automated final-head verification is complete; manual tutor-session smoke testing remains a release check. Task C has not been started.
+- Decision on Task C:
+  - Proceed with Task C after owner review of Task B. Keep it on this branch and reuse the existing `chat_threads`, `chat_memory`, and per-thread `session_states` pattern. The recap thread must be created only after every subtopic is complete; it must restore its own check state on reopen. Do not start Task C until this Task B diff/report has been reviewed.
 
 ## 6. Questions (ChatGPT writes here; Claude or the owner answers)
 Format: `Q1 [blocking | not blocking]: question` then `A1: answer`. Continue with everything not blocked.
