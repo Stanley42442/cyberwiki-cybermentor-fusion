@@ -374,6 +374,13 @@ Deno.serve(async (req) => {
                 finish = more;
               }
 
+              if (finish === 'MAX_TOKENS') {
+                errs.push(`${model} remained truncated after two continuation attempts`);
+                if (sentAny) { send({ reset: true }); sentAny = false; }
+                fail();
+                continue;
+              }
+
               // Callouts: a second call with its own output budget. A failure here is not fatal;
               // the client then generates them the old way.
               if (body.followup?.system) {
