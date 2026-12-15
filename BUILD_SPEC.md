@@ -267,10 +267,13 @@ This increment separates the AI instructions by workflow stage while preserving 
   - `src/lib/ai/prompts/assessments/logic-check.ts`: separated new Logic Check generation from answer evaluation while preserving taught-material restrictions, no-repeat rules, verdict markers, retry behavior, and next-check behavior.
   - `src/lib/ai/prompts/index.ts`: added a small stage selector so the current tutor call sites select the appropriate prompt without changing the client-owned workflow.
   - `src/pages/CourseTutorPage.tsx`: replaced the inline prompt builders with imports from the new prompt modules. Groq/Gemini provider routing and the lesson-flow state machine were not changed.
+  - After reviewing the live CSC 101 output, tightened continuation behavior: later teaching calls no longer resend previous assistant lecture turns in chat history (the transcript is supplied once in the dedicated continuity context), and the continuation prompt explicitly treats prior teaching as context rather than text to rewrite.
+  - Extended the shared style contract with the Pascaline/Stepped Reckoner capability distinction and a requirement to label simplified gear models as illustrations. This applies to both initial and later teaching parts.
   - `src/lib/ai/prompts/prompts.test.ts`: added tests for first-part selection, parameterized later-part continuity, independent question/check/evaluation prompts, shared style rules, and supplementary card content.
 - Verification:
-  - Code and test files are committed and pushed to `feat/ai-v2-complete`; CI verification is pending at the time of this report.
-  - The repository's TypeScript workflow remains non-blocking and has known pre-existing diagnostics; report its result separately from test/build success.
+  - The first prompt-modularization commit passed 42 Vitest tests, the client-owned progression guard, and the AI V2-enabled build; the AI V2-disabled build was still running when last inspected. The security workflow passed.
+  - The follow-up continuation/history and factuality corrections are pushed to `feat/ai-v2-complete`; their CI run is pending.
+  - The repository TypeScript step reports known pre-existing diagnostics in unrelated areas and is non-blocking; this is not a clean repository type-check.
 - Needs deploy:
   - None. No database schema, migration, Supabase Edge Function, or provider configuration changed.
 - Status:
