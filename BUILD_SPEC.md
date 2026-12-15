@@ -164,6 +164,22 @@ Spec section 2, bullets "Topic recap chat" and "Resume".
 - Status:
   - The A3 code changes are committed and pushed to `feat/ai-v2-complete`. The exact-transcript regression fixture is still outstanding; Task A3 is therefore not marked fully complete. Task B has not been started.
 
+## 5.3 Report back — Task B (implementation pushed 2026-12-15)
+
+- What changed (files):
+  - `src/lib/chatMemory.ts`: added `earlierTopicMemory`, which loads stored summaries and facts only from sibling `chat_threads` belonging to the same user, course, and parent topic. The active thread is excluded, and the formatted context is capped at 1,500 characters. Added a pure formatter so topic scoping and the size cap can be tested without a database.
+  - `src/pages/CourseTutorPage.tsx`: entering a subtopic creates a named `chat_threads` row and switches conversation/progress keys to that thread. The new thread starts with a clean recent-message window; the first teaching response is explicitly instructed to open with a subtopic overview. Earlier-in-topic memory is appended to the tutor context. The hidden readiness control remains excluded from model history; a neutral synthetic first user turn is supplied for a brand-new thread so the tutor endpoint never receives an empty contents array.
+  - `src/components/ChatThreads.tsx`: refreshes the existing named-chat list when the active thread changes, so automatically created subtopic threads appear without introducing another store.
+  - `src/lib/chatMemory.test.ts`: added tests for same-topic sibling memory, excluding the active thread and unrelated topics, the 1,500-character cap, and the empty-memory case.
+- Verification:
+  - GitHub Actions run `49554661854` (source commit `919d5b22e93be78e29f6a003da8a5f3f32f75055`) passed: Vitest, the client-owned progression guard, the type-check workflow step, and both AI V2 enabled/disabled builds.
+  - A final fresh-thread first-turn guard was added in commit `d3853efd519351510ff94d6406b5b1358dde6a7a` after that run. Its own CI run was not yet returned when this report was written; the earlier successful run does not include that last guard.
+  - No authenticated browser walkthrough was available. The named-thread creation, cross-thread recall, and reload experience still need a manual tutor-session smoke test.
+- Needs deploy:
+  - None. No migration, Edge Function deployment, or production deployment was made.
+- Status:
+  - Task B implementation is pushed to `feat/ai-v2-complete`. Final-head CI verification is pending. Task C has not been started.
+
 ## 6. Questions (ChatGPT writes here; Claude or the owner answers)
 Format: `Q1 [blocking | not blocking]: question` then `A1: answer`. Continue with everything not blocked.
 
