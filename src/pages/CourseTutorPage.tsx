@@ -1185,6 +1185,7 @@ export default function CourseTutorPage() {
   const { limitReached, dismissLimitReached } = useUsageEscalation(aiUsage);
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
   const [nextBlockName,        setNextBlockName]        = useState<string | null>(null);
+  const pendingTransitionRef = useRef<{ threadId: string | null; flow: LessonFlowState } | null>(null);
 
   // Persist the "Ready for X" button state so it survives page reloads / new devices
   const saveBlockGate = useCallback((courseId: string, topicId: string, awaiting: boolean, nextBlock: string | null) => {
@@ -2227,6 +2228,19 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         setLessonFlow(flowForCall);
         await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
       }
+      // Once the next block has actually produced and saved its first response,
+      // retire the previous block's persisted navigation action.
+      const previousTransition = pendingTransitionRef.current;
+      if (AI_V2 && previousTransition?.threadId && activeCourseId && activeTopic) {
+        const oldKey = `lesson-flow:course-${activeCourseId}-${activeTopic.slug}:course-learn::${previousTransition.threadId}`;
+        const oldFlow = { ...previousTransition.flow, nextBlockName: null, pendingAction: null };
+        const { error: transitionSaveError } = await supabase.from('session_states').upsert(
+          { user_id: user!.id, session_key: oldKey, state: oldFlow as unknown as import('@/integrations/supabase/types').Json, updated_at: new Date().toISOString() },
+          { onConflict: 'user_id,session_key' },
+        );
+        if (transitionSaveError) throw transitionSaveError;
+        pendingTransitionRef.current = null;
+      }
 
       // Each evaluation now carries its next check in the same model call.
       // The client only persists the split feedback/question and never starts the next block itself.
@@ -2952,9 +2966,10 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                       </button>
                     </div>
                   )}
-                  {awaitingConfirmation && nextBlockName && mode === 'learn' && (
+                  {awaitingConfirmation && nextBlockName && mode === 'learn' && !loading && (
                     <button
                       onClick={async () => {
+                        if (lessonFlow) pendingTransitionRef.current = { threadId: threadRef.current, flow: lessonFlow };
                         const text = `Ready for ${nextBlockName}`;
                         setInput(text);
                         await send(text);
