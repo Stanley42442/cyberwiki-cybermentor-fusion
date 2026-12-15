@@ -29,7 +29,7 @@ import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchLessonBlockContext } from '@/lib/tutorV2';
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
-import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isLikelyTruncatedResponse, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
+import { LOGIC_CHECKS_PER_BLOCK, buildTeachingContinuityContext, continueLesson, createLessonFlow, hasReusableLessonPlan, isLikelyTruncatedResponse, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -404,12 +404,12 @@ Professional Vocabulary:
 [list every key technical term introduced in the teaching content above — minimum 4 terms. Each term MUST be its own bullet line in the exact "- **Term** — definition" format. Never combine multiple terms into one paragraph or one line.]
 
 Real-World Example:
-[2-3 sentences grounding ${blockName} in a specific Nigerian or African organisation — MTN, GTBank, CBN, EFCC, a Nigerian fintech or hospital. Be specific, not generic.]
+[2-3 sentences giving a relevant real-world application. Use a Nigerian or African organisation only when the connection is factually supportable. Do not invent a historical usage claim or imply that an organisation used a specific technology without evidence. If the connection is illustrative rather than documented, explicitly label it "Illustrative example".]
 
 Common Mistake:
 [1-2 sentences naming the most common student misconception about ${blockName} and the correct understanding.]
 
-Professional expression: "[One sentence a CISO or Lead Engineer would deliver in a technical briefing. Must contain: (a) the specific action using professional terminology, (b) the threat/incident that forced it, (c) the measurable outcome guaranteed.]"
+Professional expression: "[One sentence a CISO or Lead Engineer could deliver in a technical briefing. Use accurate terminology and a plausible outcome; do not promise or guarantee a measurable result unless the teaching content provides evidence for it.]"
 
 In Simple Terms:
 [Re-explain ${blockName} from scratch in plain language, as if talking to someone with no technical background who missed the lecture entirely. A student who reads ONLY this section should walk away understanding what ${blockName} is and why it matters — without needing the professional vocabulary or the mechanism walkthrough above. Rules: do not reuse technical terms without immediately defining them in everyday words; use one concrete everyday analogy (cooking, transport, phones, money, or school); use short sentences, one idea each; 3-6 sentences total. This is not a shorter version of the teaching — it is a complete re-explanation in plain language.]`;
@@ -1102,7 +1102,9 @@ function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'questi
     ...(flow.part === 1 ? ['Open with a concise overview of this subtopic and explain how it fits into the parent topic before teaching its assigned ideas.'] : []),
     'Target 250–500 words. Expand to fit the assigned ideas; do not stop at a short paragraph. Include a worked example with real numbers wherever the block has a numerical or practical mechanism.',
     'Earlier parts already covered (do not re-explain or summarise them):\n' + earlierParts,
+    buildTeachingContinuityContext(flow.part, taughtMaterial),
     'Do not re-explain these. Cover ONLY this part’s ideas: ' + currentIdeas.join('; '),
+    'Accuracy requirements: distinguish the capabilities of individual historical machines and their inventors; do not attribute one machine’s features to another. For example, describe the Pascaline and Leibniz’s Stepped Reckoner separately. Do not invent dates, specifications, quotations, or historical usage claims. Clearly label modern analogies as analogies, not historical components.',
     'Do not preview, summarise, or teach the next part. Do not ask a Logic Check or emit completion markers.',
     'Do not write the understanding prompt. The client displays it exactly once after supplementary callouts.'
   ].join('\n');
