@@ -132,8 +132,15 @@ function parseGeminiSseLine(line: string): Record<string, unknown> | null {
   } catch { return null; }
 }
 
+// The shared model adapter types generationConfig; the tutor endpoint also sends
+// the system instruction and conversation fields required by Gemini's REST API.
+type TutorGeminiPayload = Parameters<typeof forModel>[1] & {
+  system_instruction?: { parts: { text: string }[] };
+  contents: { role: string; parts: { text: string }[] }[];
+};
+
 // One streamed continuation/follow-up call. Returns the finishReason.
-async function complete(model: string, key: string, payload: Parameters<typeof forModel>[1], onText: (t: string) => void): Promise<string> {
+async function complete(model: string, key: string, payload: TutorGeminiPayload, onText: (t: string) => void): Promise<string> {
   const r = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${key}&alt=sse`,
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(forModel(model, payload)), signal: AbortSignal.timeout(45_000) },
