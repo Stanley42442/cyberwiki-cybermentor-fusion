@@ -182,7 +182,7 @@ describe('lesson flow', () => {
 
 
   it('persists pending retry and navigation actions until explicitly cleared', () => {
-    const initial = createLessonFlow(2);
+    const initial = { ...createLessonFlow(2), blockIndex: 2, blockCount: 6, nextBlockName: 'Digital Logic and Microarchitecture', topicBlocks: ['The Genesis of Computation', 'Information Theory and Data Representation', 'Digital Logic and Microarchitecture'] };
     const pending = setPendingLessonAction(initial, {
       id: 'action-123',
       kind: 'retry_response',
@@ -191,6 +191,7 @@ describe('lesson flow', () => {
     });
     const restored = restoreLessonFlow(JSON.parse(JSON.stringify(pending)));
     expect(restored?.pendingAction).toEqual(pending.pendingAction);
+    expect(restored).toMatchObject({ blockIndex: 2, blockCount: 6, nextBlockName: 'Digital Logic and Microarchitecture', topicBlocks: ['The Genesis of Computation', 'Information Theory and Data Representation', 'Digital Logic and Microarchitecture'] });
     expect(clearPendingLessonAction(restored!).pendingAction).toBeNull();
 
     const navigation = setPendingLessonAction(
