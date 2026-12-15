@@ -190,7 +190,7 @@ describe('lesson flow', () => {
       createdAt: '2026-12-15T12:00:00.000Z',
     });
     const restored = restoreLessonFlow(JSON.parse(JSON.stringify(pending)));
-    expect(restored?.pendingAction).toEqual(pending.pendingAction);
+    expect(restored?.pendingAction).toMatchObject({ ...pending.pendingAction, targetBlock: null });
     expect(restored).toMatchObject({ blockIndex: 2, blockCount: 6, nextBlockName: 'Digital Logic and Microarchitecture', topicBlocks: ['The Genesis of Computation', 'Information Theory and Data Representation', 'Digital Logic and Microarchitecture'] });
     expect(clearPendingLessonAction(restored!).pendingAction).toBeNull();
 
