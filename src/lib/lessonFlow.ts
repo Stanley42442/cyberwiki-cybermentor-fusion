@@ -13,6 +13,7 @@ export type PendingLessonAction = {
   kind: 'retry_response' | 'next_block';
   text: string;
   targetBlock?: string | null;
+  sourceThreadId?: string | null;
   createdAt: string;
 };
 
@@ -305,6 +306,7 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
           kind: pending.kind,
           text: pending.text,
           targetBlock: typeof pending.targetBlock === 'string' ? pending.targetBlock : null,
+          sourceThreadId: typeof pending.sourceThreadId === 'string' ? pending.sourceThreadId : null,
           createdAt: typeof pending.createdAt === 'string' ? pending.createdAt : '',
         }
       : null;
