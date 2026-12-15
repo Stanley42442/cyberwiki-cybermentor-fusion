@@ -1686,6 +1686,7 @@ export default function CourseTutorPage() {
     }
     let restoredFlow = await loadLessonProgress(cid, topic, 'learn');
     if (AI_V2 && restoredFlow?.blockName) activeSubtopicRef.current = restoredFlow.blockName;
+    if (AI_V2 && restoredFlow?.pendingAction) setStarted(true);
     if (AI_V2 && restoredFlow?.pendingAction && saved?.some(message => message.role === 'assistant' && message.actionId === restoredFlow?.pendingAction?.id)) {
       // The reply was saved but clearing the pending marker may have failed; reconcile from the durable transcript.
       restoredFlow = clearPendingLessonAction(restoredFlow);
@@ -2239,6 +2240,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           { onConflict: 'user_id,session_key' },
         );
         if (transitionSaveError) throw transitionSaveError;
+        pendingTransitionRef.current = null;
+      } else if (AI_V2 && previousTransition) {
         pendingTransitionRef.current = null;
       }
 
