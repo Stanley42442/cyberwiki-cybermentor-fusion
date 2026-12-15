@@ -1995,6 +1995,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           kind: readyMatch ? 'next_block' : 'retry_response',
           text,
           targetBlock: readyMatch || null,
+          sourceThreadId: priorPending?.sourceThreadId ?? null,
           createdAt: priorPending?.createdAt ?? new Date().toISOString(),
         });
         setLessonFlow(flowForCall);
