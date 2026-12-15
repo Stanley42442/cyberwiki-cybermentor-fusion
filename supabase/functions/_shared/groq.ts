@@ -21,21 +21,25 @@ export function groqMessages(system: string, contents: Turn[]) {
 }
 
 /** Streams a reply through onText. Throws if neither model produced anything. */
-export async function streamGroq(key: string, system: string, contents: Turn[], onText: (t: string) => void): Promise<string> {
+export async function streamGroq(key: string, system: string, contents: Turn[], onText: (t: string) => void, jsonMode = false): Promise<{ model: string; finishReason: string | null }> {
   const errs: string[] = [];
   for (const model of MODELS) {
     let sent = false;
+    let finishReason: string | null = null;
+    let conversation = groqMessages(system, contents);
     try {
+      for (let continuation = 0; continuation <= 2; continuation++) {
       const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
         body: JSON.stringify({
-          model, messages: groqMessages(system, contents), stream: true,
-          max_completion_tokens: 2500, temperature: 0.4, reasoning_effort: 'low', include_reasoning: false,
+          model, messages: conversation, stream: true,
+          max_completion_tokens: 4096, temperature: 0.4, reasoning_effort: 'low', include_reasoning: false,
+          ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
         }),
         signal: AbortSignal.timeout(30_000),
       });
-      if (!r.ok) { errs.push(`${model} HTTP ${r.status}`); continue; }
+      if (!r.ok) { errs.push(`${model} HTTP ${r.status}`); break; }
       const reader = r.body!.getReader();
       const dec = new TextDecoder();
       let buf = '';
@@ -52,7 +56,29 @@ export async function streamGroq(key: string, system: string, contents: Turn[], 
           if (text) { sent = true; onText(text); }
         }
       }
-      if (sent) return model;
+      if (buf.trim().startsWith('data:')) {
+        const data = buf.trim().slice(5).trimStart();
+        if (data && data !== '[DONE]') {
+          try {
+            const event = JSON.parse(data);
+            const choice = event.choices?.[0];
+            finishReason = choice?.finish_reason ?? finishReason;
+            const text = choice?.delta?.content ?? '';
+            if (text) { sent = true; onText(text); }
+          } catch { /* Ignore malformed final event. */ }
+        }
+      }
+      if (!sent) { errs.push(`${model} empty`); break; }
+      if (finishReason !== 'length') return { model, finishReason };
+      if (continuation === 2) throw new Error(`${model} reached the output limit after two continuations`);
+      conversation = [
+        ...conversation,
+        { role: 'assistant', content: '[previous response continued]' },
+        { role: 'user', content: 'Continue exactly where you stopped. Do not repeat anything or add a preamble.' },
+      ];
+      sent = false;
+      }
+      if (sent) return { model, finishReason };
       errs.push(`${model} empty`);
     } catch (e) {
       if (sent) throw e; // never mix two models' text
