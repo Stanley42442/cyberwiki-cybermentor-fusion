@@ -6,8 +6,8 @@
 
 - Repository: `Stanley42442/cyberwiki-cybermentor-fusion`
 - Working branch: `feat/ai-v2-complete`
-- Branch head when this document was written: `5f9e44a1746e9c3fa75bf9dad05cacfbb337d922`
-- Latest commit message: `Record continuation duplication and accuracy fixes`
+- Code state reviewed for this handoff: `5f9e44a1746e9c3fa75bf9dad05cacfbb337d922` (`Record continuation duplication and accuracy fixes`).
+- Handoff document commit: `1554d9fa6c7b6e0a9ebe607bcff757fc546f3175` (`docs: add Dec 15 engineering handoff for Claude review`), which is the current branch head after adding this file.
 - The production branch is `main`; **do not merge to main**.
 - **Do not deploy Supabase Edge Functions, run migrations, or make production changes.** The project instructions explicitly reserve these actions for the owner.
 - No secrets, tokens, or environment values belong in this handoff.
