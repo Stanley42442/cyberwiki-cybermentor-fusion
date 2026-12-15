@@ -2449,16 +2449,9 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       const persistedFinal = await saveConv(activeCourseId, activeTopic, mode, final);
       setMessages(persistedFinal);
       const completedPendingAction = flowForCall?.pendingAction;
-      if (AI_V2 && flowForCall?.pendingAction) {
-        const clearedFlow = clearPendingLessonAction(flowForCall);
-        // Persist the cleared marker first. If this write fails, the visible retry
-        // control and the database action both remain available.
-        await saveLessonProgress(activeCourseId, activeTopic, 'learn', clearedFlow);
-        flowForCall = clearedFlow;
-        setLessonFlow(clearedFlow);
-      }
       // Retire the source gate only after the destination thread, initial state,
-      // and first assistant response have all been saved successfully.
+      // and first assistant response have all been saved successfully. Keep the
+      // destination retry control pending until this source cleanup also succeeds.
       const sourceSessionKey = completedPendingAction?.sourceSessionKey ??
         (completedPendingAction?.sourceThreadId
           ? `lesson-flow:course-${activeCourseId}-${activeTopic.slug}:course-learn::${completedPendingAction.sourceThreadId}`
@@ -2476,6 +2469,14 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           );
           if (transitionSaveError) throw transitionSaveError;
         }
+      }
+      if (AI_V2 && flowForCall?.pendingAction) {
+        const clearedFlow = clearPendingLessonAction(flowForCall);
+        // This is the final acknowledgement: no control disappears until the
+        // response/transcript and every related transition record are durable.
+        await saveLessonProgress(activeCourseId, activeTopic, 'learn', clearedFlow);
+        flowForCall = clearedFlow;
+        setLessonFlow(clearedFlow);
       }
       pendingTransitionRef.current = null;
 
