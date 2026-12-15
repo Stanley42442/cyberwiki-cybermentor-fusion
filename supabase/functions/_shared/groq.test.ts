@@ -13,7 +13,7 @@ Deno.test("trims a long prompt but keeps rules, preferences and the latest messa
 function streamResponse(text: string, finishReason: string | null): Response {
   const first = { choices: [{ delta: { content: text }, finish_reason: null }] };
   const last = { choices: [{ delta: {}, finish_reason: finishReason }] };
-  return new Response(`data: ${JSON.stringify(first)}\\n\\ndata: ${JSON.stringify(last)}\\n\\n`);
+  return new Response(`data: ${JSON.stringify(first)}\n\ndata: ${JSON.stringify(last)}\n\n`);
 }
 
 async function withMockedFetch(
