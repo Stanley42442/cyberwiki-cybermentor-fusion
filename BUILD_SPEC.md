@@ -193,7 +193,7 @@ Spec section 2, bullets "Topic recap chat" and "Resume".
   - `src/pages/CourseTutorPage.tsx`: conversation cache updates only after Supabase confirms the write; action-tagged assistant messages are de-duplicated against the stored transcript; a retry first checks whether the response was already saved; pending markers are cleared only after the response and destination progress are saved. The source transition marker is retired afterward. A failed progress read no longer resets the lesson to an empty state, and the UI keeps one recovery control visible for the pending action.
   - `src/lib/lessonFlow.test.ts`: added coverage for deterministic cross-device IDs, retry / Continue / Logic Checks action restoration, preserved action context, and duplicate assistant response removal.
 - Verification:
-  - GitHub Actions run `49577578707` for commit `7612838eca5cfd6bedc3f02ad35a9da5a42cd3bd`: Vitest passed (30 tests across 4 files); client-owned progression guard passed; production builds passed with `VITE_AI_V2=true` and `VITE_AI_V2=false`.
+  - GitHub Actions run `49577578707` for commit `7612838eca5cfd6bedc3f02ad35a9da5a42cd3bd`: Vitest passed (29 tests across 4 files); client-owned progression guard passed; production builds passed with `VITE_AI_V2=true` and `VITE_AI_V2=false`.
   - Edge Function security workflow run `49577578430` passed.
   - The TypeScript step is configured as non-blocking. It reports 28 existing diagnostics; a normalized comparison against Task B baseline run `49554661854` found no added or removed diagnostics. This is not a clean repository type-check.
 - What could not be done:
