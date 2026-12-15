@@ -1535,8 +1535,8 @@ export default function CourseTutorPage() {
     return []; // genuinely no prior conversation
   }, [user]);
 
-  const saveConv = useCallback(async (cid: string, topic: CourseTopic, m: Mode, msgs: Msg[]) => {
-    if (!user) return;
+  const saveConv = useCallback(async (cid: string, topic: CourseTopic, m: Mode, msgs: Msg[]): Promise<Msg[]> => {
+    if (!user) return msgs;
     const key = modeKey(cid, topic.slug, m);
     // Read the durable transcript before writing. If another device already saved
     // this action id, its response wins and is never appended a second time.
@@ -1560,6 +1560,7 @@ export default function CourseTutorPage() {
     if (error) throw error;
     // Cache only the transcript confirmed by the database.
     convCache.current.set(key, durableMessages);
+    return durableMessages;
   }, [user]);
 
   const condense = useCallback(async (msgs: Msg[]): Promise<Msg[]> => {
@@ -2358,7 +2359,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         setNextBlockName(gate.nextBlock);
         if (!AI_V2) saveBlockGate(activeCourseId, activeTopic.id, gate.awaitingConfirmation, gate.nextBlock);
       }
-      await saveConv(activeCourseId, activeTopic, mode, final);
+      const persistedFinal = await saveConv(activeCourseId, activeTopic, mode, final);
+      setMessages(persistedFinal);
       const completedPendingAction = flowForCall?.pendingAction;
       if (AI_V2 && flowForCall?.pendingAction) {
         const clearedFlow = clearPendingLessonAction(flowForCall);
