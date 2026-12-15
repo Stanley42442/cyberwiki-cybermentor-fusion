@@ -28,7 +28,7 @@ import { useLearnerProfile } from '@/lib/learner-profile';
 import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchLessonBlockContext } from '@/lib/tutorV2';
-import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
+import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -2113,94 +2113,102 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           // Persist the block-start intent before even planning the lesson. If planning or
           // generation fails, the student can resume the exact action on another device.
           const priorPlanningAction = flowForCall?.pendingAction ?? (isRetry ? lessonFlow?.pendingAction : null);
-          flowForCall = setPendingLessonAction({
-            ...createLessonFlow(1, LOGIC_CHECKS_PER_BLOCK, [], readyMatch),
-            topicBlocks: flowForCall?.topicBlocks ?? lessonFlow?.topicBlocks ?? [],
-            blockIndex: flowForCall?.blockIndex ?? lessonFlow?.blockIndex ?? null,
-            blockCount: flowForCall?.blockCount ?? lessonFlow?.blockCount ?? null,
-            nextBlockName: flowForCall?.nextBlockName ?? lessonFlow?.nextBlockName ?? null,
-          }, {
-            id: priorPlanningAction?.id ?? stableLessonId([
-              user?.id ?? '', activeCourseId, activeTopic.id, threadRef.current ?? 'topic-root',
-              'next_block', readyMatch, messages.length, text,
-            ].join('|')),
-            kind: 'next_block',
-            text,
-            targetBlock: readyMatch,
-            targetThreadId: priorPlanningAction?.targetThreadId ?? stableLessonId(`${priorPlanningAction?.id ?? readyMatch}|destination-thread`),
-            sourceThreadId: priorPlanningAction?.sourceThreadId ?? pendingTransitionRef.current?.threadId ?? null,
-            sourceSessionKey: priorPlanningAction?.sourceSessionKey ?? (pendingTransitionRef.current?.threadId
-              ? `lesson-flow:course-${activeCourseId}-${activeTopic.slug}:course-learn::${pendingTransitionRef.current.threadId}`
-              : null),
-            expectedState: 'destination_thread_created_and_first_response_saved',
-            context: priorPlanningAction?.context ?? {
-              courseId: activeCourseId,
-              topicId: activeTopic.id,
-              blockName: readyMatch,
-              phase: 'teach',
-              part: 1,
-              check: 0,
-              recentMessages: messages.filter(message => !message.isInternal).slice(-8).map(({ role, content }) => ({ role, content })),
-            },
-            createdAt: priorPlanningAction?.createdAt ?? new Date().toISOString(),
-          });
-          setLessonFlow(flowForCall);
-          await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
-          await saveConv(activeCourseId, activeTopic, mode, updated);
-          const cardContext = await fetchLessonBlockContext(activeCourseId, activeTopic.name, readyMatch);
-          const fallbackIdeas = cardContext?.keyPoints ?? [];
-          const planRaw = await callJsonV2(
-            'Plan a concise lesson using the supplied card. Return ONLY JSON in this shape: {"parts":[{"title":"...","ideas":["..."]}]}. Choose 1 part for 1–2 distinct ideas, 2 parts for 3–4 ideas, and 3 parts only for 5+ distinct ideas or a multi-step mechanism that genuinely needs separate worked examples. Never exceed 3. Group related ideas without overlap; every idea must appear in exactly one part.',
-            [{
-              role: 'user',
-              content: [
-                'Block: ' + readyMatch,
-                'Topic: ' + activeTopic.name,
-                'Lesson card content: ' + (cardContext?.content || '(no lesson card content available)'),
-                'Lesson card key points: ' + (fallbackIdeas.length ? fallbackIdeas.join('; ') : '(none available)'),
-                'Plan 1, 2, or 3 appropriately sized teaching parts. Each part must include its own title and a list of the distinct ideas it will teach.',
-              ].join('\n\n'),
-            }],
-            await getToken(), setAiUsage,
-          );
-          const plan = parseAIJson<{ parts?: Array<{ title?: string; ideas?: string[] }> }>(planRaw, 'Adaptive lesson planning');
-          const plannerIdeas = (plan.parts ?? []).flatMap(part => Array.isArray(part.ideas) ? part.ideas : []);
-          // Trust the planner's deduplicated concept list; key points are a fallback,
-          // not extra ideas to append (which would split short topics unnecessarily).
-          const ideaSource = plannerIdeas.length ? plannerIdeas : fallbackIdeas;
-          const ideaCount = Math.max(1, new Set(ideaSource.map(idea => idea.toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()).filter(Boolean)).size);
-          const partPlan = normalizeLessonPlan(plan, ideaCount, plannerIdeas.length ? [] : fallbackIdeas);
-          const plannedFlow = createLessonFlow(
-            partPlan.length,
-            LOGIC_CHECKS_PER_BLOCK,
-            partPlan.map(part => part.title),
-            readyMatch,
-            partPlan.map(part => part.ideas),
-          );
-          const savedNavigation = flowForCall;
-          flowForCall = {
-            ...plannedFlow,
-            pendingAction: savedNavigation.pendingAction,
-            topicBlocks: savedNavigation.topicBlocks ?? [],
-            blockIndex: savedNavigation.blockIndex ?? null,
-            blockCount: savedNavigation.blockCount ?? null,
-            nextBlockName: savedNavigation.nextBlockName ?? null,
-          };
-          const discoveredBlocks = extractTopicBlocks(messages.find(message => message.role === 'assistant' && !message.isInternal)?.content ?? '');
-          const topicBlocks = discoveredBlocks.length
-            ? discoveredBlocks
-            : (savedNavigation.topicBlocks?.length ? savedNavigation.topicBlocks : (lessonFlow?.topicBlocks ?? []));
-          const currentBlockIndex = topicBlocks.findIndex(name => name.toLocaleLowerCase() === readyMatch.toLocaleLowerCase());
-          flowForCall = {
-            ...flowForCall,
-            topicBlocks,
-            blockIndex: currentBlockIndex >= 0 ? currentBlockIndex + 1 : null,
-            blockCount: topicBlocks.length || lessonFlow?.blockCount || null,
-            nextBlockName: currentBlockIndex >= 0 ? topicBlocks[currentBlockIndex + 1] ?? null : null,
-          };
-          setLessonFlow(flowForCall);
-          await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
-          lessonIntent = 'teach';
+          // A failed first teaching response must not pay for adaptive planning again.
+          // The plan was saved with this pending action before generation began.
+          if (isRetry && flowForCall?.pendingAction?.kind === 'next_block' &&
+              hasReusableLessonPlan(flowForCall, readyMatch)) {
+            lessonIntent = 'teach';
+          } else {
+            flowForCall = setPendingLessonAction({
+              ...createLessonFlow(1, LOGIC_CHECKS_PER_BLOCK, [], readyMatch),
+              topicBlocks: flowForCall?.topicBlocks ?? lessonFlow?.topicBlocks ?? [],
+              blockIndex: flowForCall?.blockIndex ?? lessonFlow?.blockIndex ?? null,
+              blockCount: flowForCall?.blockCount ?? lessonFlow?.blockCount ?? null,
+              nextBlockName: flowForCall?.nextBlockName ?? lessonFlow?.nextBlockName ?? null,
+            }, {
+              id: priorPlanningAction?.id ?? stableLessonId([
+                user?.id ?? '', activeCourseId, activeTopic.id, threadRef.current ?? 'topic-root',
+                'next_block', readyMatch, messages.length, text,
+              ].join('|')),
+              kind: 'next_block',
+              text,
+              targetBlock: readyMatch,
+              targetThreadId: priorPlanningAction?.targetThreadId ?? stableLessonId(`${priorPlanningAction?.id ?? readyMatch}|destination-thread`),
+              sourceThreadId: priorPlanningAction?.sourceThreadId ?? pendingTransitionRef.current?.threadId ?? null,
+              sourceSessionKey: priorPlanningAction?.sourceSessionKey ?? (pendingTransitionRef.current?.threadId
+                ? `lesson-flow:course-${activeCourseId}-${activeTopic.slug}:course-learn::${pendingTransitionRef.current.threadId}`
+                : null),
+              expectedState: 'destination_thread_created_and_first_response_saved',
+              context: priorPlanningAction?.context ?? {
+                courseId: activeCourseId,
+                topicId: activeTopic.id,
+                blockName: readyMatch,
+                phase: 'teach',
+                part: 1,
+                check: 0,
+                recentMessages: messages.filter(message => !message.isInternal).slice(-8).map(({ role, content }) => ({ role, content })),
+              },
+              createdAt: priorPlanningAction?.createdAt ?? new Date().toISOString(),
+            });
+            setLessonFlow(flowForCall);
+            await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
+            await saveConv(activeCourseId, activeTopic, mode, updated);
+            const cardContext = await fetchLessonBlockContext(activeCourseId, activeTopic.name, readyMatch);
+            const fallbackIdeas = cardContext?.keyPoints ?? [];
+            const planRaw = await callJsonV2(
+              'Plan a concise lesson using the supplied card. Return ONLY JSON in this shape: {"parts":[{"title":"...","ideas":["..."]}]}. Choose 1 part for 1–2 distinct ideas, 2 parts for 3–4 ideas, and 3 parts only for 5+ distinct ideas or a multi-step mechanism that genuinely needs separate worked examples. Never exceed 3. Group related ideas without overlap; every idea must appear in exactly one part.',
+              [{
+                role: 'user',
+                content: [
+                  'Block: ' + readyMatch,
+                  'Topic: ' + activeTopic.name,
+                  'Lesson card content: ' + (cardContext?.content || '(no lesson card content available)'),
+                  'Lesson card key points: ' + (fallbackIdeas.length ? fallbackIdeas.join('; ') : '(none available)'),
+                  'Plan 1, 2, or 3 appropriately sized teaching parts. Each part must include its own title and a list of the distinct ideas it will teach.',
+                ].join('\n\n'),
+              }],
+              await getToken(), setAiUsage,
+            );
+            const plan = parseAIJson<{ parts?: Array<{ title?: string; ideas?: string[] }> }>(planRaw, 'Adaptive lesson planning');
+            const plannerIdeas = (plan.parts ?? []).flatMap(part => Array.isArray(part.ideas) ? part.ideas : []);
+            // Trust the planner's deduplicated concept list; key points are a fallback,
+            // not extra ideas to append (which would split short topics unnecessarily).
+            const ideaSource = plannerIdeas.length ? plannerIdeas : fallbackIdeas;
+            const ideaCount = Math.max(1, new Set(ideaSource.map(idea => idea.toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()).filter(Boolean)).size);
+            const partPlan = normalizeLessonPlan(plan, ideaCount, plannerIdeas.length ? [] : fallbackIdeas);
+            const plannedFlow = createLessonFlow(
+              partPlan.length,
+              LOGIC_CHECKS_PER_BLOCK,
+              partPlan.map(part => part.title),
+              readyMatch,
+              partPlan.map(part => part.ideas),
+            );
+            const savedNavigation = flowForCall;
+            flowForCall = {
+              ...plannedFlow,
+              pendingAction: savedNavigation.pendingAction,
+              topicBlocks: savedNavigation.topicBlocks ?? [],
+              blockIndex: savedNavigation.blockIndex ?? null,
+              blockCount: savedNavigation.blockCount ?? null,
+              nextBlockName: savedNavigation.nextBlockName ?? null,
+            };
+            const discoveredBlocks = extractTopicBlocks(messages.find(message => message.role === 'assistant' && !message.isInternal)?.content ?? '');
+            const topicBlocks = discoveredBlocks.length
+              ? discoveredBlocks
+              : (savedNavigation.topicBlocks?.length ? savedNavigation.topicBlocks : (lessonFlow?.topicBlocks ?? []));
+            const currentBlockIndex = topicBlocks.findIndex(name => name.toLocaleLowerCase() === readyMatch.toLocaleLowerCase());
+            flowForCall = {
+              ...flowForCall,
+              topicBlocks,
+              blockIndex: currentBlockIndex >= 0 ? currentBlockIndex + 1 : null,
+              blockCount: topicBlocks.length || lessonFlow?.blockCount || null,
+              nextBlockName: currentBlockIndex >= 0 ? topicBlocks[currentBlockIndex + 1] ?? null : null,
+            };
+            setLessonFlow(flowForCall);
+            await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
+            lessonIntent = 'teach';
+  
+          }
         } else if (isLessonContinue && flowForCall?.phase === 'teach') {
           // Advance in memory, then persist the new state WITH its pending action
           // in one write below. Never leave an advanced state without its retry intent.
