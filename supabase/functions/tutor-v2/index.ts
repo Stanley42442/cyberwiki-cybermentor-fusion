@@ -3,15 +3,13 @@
 //   - same request body ({ system_instruction, contents, generationConfig })
 //   - same SSE events ({ text } | { usage } | { error })
 //
-// Why it is faster:
-//   - fast flash-lite models with little or no thinking, so there is no long hidden
-//     phase to wait through; order: Gemini 3.1, then 3.5, then Groq
-//   - the system prompt already carries pre-built lesson cards (client side), so no
-//     per-message document reading
-//   - short fallback chain; no multi-tier reconnect
+// Provider order:
+//   - Groq is primary (bounded prompt and output, with explicit continuation checks).
+//   - Gemini 3.1 Flash Lite and Gemini 3.5 Flash Lite are fallbacks.
 //
-// On any failure BEFORE the first token it emits { error } and the client falls back
-// to the old gemini-proxy, so a v2 problem never leaves a student without an answer.
+// The system prompt already carries pre-built lesson cards (client side), so the
+// endpoint does not perform per-message document reading. If every provider fails
+// before a usable response, the client falls back to the legacy gemini-proxy path.
 //
 // Optional extra field:  v2: { courseId, mode: 'teach' | 'ask' }
 //   'ask' → looks up the bubble map (concept nodes + neighbours + their cards) for the
