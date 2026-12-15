@@ -233,6 +233,35 @@ describe('lesson flow', () => {
     expect(stableLessonId(seed)).not.toBe(stableLessonId(seed + '|different'));
   });
 
+  it('restores Continue and Logic Checks actions with their expected state and context', () => {
+    for (const kind of ['continue_part', 'start_logic_checks'] as const) {
+      const state = setPendingLessonAction(createLessonFlow(2, 3, ['Part 1', 'Part 2'], 'Test block'), {
+        id: `action-${kind}`,
+        kind,
+        text: kind === 'continue_part' ? '[LESSON_CONTINUE]' : "I'm ready for the Logic Checks",
+        expectedState: kind === 'continue_part' ? 'teach:part-2:check-0' : 'check:part-2:check-1',
+        sourceSessionKey: 'lesson-flow:test-thread',
+        context: {
+          courseId: 'course-a',
+          topicId: 'topic-a',
+          blockName: 'Test block',
+          phase: kind === 'continue_part' ? 'teach' : 'check',
+          part: 2,
+          check: kind === 'continue_part' ? 0 : 1,
+          currentQuestion: null,
+          recentMessages: [{ role: 'user', content: 'Please continue.' }],
+        },
+        createdAt: '2026-12-15T12:02:00.000Z',
+      });
+      expect(restoreLessonFlow(JSON.parse(JSON.stringify(state)))?.pendingAction).toMatchObject({
+        kind,
+        expectedState: state.pendingAction?.expectedState,
+        sourceSessionKey: 'lesson-flow:test-thread',
+        context: { courseId: 'course-a', topicId: 'topic-a', blockName: 'Test block', part: 2 },
+      });
+    }
+  });
+
   it('deduplicates completed assistant responses by stable action id', () => {
     const messages = [
       { role: 'assistant', content: 'First saved response', actionId: 'action-1' },
