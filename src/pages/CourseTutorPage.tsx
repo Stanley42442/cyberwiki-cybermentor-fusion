@@ -1913,7 +1913,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           ? `course-${activeCourseId}-${activeTopic.slug}:course-learn::${pending.targetThreadId}`
           : modeKey(activeCourseId, activeTopic.slug, mode);
         const { data: durableConversation, error: durableReadError } = await supabase.from('conversations')
-          .select('messages').eq('user_id', user?.id).eq('topic_id', savedKey).eq('mode', 'course-learn').maybeSingle();
+          .select('messages').eq('user_id', user?.id ?? '').eq('topic_id', savedKey).eq('mode', 'course-learn').maybeSingle();
         if (durableReadError) throw durableReadError;
         const durableMessages = Array.isArray(durableConversation?.messages)
           ? durableConversation.messages as unknown as Msg[] : [];
