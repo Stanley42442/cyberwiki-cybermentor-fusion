@@ -1751,9 +1751,14 @@ export default function CourseTutorPage() {
       if (!restoredFlow) {
         setAwaitingConfirmation(!!blockNames[0]);
         setNextBlockName(blockNames[0] ?? null);
+      } else if (!restoredFlow.blockName && restoredFlow.topicBlocks?.length) {
+        // A restored root topic overview has not entered its first subtopic yet.
+        setAwaitingConfirmation(true);
+        setNextBlockName(restoredFlow.topicBlocks[0]);
       } else if (restoredFlow.phase === 'done') {
-        const currentIndex = blockNames.findIndex(name => name.toLocaleLowerCase() === restoredFlow.blockName.toLocaleLowerCase());
-        const nextName = restoredFlow.nextBlockName ?? (currentIndex >= 0 ? blockNames[currentIndex + 1] ?? null : null);
+        const navigationBlocks = restoredFlow.topicBlocks?.length ? restoredFlow.topicBlocks : blockNames;
+        const currentIndex = navigationBlocks.findIndex(name => name.toLocaleLowerCase() === restoredFlow.blockName.toLocaleLowerCase());
+        const nextName = restoredFlow.nextBlockName ?? (currentIndex >= 0 ? navigationBlocks[currentIndex + 1] ?? null : null);
         setAwaitingConfirmation(!!nextName);
         setNextBlockName(nextName);
       } else {
@@ -1897,6 +1902,21 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       setNextBlockName(AI_V2 && mode === 'learn' ? firstClientBlock : gate.nextBlock);
       if (!AI_V2) saveBlockGate(activeCourseId, activeTopic.id, gate.awaitingConfirmation, gate.nextBlock);
       await saveConv(activeCourseId, activeTopic, mode, msgs);
+      // Keep the parent topic's full block order in its root thread before the
+      // first subtopic thread is created. Child threads must never infer the
+      // parent navigation list from their own one-block transcript.
+      if (AI_V2 && mode === 'learn' && firstClientBlock) {
+        const topicBlocks = extractTopicBlocks(cleanIntro);
+        const rootFlow = {
+          ...createLessonFlow(1, LOGIC_CHECKS_PER_BLOCK, [], ''),
+          topicBlocks,
+          blockIndex: 0,
+          blockCount: topicBlocks.length,
+          nextBlockName: topicBlocks[0] ?? firstClientBlock,
+        };
+        await saveLessonProgress(activeCourseId, activeTopic, 'learn', rootFlow);
+        setLessonFlow(rootFlow);
+      }
     } catch (e) { setError((e as Error).message); }
     setLoading(false);
   };
@@ -2093,7 +2113,13 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           // Persist the block-start intent before even planning the lesson. If planning or
           // generation fails, the student can resume the exact action on another device.
           const priorPlanningAction = flowForCall?.pendingAction ?? (isRetry ? lessonFlow?.pendingAction : null);
-          flowForCall = setPendingLessonAction(createLessonFlow(1, LOGIC_CHECKS_PER_BLOCK, [], readyMatch), {
+          flowForCall = setPendingLessonAction({
+            ...createLessonFlow(1, LOGIC_CHECKS_PER_BLOCK, [], readyMatch),
+            topicBlocks: flowForCall?.topicBlocks ?? lessonFlow?.topicBlocks ?? [],
+            blockIndex: flowForCall?.blockIndex ?? lessonFlow?.blockIndex ?? null,
+            blockCount: flowForCall?.blockCount ?? lessonFlow?.blockCount ?? null,
+            nextBlockName: flowForCall?.nextBlockName ?? lessonFlow?.nextBlockName ?? null,
+          }, {
             id: priorPlanningAction?.id ?? stableLessonId([
               user?.id ?? '', activeCourseId, activeTopic.id, threadRef.current ?? 'topic-root',
               'next_block', readyMatch, messages.length, text,
@@ -2151,9 +2177,19 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             readyMatch,
             partPlan.map(part => part.ideas),
           );
-          flowForCall = { ...plannedFlow, pendingAction: flowForCall.pendingAction };
+          const savedNavigation = flowForCall;
+          flowForCall = {
+            ...plannedFlow,
+            pendingAction: savedNavigation.pendingAction,
+            topicBlocks: savedNavigation.topicBlocks ?? [],
+            blockIndex: savedNavigation.blockIndex ?? null,
+            blockCount: savedNavigation.blockCount ?? null,
+            nextBlockName: savedNavigation.nextBlockName ?? null,
+          };
           const discoveredBlocks = extractTopicBlocks(messages.find(message => message.role === 'assistant' && !message.isInternal)?.content ?? '');
-          const topicBlocks = discoveredBlocks.length ? discoveredBlocks : (lessonFlow?.topicBlocks ?? []);
+          const topicBlocks = discoveredBlocks.length
+            ? discoveredBlocks
+            : (savedNavigation.topicBlocks?.length ? savedNavigation.topicBlocks : (lessonFlow?.topicBlocks ?? []));
           const currentBlockIndex = topicBlocks.findIndex(name => name.toLocaleLowerCase() === readyMatch.toLocaleLowerCase());
           flowForCall = {
             ...flowForCall,
