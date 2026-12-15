@@ -1922,6 +1922,20 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           const cleared = clearPendingLessonAction(lessonFlow);
           await saveLessonProgress(activeCourseId, activeTopic, 'learn', cleared);
           setLessonFlow(cleared);
+          if (pending.sourceSessionKey) {
+            const { data: sourceRow, error: sourceReadError } = await supabase.from('session_states')
+              .select('state').eq('user_id', user?.id ?? '').eq('session_key', pending.sourceSessionKey).maybeSingle();
+            if (sourceReadError) throw sourceReadError;
+            const sourceFlow = restoreLessonFlow(sourceRow?.state);
+            if (sourceFlow?.pendingAction?.id === pending.id) {
+              const sourceCleared = { ...clearPendingLessonAction(sourceFlow), nextBlockName: null };
+              const { error: sourceClearError } = await supabase.from('session_states').upsert(
+                { user_id: user!.id, session_key: pending.sourceSessionKey, state: sourceCleared as unknown as import('@/integrations/supabase/types').Json, updated_at: new Date().toISOString() },
+                { onConflict: 'user_id,session_key' },
+              );
+              if (sourceClearError) throw sourceClearError;
+            }
+          }
           if (pending.kind === 'next_block') {
             setAwaitingConfirmation(false);
             setNextBlockName(null);
@@ -2001,6 +2015,19 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         setThreadId(destination.id);
       }
       if (AI_V2 && mode === 'learn') {
+        if (isRetry && flowForCall?.pendingAction?.context && flowForCall.pendingAction.kind !== 'next_block') {
+          const savedContext = flowForCall.pendingAction.context;
+          const restoredPart = savedContext.part ?? flowForCall.part;
+          flowForCall = {
+            ...flowForCall,
+            phase: savedContext.phase ?? flowForCall.phase,
+            part: restoredPart,
+            partIdeas: flowForCall.partPlan[restoredPart - 1]?.ideas ?? flowForCall.partIdeas,
+            check: savedContext.check ?? flowForCall.check,
+            currentQuestion: savedContext.currentQuestion ?? null,
+            blockName: savedContext.blockName ?? flowForCall.blockName,
+          };
+        }
         if (readyMatch) {
           // Persist the block-start intent before even planning the lesson. If planning or
           // generation fails, the student can resume the exact action on another device.
@@ -2078,13 +2105,12 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
           lessonIntent = 'teach';
         } else if (isLessonContinue && flowForCall?.phase === 'teach') {
-          // A retry replays the already-advanced part; it must not advance twice.
+          // Advance in memory, then persist the new state WITH its pending action
+          // in one write below. Never leave an advanced state without its retry intent.
           if (isRetry) {
             lessonIntent = 'teach';
           } else {
             flowForCall = continueLesson(flowForCall);
-            setLessonFlow(flowForCall);
-            await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
             lessonIntent = flowForCall.phase === 'check' ? 'check' : 'teach';
           }
         } else if (flowForCall?.phase === 'check' && !flowForCall.currentQuestion) {
