@@ -1936,6 +1936,26 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     let updated: Msg[] = isRetry ? messages : AI_V2 && isTeachingBlock
       ? [{ role: 'user', content: text, isInternal: true }]
       : [...messages, { role: 'user', content: text, ...(AI_V2 && (isLessonControl || !!readyMatch) ? { isInternal: true } : {}) }];
+    if (isRetry && AI_V2 && lessonFlow?.pendingAction && lessonFlow.pendingAction.kind !== 'next_block') {
+      // If saving the student's turn failed before the provider call, reconstruct
+      // the original request from the durable action context on the next session.
+      const contextMessages = lessonFlow.pendingAction.context?.recentMessages ?? [];
+      const known = new Map<string, number>();
+      for (const message of updated) {
+        const key = `${message.role}|${message.content}`;
+        known.set(key, (known.get(key) ?? 0) + 1);
+      }
+      const missing = contextMessages.filter(message => {
+        const key = `${message.role}|${message.content}`;
+        const count = known.get(key) ?? 0;
+        if (count > 0) { known.set(key, count - 1); return false; }
+        return true;
+      }).map(message => ({ role: message.role, content: message.content } as Msg));
+      updated = [...updated, ...missing];
+      if (!updated.some(message => message.role === 'user' && message.content === text)) {
+        updated.push({ role: 'user', content: text, ...(isLessonControl ? { isInternal: true } : {}) });
+      }
+    }
     if (!isRetry) setMessages(updated);
     setLoading(true);
     const controller = new AbortController();
@@ -1953,6 +1973,11 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         if (durableReadError) throw durableReadError;
         const durableMessages = Array.isArray(durableConversation?.messages)
           ? durableConversation.messages as unknown as Msg[] : [];
+        if (pending.kind === 'next_block') {
+          // A transition retry must use the destination thread's transcript, never
+          // copy the source thread's messages into the new subtopic.
+          updated = durableMessages;
+        }
         if (durableMessages.some(message => message.role === 'assistant' && message.actionId === pending.id)) {
           const cleared = clearPendingLessonAction(lessonFlow);
           await saveLessonProgress(activeCourseId, activeTopic, 'learn', cleared);
@@ -2048,6 +2073,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         threadRef.current = destination.id;
         activeSubtopicRef.current = teachingBlockName;
         setThreadId(destination.id);
+        if (isRetry) setMessages(updated);
       }
       if (AI_V2 && mode === 'learn') {
         if (isRetry && flowForCall?.pendingAction?.context && flowForCall.pendingAction.kind !== 'next_block') {
