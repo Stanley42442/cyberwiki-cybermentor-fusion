@@ -1682,7 +1682,13 @@ export default function CourseTutorPage() {
       setStarted(true);
       if (!AI_V2) restoreBlockGate(cid, topic.id);
     }
-    const restoredFlow = await loadLessonProgress(cid, topic, 'learn');
+    let restoredFlow = await loadLessonProgress(cid, topic, 'learn');
+    if (AI_V2 && restoredFlow?.pendingAction && saved?.some(message => message.role === 'assistant' && message.actionId === restoredFlow?.pendingAction?.id)) {
+      // The reply was saved but clearing the pending marker may have failed; reconcile from the durable transcript.
+      restoredFlow = clearPendingLessonAction(restoredFlow);
+      setLessonFlow(restoredFlow);
+      await saveLessonProgress(cid, topic, 'learn', restoredFlow);
+    }
     if (AI_V2 && saved?.length) {
       const blockNames = extractTopicBlocks(saved.find(message => message.role === 'assistant' && !message.isInternal)?.content ?? '');
       if (restoredFlow?.pendingAction) lastSentTextRef.current = restoredFlow.pendingAction.text;
