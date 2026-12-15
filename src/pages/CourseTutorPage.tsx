@@ -2260,6 +2260,10 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         console.error('[AI] request failed:', (e as Error).message);
         setError((e as Error).message);
       }
+      if (AI_V2 && readyMatch && activeSubtopicRef.current !== readyMatch) {
+        setAwaitingConfirmation(true);
+        setNextBlockName(readyMatch);
+      }
       setMessages(updated);
     }
     abortControllerRef.current = null;
@@ -2970,6 +2974,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                     <button
                       onClick={async () => {
                         if (lessonFlow) pendingTransitionRef.current = { threadId: threadRef.current, flow: lessonFlow };
+                        setAwaitingConfirmation(false);
+                        setNextBlockName(null);
                         const text = `Ready for ${nextBlockName}`;
                         setInput(text);
                         await send(text);
