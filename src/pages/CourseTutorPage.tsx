@@ -1186,6 +1186,7 @@ export default function CourseTutorPage() {
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
   const [nextBlockName,        setNextBlockName]        = useState<string | null>(null);
   const pendingTransitionRef = useRef<{ threadId: string | null; flow: LessonFlowState } | null>(null);
+  const lessonProgressLoadFailedRef = useRef(false);
 
   // Persist the "Ready for X" button state so it survives page reloads / new devices
   const saveBlockGate = useCallback((courseId: string, topicId: string, awaiting: boolean, nextBlock: string | null) => {
@@ -1476,6 +1477,7 @@ export default function CourseTutorPage() {
     const key = lessonSessionKey(cid, topic.slug, m);
     const { data, error } = await supabase.from('session_states').select('state').eq('user_id', user.id).eq('session_key', key).maybeSingle();
     if (error) {
+      lessonProgressLoadFailedRef.current = true;
       console.warn('[ai-v2] lesson progress load failed:', error.message);
       // Never turn an unavailable database read into an empty lesson state.
       setHistoryLoadFailed(true);
@@ -1483,6 +1485,7 @@ export default function CourseTutorPage() {
       setError('Your saved lesson actions could not be restored. Reconnect and retry loading before continuing.');
       return null;
     }
+    lessonProgressLoadFailedRef.current = false;
     const restored = restoreLessonFlow(data?.state);
     setLessonFlow(restored);
     return restored;
@@ -2824,10 +2827,11 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                       onClick={async () => {
                         setHistoryLoadFailed(false);
                         const saved = await loadConversation(activeCourseId!, activeTopic, mode);
+                        lessonProgressLoadFailedRef.current = false;
                         const restoredFlow = AI_V2 && mode === 'learn'
                           ? await loadLessonProgress(activeCourseId!, activeTopic, 'learn')
                           : null;
-                        if (saved === null || (AI_V2 && mode === 'learn' && historyLoadFailed)) {
+                        if (saved === null || (AI_V2 && mode === 'learn' && lessonProgressLoadFailedRef.current)) {
                           setHistoryLoadFailed(true);
                           setStarted(false);
                         } else {
