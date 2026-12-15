@@ -20,6 +20,8 @@ describe('stage-specific lesson prompts', () => {
     expect(prompt).toContain('Teach part 1 of 3');
     expect(prompt).toContain('concise orientation');
     expect(prompt).toContain(LESSON_TEACHING_STYLE_CONTRACT);
+    expect(LESSON_TEACHING_STYLE_CONTRACT).toContain('Pascaline (Pascal) supports addition and subtraction');
+    expect(LESSON_TEACHING_STYLE_CONTRACT).toContain('Never claim Pascaline performed multiplication');
     expect(prompt).not.toContain('Continue block');
   });
 
@@ -27,6 +29,8 @@ describe('stage-specific lesson prompts', () => {
     const second = buildLessonInstruction({ ...flow, part: 2 }, 'teach', 'Part one explained the abacus and place value.');
     const third = buildLessonInstruction({ ...flow, part: 3 }, 'teach', 'Parts one and two explained counting and gear transmission.');
     expect(second).toContain('Continue block');
+    expect(second).toContain('NOT source text to rewrite');
+    expect(second).toContain('If no new idea remains, state the limitation briefly');
     expect(second).toContain('part 2 of 3');
     expect(second).toContain('ACTUAL CONTENT ALREADY TAUGHT');
     expect(second).toContain('Do not re-explain these. Cover ONLY this part’s ideas');
