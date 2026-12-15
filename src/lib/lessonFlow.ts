@@ -9,11 +9,28 @@ export interface LessonPartPlan {
 }
 
 export type PendingLessonAction = {
+  /** Stable id reused for every retry of this logical operation. */
   id: string;
-  kind: 'retry_response' | 'next_block';
+  kind: 'retry_response' | 'continue_part' | 'start_logic_checks' | 'next_block';
   text: string;
   targetBlock?: string | null;
+  /** Destination thread is allocated before creation, making retries idempotent. */
+  targetThreadId?: string | null;
   sourceThreadId?: string | null;
+  sourceSessionKey?: string | null;
+  /** State the operation is expected to produce, captured before execution. */
+  expectedState?: string;
+  /** Bounded context needed to reconstruct the original request after a new session. */
+  context?: {
+    courseId?: string;
+    topicId?: string;
+    blockName?: string;
+    phase?: LessonPhase;
+    part?: number;
+    check?: number;
+    currentQuestion?: string | null;
+    recentMessages?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  };
   createdAt: string;
 };
 
@@ -299,14 +316,19 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
     : null;
   const pendingAction: PendingLessonAction | null = pending &&
     typeof pending.id === 'string' &&
-    (pending.kind === 'retry_response' || pending.kind === 'next_block') &&
+    (pending.kind === 'retry_response' || pending.kind === 'continue_part' ||
+      pending.kind === 'start_logic_checks' || pending.kind === 'next_block') &&
     typeof pending.text === 'string'
       ? {
           id: pending.id,
           kind: pending.kind,
           text: pending.text,
           targetBlock: typeof pending.targetBlock === 'string' ? pending.targetBlock : null,
+          targetThreadId: typeof pending.targetThreadId === 'string' ? pending.targetThreadId : null,
           sourceThreadId: typeof pending.sourceThreadId === 'string' ? pending.sourceThreadId : null,
+          sourceSessionKey: typeof pending.sourceSessionKey === 'string' ? pending.sourceSessionKey : null,
+          expectedState: typeof pending.expectedState === 'string' ? pending.expectedState : undefined,
+          context: pending.context && typeof pending.context === 'object' ? pending.context as PendingLessonAction['context'] : undefined,
           createdAt: typeof pending.createdAt === 'string' ? pending.createdAt : '',
         }
       : null;
