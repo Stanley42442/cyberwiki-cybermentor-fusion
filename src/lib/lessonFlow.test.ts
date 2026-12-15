@@ -10,6 +10,7 @@ import {
   normalizeLessonPlan,
   setPendingLessonAction,
   clearPendingLessonAction,
+  dedupeActionMessages,
   splitCheckReply,
   stripNextBlockLeak,
   stripLeadingVerdictBlock,
@@ -210,8 +211,30 @@ describe('lesson flow', () => {
       blockIndex: 1,
       blockCount: 6,
       nextBlockName: 'Information Theory and Data Representation',
-      pendingAction: { id: 'action-456', kind: 'next_block', targetBlock: 'Information Theory and Data Representation', sourceThreadId: 'thread-previous' },
+      pendingAction: {
+        id: 'action-456',
+        kind: 'next_block',
+        targetBlock: 'Information Theory and Data Representation',
+        targetThreadId: 'thread-destination',
+        sourceThreadId: 'thread-previous',
+        sourceSessionKey: 'lesson-flow:source-thread',
+        expectedState: 'destination_thread_created_and_first_response_saved',
+        context: { courseId: 'course-a', topicId: 'topic-a', blockName: 'Information Theory and Data Representation', phase: 'teach', part: 1, check: 0, recentMessages: [{ role: 'user', content: 'Continue' }] },
+      },
     });
+  });
+
+
+  it('deduplicates completed assistant responses by stable action id', () => {
+    const messages = [
+      { role: 'assistant', content: 'First saved response', actionId: 'action-1' },
+      { role: 'user', content: 'Continue' },
+      { role: 'assistant', content: 'Duplicate response', actionId: 'action-1' },
+      { role: 'assistant', content: 'Second response', actionId: 'action-2' },
+    ];
+    expect(dedupeActionMessages(messages)).toEqual([
+      messages[0], messages[1], messages[3],
+    ]);
   });
 
   it('restores valid saved state and rejects invalid state', () => {
