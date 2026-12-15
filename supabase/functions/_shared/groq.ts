@@ -1,5 +1,4 @@
-// Fallback when Gemini is down. Groq's free tier allows about 8,000 tokens a minute
-// per model (input and output together), so the prompt is trimmed to fit.
+// Primary tutor provider. Keep prompts bounded for Groq's per-model rate limits.
 export interface Turn { role: string; parts: { text: string }[] }
 
 const MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b']; // separate limits
@@ -43,40 +42,39 @@ export async function streamGroq(key: string, system: string, contents: Turn[], 
       const reader = r.body!.getReader();
       const dec = new TextDecoder();
       let buf = '';
+      let responseText = '';
+      const processLine = (line: string) => {
+        if (!line.startsWith('data:')) return;
+        const data = line.slice(5).trimStart();
+        if (!data || data === '[DONE]') return;
+        try {
+          const event = JSON.parse(data);
+          const choice = event.choices?.[0];
+          finishReason = choice?.finish_reason ?? finishReason;
+          const text = choice?.delta?.content ?? '';
+          if (text) { sent = true; responseText += text; onText(text); }
+        } catch { /* Ignore malformed provider events. */ }
+      };
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         buf += dec.decode(value, { stream: true });
-        const lines = buf.split('\n');
+        const lines = buf.split('\\n');
         buf = lines.pop() ?? '';
-        for (const line of lines) {
-          if (!line.startsWith('data: ')) continue;
-          let text = '';
-          try { text = JSON.parse(line.slice(6)).choices?.[0]?.delta?.content ?? ''; } catch { continue; }
-          if (text) { sent = true; onText(text); }
-        }
+        for (const line of lines) processLine(line.endsWith('\\r') ? line.slice(0, -1) : line);
       }
-      if (buf.trim().startsWith('data:')) {
-        const data = buf.trim().slice(5).trimStart();
-        if (data && data !== '[DONE]') {
-          try {
-            const event = JSON.parse(data);
-            const choice = event.choices?.[0];
-            finishReason = choice?.finish_reason ?? finishReason;
-            const text = choice?.delta?.content ?? '';
-            if (text) { sent = true; onText(text); }
-          } catch { /* Ignore malformed final event. */ }
-        }
-      }
+      buf += dec.decode();
+      if (buf) processLine(buf.endsWith('\\r') ? buf.slice(0, -1) : buf);
       if (!sent) { errs.push(`${model} empty`); break; }
       if (finishReason !== 'length') return { model, finishReason };
       if (continuation === 2) throw new Error(`${model} reached the output limit after two continuations`);
       conversation = [
         ...conversation,
-        { role: 'assistant', content: '[previous response continued]' },
+        { role: 'assistant', content: responseText },
         { role: 'user', content: 'Continue exactly where you stopped. Do not repeat anything or add a preamble.' },
       ];
       sent = false;
+      responseText = '';
       }
       if (sent) return { model, finishReason };
       errs.push(`${model} empty`);
