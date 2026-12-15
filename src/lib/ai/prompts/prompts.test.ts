@@ -40,7 +40,7 @@ describe('stage-specific lesson prompts', () => {
     expect(buildLessonInstruction({ ...flow, phase: 'check', check: 1 }, 'check', 'The abacus uses beads.'))
       .toContain('Output ONLY the question');
     expect(buildLessonInstruction({ ...flow, phase: 'check', check: 1 }, 'evaluate', 'The abacus uses beads.'))
-      .toContain('Evaluate the student answer');
+      .toContain('evaluate the student answer');
   });
 
   it('generates supplementary cards from the final teaching content only', () => {
