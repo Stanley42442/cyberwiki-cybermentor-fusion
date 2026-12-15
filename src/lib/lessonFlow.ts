@@ -398,3 +398,12 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
     partIdeas,
   };
 }
+
+/** Conservative guard for responses that visibly stop mid-clause or mid-structure. */
+export function isLikelyTruncatedResponse(raw: string): boolean {
+  const text = stripUnderstandingPrompt(raw).replace(/\\[RESPONSE_START\\]/g, '').trim();
+  if (!text) return true;
+  if (/(?:\\.{3}|…|[,;:]|\\b(?:a|an|the|of|to|for|with|and|or|but|because|which|that|while|as|by|from|into|through|is|are|was|were|be|been|being|can|could|would|should))$/i.test(text)) return true;
+  const fences = (text.match(/\\`\\`\\`/g) ?? []).length;
+  return fences % 2 === 1;
+}
