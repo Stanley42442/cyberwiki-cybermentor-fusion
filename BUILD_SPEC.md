@@ -278,3 +278,56 @@ This increment separates the AI instructions by workflow stage while preserving 
   - None. No database schema, migration, Supabase Edge Function, or provider configuration changed.
 - Status:
   - Prompt modularization is implemented on the feature branch. Await CI and preview verification before treating it as release-ready. Task C remains unstarted; no merge to `main` or production deployment was made.
+
+## 8. Claude review of the 2026-12-15 handoff (Claude, 2026-12-15) — FIXES TO IMPLEMENT BEFORE TASK C
+
+Decided by Claude, implemented by ChatGPT. Do not redesign; if something is impossible, write it under "6. Questions" and pick the safer option. Do not merge to main, do not deploy, do not run migrations (Claude deploys after review).
+
+### Root cause: Groq silently truncates the lesson instruction (Task D1, highest priority)
+
+Evidence (code, not guesses):
+- `src/pages/CourseTutorPage.tsx` ~line 2258 builds the system prompt as `getPrompt(mode) + earlier + topicEarlier + flowInstruction`. `getPrompt(mode)` is `buildPrompt(...)` (about 47 KB of source; the rendered base is far above 10,000 characters). `flowInstruction` (part number, assigned ideas, the 2,500-char taught-material transcript, continuity rules, style contract) is appended at the very END.
+- `supabase/functions/_shared/groq.ts` `groqMessages()` keeps only `system.slice(0, 8000)` + `[...]` + `system.slice(-2000)`. `tutor-v2/index.ts` appends the student-preferences text (and ask-mode lookup) AFTER the client system prompt, so it also lands in the 2,000-char tail.
+- Result on the Groq path (now the primary provider): the base rules survive, but the lesson-state header, the assigned ideas and most of the taught-material transcript are dropped; the course material (RAG `noteSection`) and topic memory (`earlier`, `topicEarlier`), which sit inside or just after the base, are dropped too. This is the most likely cause of the CSC 101 Part 2 repeating Part 1. The prompt-wording changes in 5.6 could not fix it because the text never reached the model.
+
+Design (implement exactly this):
+
+1. **New request field `priority: string[]`** (optional, ordered, highest priority first) in the tutor-v2 request body. Client puts these blocks there, in this order, and REMOVES them from `system_instruction`:
+   1. `flowInstruction` (lesson state). Inside it, order must stay: state header and assigned ideas FIRST, then continuity rules, then the taught-material transcript LAST so any trimming removes the oldest transcript text, never the header.
+   2. course material excerpt (`noteSection` content), capped at 2,500 chars on the client.
+   3. `earlier` + `topicEarlier` memory, capped at 1,500 chars together.
+   `system_instruction` then contains only the base rules. When `AI_V2` is off or `priority` is absent, behaviour is byte-for-byte unchanged (legacy path untouched).
+2. **Gemini path (tutor-v2) and JSON mode:** `system = system_instruction + "\n\n" + priority.join("\n\n")` before the existing student-style suffix. This reproduces today's prompt order exactly, so Gemini behaviour does not change.
+3. **Groq path:** replace the head/tail slicing in `groqMessages` with a budgeted builder `buildGroqSystem(core, priority, suffix)`:
+   - Total budget constant `GROQ_SYSTEM_BUDGET` (default 14,000 chars, overridable by env `GROQ_SYSTEM_BUDGET`). Keep `HISTORY = 3000`.
+   - Order in the final system string: core head, then priority blocks in order, then the student-style/ask suffix (cap 1,500).
+   - Allocation: priority blocks and the suffix are reserved FIRST; the core rules get the remaining budget (never below 5,000 chars; if priority + suffix would leave core under 5,000, trim the course material block first, then the memory block, then the oldest part of the taught-material transcript; never trim the lesson state header or assigned ideas).
+   - When core must be cut, cut from its MIDDLE (keep first 70% / last 30% of its allotment) and insert `[...]`.
+   - Return, alongside the messages, `{ coreChars, priorityChars, suffixChars, droppedChars }`.
+4. **Logging:** in tutor-v2 log one line per request: `[tutor-v2] groq system core=<n> priority=<n> suffix=<n> dropped=<n>`. If `dropped > 0` for a priority block, `console.warn` with the block index. No prompt text in logs.
+5. **Tests (vitest or Deno test, whichever the file already uses):**
+   - A realistic fixture: 40,000-char core + a continuation `flowInstruction` containing "Part 2 of 3", three assigned ideas and a 2,500-char transcript + 1,200-char suffix. Assert the built Groq system string contains "Part 2 of 3", every assigned idea verbatim, and the LAST 500 chars of the transcript, and `droppedChars` applies to core only.
+   - Priority overflow: priority blocks totalling more than the budget. Assert the header and ideas still survive, the transcript is trimmed from its oldest end, and the course material shrinks before the memory block.
+   - No `priority` field: output equals today's behaviour (legacy parity test for the Gemini path and for Groq with a short system prompt).
+   - A client test asserting the request body has the lesson instruction in `priority` and NOT in `system_instruction`.
+6. Do not raise the per-request token usage beyond what the 14,000-char budget implies. State in your report the old and new total characters sent to Groq for a continuation call.
+
+### Task D2: error-text sanitiser regex (confirmed defect)
+
+`supabase/functions/tutor-v2/index.ts` lines 119 and 121 use `/[\\r\\n]+/g`. In a regex literal that is the class {backslash, `r`, `n`}, so every letter `r` and `n` in provider error details is replaced with a space. Change both to `/[\r\n]+/g`. Add a test: `"rate limit error\r\nretry"` becomes `"rate limit error retry"`, letters intact.
+
+### Task D3: check line separators elsewhere
+
+Grep the repo (src and supabase/functions) for the same double-escape mistake in regex literals and string joins (`'\\n'` used where a newline is meant, `[\\r\\n]`, `/\\s/`). Fix real instances, report each file and line, and add no behaviour change otherwise. Note: the 5.6 report says the prompt separator was "corrected to `'\\n'`"; confirm the source actually contains `'\n'` (a real newline escape). Source currently shows `.join('\n')`, which is correct; update the report text so it does not read as a backslash-n literal.
+
+### Task D4: close the SSE item in the handoff
+
+The handoff lists the SSE final-buffer concern as unconfirmed. Claude reviewed it: browser `callAIStreamCore` flushes the decoder and calls `splitSseLines(buf, true)` at EOF; `src/lib/sse.test.ts` already tests a final event without a trailing newline; Edge relay readers (`groq.ts`, `tutor-v2`) flush the decoder and process the residual buffer. Mark it resolved in the report. No code change.
+
+### Acceptance for Section 8
+- All new tests pass in CI, plus the existing suites; both AI V2 builds and the progression guard still pass.
+- Report back under a new "5.7 Report back — Section 8 fixes" with: files changed, the old and new Groq system size for a continuation call, and the exact log line format.
+- Then STOP. Claude reviews the diff, deploys `tutor-v2`, and checks logs (including the new `groq system core= priority= ... dropped=` line) before Task C starts.
+
+### Note for the Lecturer Tier work (feat/lecturer-tier)
+Lecturer material reaches the model through the course-material block. Under the current Groq truncation that block is dropped, so lecturer content would not influence answers. Section 8 D1's `priority` blocks (course material in position 2) must exist before the Lecturer Tier work starts.
