@@ -1970,6 +1970,12 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           ].filter(Boolean).join('\n\n')
         : '';
       const modelHistory = AI_V2 ? recentWindow(condensed.filter(message => !message.isInternal)) : condensed;
+      // A fresh subtopic thread contains only the hidden readiness control.
+      // Keep that control out of the transcript sent as an answer, but provide
+      // a neutral user turn so the tutor API receives a valid first request.
+      if (AI_V2 && isTeachingBlock && modelHistory.length === 0) {
+        modelHistory.push({ role: 'user', content: `Begin teaching the subtopic "${teachingBlockName}" as requested.` });
+      }
       if (condensed.length !== updated.length) { updated = condensed; setMessages(condensed); }
       streamRecvRef.current = ''; streamDispRef.current = ''; streamDoneRef.current = false;
       setStreamingContent('');
