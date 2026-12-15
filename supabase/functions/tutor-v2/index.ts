@@ -156,12 +156,12 @@ async function complete(model: string, key: string, payload: Parameters<typeof f
     const { done, value } = await reader.read();
     if (done) break;
     buf += dec.decode(value, { stream: true });
-    const lines = buf.split('\\n');
+    const lines = buf.split('\n');
     buf = lines.pop() ?? '';
-    for (const line of lines) processLine(line.endsWith('\\r') ? line.slice(0, -1) : line);
+    for (const line of lines) processLine(line.endsWith('\r') ? line.slice(0, -1) : line);
   }
   buf += dec.decode();
-  if (buf) processLine(buf.endsWith('\\r') ? buf.slice(0, -1) : buf);
+  if (buf) processLine(buf.endsWith('\r') ? buf.slice(0, -1) : buf);
   return finish;
 }
 
@@ -354,12 +354,12 @@ Deno.serve(async (req) => {
                 const { done, value } = await reader.read();
                 if (done) break;
                 buf += dec.decode(value, { stream: true });
-                const lines = buf.split('\\n');
+                const lines = buf.split('\n');
                 buf = lines.pop() ?? '';
-                for (const line of lines) processGeminiLine(line.endsWith('\\r') ? line.slice(0, -1) : line);
+                for (const line of lines) processGeminiLine(line.endsWith('\r') ? line.slice(0, -1) : line);
               }
               buf += dec.decode();
-              if (buf) processGeminiLine(buf.endsWith('\\r') ? buf.slice(0, -1) : buf);
+              if (buf) processGeminiLine(buf.endsWith('\r') ? buf.slice(0, -1) : buf);
               if (timer) clearTimeout(timer);
               if (!sentAny) { errs.push(`…${key.slice(-4)} empty stream`); continue; }
 
