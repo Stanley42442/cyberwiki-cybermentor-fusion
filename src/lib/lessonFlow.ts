@@ -279,6 +279,16 @@ export function createLessonFlow(parts: number, checks = LOGIC_CHECKS_PER_BLOCK,
   };
 }
 
+/** A persisted adaptive plan is reusable when retrying the same block-start action. */
+export function hasReusableLessonPlan(state: LessonFlowState | null | undefined, blockName: string): state is LessonFlowState {
+  return !!state &&
+    state.phase === 'teach' &&
+    state.blockName.trim().toLocaleLowerCase() === blockName.trim().toLocaleLowerCase() &&
+    state.partPlan.length === state.parts &&
+    state.partPlan.length > 0 &&
+    state.partPlan.every(part => typeof part.title === 'string' && !!part.title.trim() && Array.isArray(part.ideas) && part.ideas.length > 0);
+}
+
 /** The final teaching part opens checks after its teaching reply or a clarification reply. */
 export function shouldStartChecksAfterTeachingReply(state: LessonFlowState, intent: 'teach' | 'question'): boolean {
   return state.phase === 'teach' && state.part === state.parts && (intent === 'teach' || intent === 'question');
