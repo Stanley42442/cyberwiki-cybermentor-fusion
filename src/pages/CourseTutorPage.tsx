@@ -1942,9 +1942,16 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             partPlan.map(part => part.ideas),
           );
           flowForCall = { ...plannedFlow, pendingAction: flowForCall.pendingAction };
-          const topicBlocks = extractTopicBlocks(messages.find(message => message.role === 'assistant' && !message.isInternal)?.content ?? '');
+          const discoveredBlocks = extractTopicBlocks(messages.find(message => message.role === 'assistant' && !message.isInternal)?.content ?? '');
+          const topicBlocks = discoveredBlocks.length ? discoveredBlocks : (lessonFlow?.topicBlocks ?? []);
           const currentBlockIndex = topicBlocks.findIndex(name => name.toLocaleLowerCase() === readyMatch.toLocaleLowerCase());
-          flowForCall = { ...flowForCall, blockIndex: currentBlockIndex >= 0 ? currentBlockIndex + 1 : null, blockCount: topicBlocks.length || null, nextBlockName: currentBlockIndex >= 0 ? topicBlocks[currentBlockIndex + 1] ?? null : null };
+          flowForCall = {
+            ...flowForCall,
+            topicBlocks,
+            blockIndex: currentBlockIndex >= 0 ? currentBlockIndex + 1 : null,
+            blockCount: topicBlocks.length || lessonFlow?.blockCount || null,
+            nextBlockName: currentBlockIndex >= 0 ? topicBlocks[currentBlockIndex + 1] ?? null : null,
+          };
           setLessonFlow(flowForCall);
           await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
           lessonIntent = 'teach';
