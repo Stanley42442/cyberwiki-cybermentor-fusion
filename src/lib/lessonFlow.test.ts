@@ -34,7 +34,7 @@ describe('lesson flow', () => {
     expect(context).toContain('addition and subtraction');
     expect(context).toContain('Do NOT claim it performed multiplication');
     expect(context).toContain('rolls over from 9 to 0');
-    expect(context).toContain('never use a shared statement');
+    expect(context).toContain('Never use a shared statement');
     expect(buildTeachingContinuityContext(1, earlier)).toBe('');
     expect(buildTeachingContinuityContext(2, '   ')).toBe('');
   });
