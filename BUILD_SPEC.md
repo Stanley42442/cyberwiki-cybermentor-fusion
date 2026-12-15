@@ -223,6 +223,27 @@ The owner review found that per-thread lesson progress did not yet guarantee rec
 - Status:
   - The Task B review findings have been addressed in code and the latest CI checks pass. Task B is ready for the owner's review / preview smoke test; it is not marked accepted until that review is completed. Task C remains unstarted.
 
+## 5.4 Report back — workflow retry latency increment (2026-12-15)
+
+This increment hardens the existing client-owned lesson workflow without adding a new service, provider, database table, migration, or Edge Function deployment.
+
+- What changed (files):
+  - `src/lib/lessonFlow.ts`: added `hasReusableLessonPlan`, a pure guard that accepts a cached adaptive plan only when it belongs to the requested block, is in the teaching phase, has the expected number of parts, and every part has a title and assigned ideas.
+  - `src/pages/CourseTutorPage.tsx`: when the initial response for a new subtopic fails and the student retries the durable `next_block` action, the tutor reuses the saved plan rather than fetching the lesson card and making the JSON planning request again. If the plan is missing, incomplete, or belongs to another block, the existing planning path remains the fallback.
+  - `src/lib/lessonFlow.test.ts`: added regression coverage for valid plan reuse, wrong-block rejection, and incomplete-plan rejection.
+- Workflow and speed decisions:
+  - CyberWiki's existing `phase` state and durable `pendingAction` remain the workflow controller. The model generates only the content requested for the current state; client code owns progression, validation, persistence, and retry.
+  - Validation remains local/pure where possible; this increment adds no validation AI call.
+  - Background pre-generation of future teaching parts was not enabled. The current tutor endpoint reserves AI quota per request, so pre-generating content a student may never read could consume their daily allowance. Reconsider only with an explicit quota-safe design and latency measurements.
+- Verification:
+  - Client lesson-flow workflow run `49597494502` on code commit `a500efcf4797fc56b9033024b66f41d266daea03`: passed. Vitest: 31 tests across 4 files; client-owned progression guard passed; builds with `VITE_AI_V2=true` and `VITE_AI_V2=false` both passed.
+  - Edge Function security workflow `49597494452` on the same commit passed.
+  - The repository TypeScript step remains non-blocking and reports existing unrelated type diagnostics; a successful workflow does not mean the repository has a clean type-check.
+- Needs deploy:
+  - None. No schema, Edge Function, or production deployment changes.
+- Status:
+  - This retry-latency increment is committed and CI-verified on `feat/ai-v2-complete`. Task C remains unstarted. No merge to `main` or production deployment was made.
+
 ## 6. Questions (ChatGPT writes here; Claude or the owner answers)
 Format: `Q1 [blocking | not blocking]: question` then `A1: answer`. Continue with everything not blocked.
 
