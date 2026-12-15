@@ -201,6 +201,7 @@ describe('lesson flow', () => {
         kind: 'next_block',
         text: 'Ready for Information Theory and Data Representation',
         targetBlock: 'Information Theory and Data Representation',
+        sourceThreadId: 'thread-previous',
         createdAt: '2026-12-15T12:01:00.000Z',
       },
     );
@@ -209,7 +210,7 @@ describe('lesson flow', () => {
       blockIndex: 1,
       blockCount: 6,
       nextBlockName: 'Information Theory and Data Representation',
-      pendingAction: { id: 'action-456', kind: 'next_block', targetBlock: 'Information Theory and Data Representation' },
+      pendingAction: { id: 'action-456', kind: 'next_block', targetBlock: 'Information Theory and Data Representation', sourceThreadId: 'thread-previous' },
     });
   });
 
