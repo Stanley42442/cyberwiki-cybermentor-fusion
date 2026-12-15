@@ -3192,7 +3192,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                       </div>
                     </div>
                   )}
-                  {error && <ErrorCard raw={error} onRetry={() => { setError(null); send(lastSentTextRef.current, true); }} onDismiss={() => setError(null)} />}
+                  {error && <ErrorCard raw={error} onRetry={AI_V2 && lessonFlow?.pendingAction ? undefined : () => { setError(null); send(lastSentTextRef.current, true); }} onDismiss={() => setError(null)} />}
                   <div ref={msgsEnd} />
                 </div>
 
@@ -3208,7 +3208,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                     </button>
                   )}
                   {AI_V2 && mode === 'learn' && lessonFlow?.pendingAction && !loading && (
-                    <button type="button" onClick={() => send(lessonFlow.pendingAction!.text, true)} className="w-full mb-2 px-4 py-2.5 rounded-xl border border-destructive/40 bg-destructive/10 text-destructive text-sm font-semibold">
+                    <button type="button" onClick={() => send(lessonFlow.pendingAction!.text, true)} className="w-full mb-2 px-4 py-2.5 rounded-xl border border-primary/40 bg-primary/10 text-primary text-sm font-semibold">
                       {lessonFlow.pendingAction.kind === 'next_block'
                         ? `Continue to ${lessonFlow.pendingAction.targetBlock ?? 'the next block'} →`
                         : lessonFlow.pendingAction.kind === 'continue_part'
@@ -3218,7 +3218,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                             : 'Retry the pending AI response →'}
                     </button>
                   )}
-                  {AI_V2 && mode === 'learn' && lessonFlow?.phase === 'teach' && !loading && (
+                  {AI_V2 && mode === 'learn' && lessonFlow?.phase === 'teach' && !lessonFlow?.pendingAction && !loading && (
                     <div className="w-full mb-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2">
                       <button onClick={() => send('[LESSON_CONTINUE]')} className="w-full px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90">
                         {lessonFlow.part === lessonFlow.parts ? "I'm ready for the Logic Checks →" : 'Continue →'}
