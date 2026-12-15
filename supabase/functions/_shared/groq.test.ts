@@ -1,5 +1,12 @@
-import { ok as assert, strictEqual as assertEquals } from "node:assert";
 import { groqMessages, streamGroq } from "./groq.ts";
+
+function assert(value: unknown, message = "assertion failed"): asserts value {
+  if (!value) throw new Error(message);
+}
+
+function assertEquals<T>(actual: T, expected: T) {
+  if (!Object.is(actual, expected)) throw new Error(`Expected ${String(expected)}, received ${String(actual)}`);
+}
 
 Deno.test("trims a long prompt but keeps rules, preferences and the latest message", () => {
   const turn = (text: string) => ({ role: "user", parts: [{ text }] });
