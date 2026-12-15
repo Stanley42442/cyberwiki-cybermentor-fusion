@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   LOGIC_CHECKS_PER_BLOCK,
+  hasReusableLessonPlan,
   continueLesson,
   createLessonFlow,
   resolveCheck,
@@ -93,6 +94,17 @@ describe('lesson flow', () => {
     expect(material).not.toContain('Earlier block');
     expect(material).not.toContain('Logic Check');
     expect(material).not.toContain('Correct.');
+  });
+
+  it('reuses a complete saved plan only for the same block during a retry', () => {
+    const planned = createLessonFlow(2, LOGIC_CHECKS_PER_BLOCK, ['Design', 'Operation'], 'Analytical Engine', [
+      ['Difference Engine and Analytical Engine'],
+      ['Mill, Store and punched cards'],
+    ]);
+    expect(hasReusableLessonPlan(planned, 'Analytical Engine')).toBe(true);
+    expect(hasReusableLessonPlan(planned, 'Early Mechanical Calculation')).toBe(false);
+    expect(hasReusableLessonPlan({ ...planned, partPlan: [] }, 'Analytical Engine')).toBe(false);
+    expect(hasReusableLessonPlan({ ...planned, partPlan: [{ title: 'Design', ideas: [] }, planned.partPlan[1]] }, 'Analytical Engine')).toBe(false);
   });
 
   it('teaches all parts before opening the first check', () => {
