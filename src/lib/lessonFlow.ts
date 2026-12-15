@@ -355,6 +355,7 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
       pending.kind === 'start_logic_checks' || pending.kind === 'next_block') &&
     typeof pending.text === 'string'
       ? {
+          ...pending,
           id: pending.id,
           kind: pending.kind,
           text: pending.text,
