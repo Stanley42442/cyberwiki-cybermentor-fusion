@@ -112,6 +112,28 @@ function geminiKeys(): string[] {
   return (Deno.env.get('GEMINI_API_KEYS') ?? '').split(',').map(k => k.trim()).filter(Boolean);
 }
 
+function geminiErrorDetail(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw);
+    const error = parsed?.error ?? {};
+    const code = typeof error.status === 'string' ? error.status : String(error.code ?? 'provider_error');
+    const message = typeof error.message === 'string' ? error.message : '';
+    return redactSecrets(`${code}: ${message.replace(/[\\r\\n]+/g, ' ')}`).slice(0, 220);
+  } catch {
+    return redactSecrets(raw.replace(/[\\r\\n]+/g, ' ')).slice(0, 160) || 'unreadable provider error';
+  }
+}
+
+function parseGeminiSseLine(line: string): Record<string, unknown> | null {
+  if (!line.startsWith('data:')) return null;
+  const raw = line.slice(5).trimStart();
+  if (!raw || raw === '[DONE]') return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    return value && typeof value === 'object' ? value as Record<string, unknown> : null;
+  } catch { return null; }
+}
+
 // One streamed continuation/follow-up call. Returns the finishReason.
 async function complete(model: string, key: string, payload: Parameters<typeof forModel>[1], onText: (t: string) => void): Promise<string> {
   const r = await fetch(
@@ -122,21 +144,25 @@ async function complete(model: string, key: string, payload: Parameters<typeof f
   const reader = r.body!.getReader();
   const dec = new TextDecoder();
   let buf = '', finish = '';
+  const processLine = (line: string) => {
+    const j = parseGeminiSseLine(line);
+    if (!j) return;
+    const candidates = j.candidates as Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string; thought?: boolean }> } }> | undefined;
+    finish = candidates?.[0]?.finishReason ?? finish;
+    const text = (candidates?.[0]?.content?.parts ?? []).filter(p => p.text && !p.thought).map(p => p.text).join('');
+    if (text) onText(text);
+  };
   while (true) {
     const { done, value } = await reader.read();
-    if (done) return finish;
+    if (done) break;
     buf += dec.decode(value, { stream: true });
-    const lines = buf.split('\n');
+    const lines = buf.split('\\n');
     buf = lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue;
-      let j; try { j = JSON.parse(line.slice(6)); } catch { continue; }
-      finish = j.candidates?.[0]?.finishReason ?? finish;
-      const text = ((j.candidates?.[0]?.content?.parts ?? []) as Array<{ text?: string; thought?: boolean }>)
-        .filter(p => p.text && !p.thought).map(p => p.text).join('');
-      if (text) onText(text);
-    }
+    for (const line of lines) processLine(line.endsWith('\\r') ? line.slice(0, -1) : line);
   }
+  buf += dec.decode();
+  if (buf) processLine(buf.endsWith('\\r') ? buf.slice(0, -1) : buf);
+  return finish;
 }
 
 Deno.serve(async (req) => {
@@ -197,7 +223,8 @@ Deno.serve(async (req) => {
     };
 
     const keys = geminiKeys();
-    if (!keys.length) return errRes('No Gemini API keys configured', 500);
+    const groqKey = Deno.env.get('GROQ_API_KEY');
+    if (!keys.length && !groqKey) return errRes('No AI provider keys configured', 500);
     const dbMs = Date.now() - t0;
 
     const rl = await reserveCall(user.id, resolveLimit(profile?.tier ?? null, profile?.subscription_expires_at ?? null), sb);
@@ -207,6 +234,16 @@ Deno.serve(async (req) => {
     // ── JSON mode: validate first, charge only if the student gets usable JSON ──
     if (body.json) {
       const errs: string[] = [];
+      if (groqKey) {
+        try {
+          let jsonText = '';
+          const result = await streamGroq(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true);
+          JSON.parse(jsonText);
+          console.log(`[tutor-v2] json served by Groq ${result.model} finish=${result.finishReason ?? 'unknown'}`);
+          return new Response(JSON.stringify({ text: jsonText, usage: { today: rl.today, limit: rl.limit } }),
+            { headers: { ...cors, 'Content-Type': 'application/json' } });
+        } catch (e) { errs.push(`groq: ${(e as Error).message}`); }
+      }
       // Two keys on each model
       for (const [i, key] of keys.slice(0, 4).entries()) {
         const model = TUTOR_MODELS[i < 2 ? 0 : 1];
@@ -217,7 +254,7 @@ Deno.serve(async (req) => {
             body: JSON.stringify(forModel(model, { ...payload, generationConfig: { ...payload.generationConfig, maxOutputTokens: MAX_OUTPUT, responseMimeType: 'application/json' } })),
             signal: AbortSignal.timeout(60_000),
           });
-          if (!r.ok) { errs.push(`HTTP ${r.status}`); continue; }
+          if (!r.ok) { errs.push(`Gemini ${model} ${r.status}: ${geminiErrorDetail(await r.text())}`); continue; }
           const d = await r.json();
           const text = ((d.candidates?.[0]?.content?.parts ?? []) as Array<{ text?: string; thought?: boolean }>)
             .filter(p => p.text && !p.thought).map(p => p.text).join('');
@@ -226,7 +263,7 @@ Deno.serve(async (req) => {
             { headers: { ...cors, 'Content-Type': 'application/json' } });
         } catch (e) { errs.push((e as Error).message); }
       }
-      console.warn(`[tutor-v2] json mode failed: ${errs.join(' | ')}`);
+      console.warn(`[tutor-v2] json mode failed: ${errs.join(' | ').slice(0, 900)}`);
       await refund();
       return errRes('Could not generate a valid response. You have not been charged for this attempt.', 502);
     }
@@ -239,12 +276,35 @@ Deno.serve(async (req) => {
         const errs: string[] = [];
 
         try {
-          // The first 5xx or timeout moves 3.1 straight on to 3.5; 3.5 gets two tries.
-          // A 429 is per key, so it only rotates to the next key.
+          if (groqKey) {
+            try {
+              let groqFull = '';
+              const result = await streamGroq(groqKey, system, body.contents, chunk => {
+                if (!sentAny) { send({ text: '[RESPONSE_START]\\n' }); sentAny = true; }
+                groqFull += chunk;
+                send({ text: redactSecrets(chunk) });
+              });
+              console.log(`[tutor-v2] served by Groq ${result.model} finish=${result.finishReason ?? 'unknown'} total=${Date.now() - t0}ms`);
+              if (body.followup?.system) {
+                try {
+                  await streamGroq(groqKey, body.followup.system.replace('{{TEACHING}}', groqFull.slice(0, 6000)),
+                    [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
+                    chunk => send({ callout: redactSecrets(chunk) }));
+                } catch (e) { console.warn('[tutor-v2] Groq callouts failed:', redactSecrets((e as Error).message).slice(0, 180)); }
+              }
+              send({ usage: { today: rl.today, limit: rl.limit } });
+              ctrl.close();
+              return;
+            } catch (e) {
+              errs.push(`groq: ${redactSecrets((e as Error).message).slice(0, 220)}`);
+              if (sentAny) { send({ reset: true }); sentAny = false; }
+            }
+          } else console.warn('[tutor-v2] GROQ_API_KEY not set; using Gemini fallback');
           const failures: Record<string, number> = {};
-          const attempts = TUTOR_MODELS.flatMap((model, m) => keys.map(key => ({ model, key, allowed: m + 1 })));
+          const permanentlyFailed = new Set<string>();
+          const attempts = TUTOR_MODELS.flatMap((model, m) => keys.slice(0, 2).map(key => ({ model, key, allowed: m + 1 })));
           for (const { model, key, allowed } of attempts) {
-            if ((failures[model] ?? 0) >= allowed) continue;
+            if (permanentlyFailed.has(model) || (failures[model] ?? 0) >= allowed) continue;
             const fail = () => { failures[model] = (failures[model] ?? 0) + 1; };
             const abort = new AbortController();
             let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => abort.abort(new Error(`no first token in ${FIRST_TOKEN_MS}ms`)), FIRST_TOKEN_MS);
@@ -262,8 +322,10 @@ Deno.serve(async (req) => {
                 },
               );
               if (!r.ok) {
-                errs.push(`${model} …${key.slice(-4)} HTTP ${r.status}`);
-                if (r.status >= 500) fail();
+                const detail = r.status === 400 || r.status === 404 ? geminiErrorDetail(await r.text()) : '';
+                errs.push(`${model} …${key.slice(-4)} HTTP ${r.status}${detail ? `: ${detail}` : ''}`);
+                if (r.status === 400 || r.status === 404) permanentlyFailed.add(model);
+                else if (r.status >= 500) fail();
                 if (timer) clearTimeout(timer);
                 continue;
               }
@@ -272,31 +334,32 @@ Deno.serve(async (req) => {
               let buf = '';
               let full = '';
               let finish = '';
+              const processGeminiLine = (line: string) => {
+                const j = parseGeminiSseLine(line);
+                if (!j) return;
+                const candidates = j.candidates as Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string; thought?: boolean }> } }> | undefined;
+                finish = candidates?.[0]?.finishReason ?? finish;
+                const chunk = (candidates?.[0]?.content?.parts ?? []).filter(p => p.text && !p.thought).map(p => p.text).join('');
+                if (!chunk) return;
+                if (!sentAny) {
+                  send({ text: '[RESPONSE_START]\\n' });
+                  console.log(`[tutor-v2] ttft=${Date.now() - t0}ms (setup=${dbMs}ms) model=${model} user=${user.id.slice(0, 8)}`);
+                  sentAny = true;
+                }
+                rearm(SILENCE_MS);
+                full += chunk;
+                send({ text: redactSecrets(chunk) });
+              };
               while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
                 buf += dec.decode(value, { stream: true });
-                const lines = buf.split('\n');
+                const lines = buf.split('\\n');
                 buf = lines.pop() ?? '';
-                for (const line of lines) {
-                  if (!line.startsWith('data: ')) continue;
-                  let j; try { j = JSON.parse(line.slice(6)); } catch { continue; }
-                  finish = j.candidates?.[0]?.finishReason ?? finish;
-                  const parts = j.candidates?.[0]?.content?.parts as Array<{ text?: string; thought?: boolean }> | undefined;
-                  const chunk = parts?.filter(p => p.text && !p.thought).map(p => p.text).join('') ?? '';
-                  if (!chunk) continue;
-                  if (!sentAny) {
-                    // The client waits for this marker (same contract as gemini-proxy); we can emit it
-                    // immediately because there is no thinking phase to hide.
-                    send({ text: '[RESPONSE_START]\n' });
-                    console.log(`[tutor-v2] ttft=${Date.now() - t0}ms (setup=${dbMs}ms) model=${model} user=${user.id.slice(0, 8)}`);
-                    sentAny = true;
-                  }
-                  rearm(SILENCE_MS);
-                  full += chunk;
-                  send({ text: redactSecrets(chunk) });
-                }
+                for (const line of lines) processGeminiLine(line.endsWith('\\r') ? line.slice(0, -1) : line);
               }
+              buf += dec.decode();
+              if (buf) processGeminiLine(buf.endsWith('\\r') ? buf.slice(0, -1) : buf);
               if (timer) clearTimeout(timer);
               if (!sentAny) { errs.push(`…${key.slice(-4)} empty stream`); continue; }
 
@@ -341,23 +404,7 @@ Deno.serve(async (req) => {
               }
             }
           }
-          console.warn(`[tutor-v2] all keys failed after ${Date.now() - t0}ms: ${errs.join(' | ')}`);
-          const groqKey = Deno.env.get('GROQ_API_KEY');
-          if (groqKey) {
-            try {
-              const model = await streamGroq(groqKey, system, body.contents, chunk => {
-                if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
-                send({ text: redactSecrets(chunk) });
-              });
-              console.log(`[tutor-v2] served by Groq ${model} total=${Date.now() - t0}ms`);
-              send({ usage: { today: rl.today, limit: rl.limit } });
-              ctrl.close();
-              return;
-            } catch (e) {
-              errs.push(`groq: ${(e as Error).message}`);
-              console.warn(`[tutor-v2] groq failed: ${(e as Error).message}`);
-            }
-          } else console.warn('[tutor-v2] GROQ_API_KEY not set, no fast fallback');
+          console.warn(`[tutor-v2] Groq and Gemini providers failed after ${Date.now() - t0}ms: ${errs.join(' | ').slice(0, 900)}`);
           await refund();
           send({ error: `tutor-v2 unavailable: ${errs.slice(-2).join(' | ')}` });
         } catch (unexpected) {
