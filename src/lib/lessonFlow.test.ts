@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   LOGIC_CHECKS_PER_BLOCK,
+  buildTeachingContinuityContext,
   hasReusableLessonPlan,
   isLikelyTruncatedResponse,
   continueLesson,
@@ -23,6 +24,22 @@ import {
 } from './lessonFlow';
 
 describe('lesson flow', () => {
+  it('gives later teaching parts the actual earlier transcript and forbids restarting', () => {
+    const earlier = 'The abacus used beads to track totals. Gear-based calculators automated carrying.';
+    const context = buildTeachingContinuityContext(2, earlier);
+    expect(context).toContain(earlier);
+    expect(context).toContain('do not restart with a new overview');
+    expect(context).toContain('spend the response on the new assigned ideas only');
+    expect(buildTeachingContinuityContext(1, earlier)).toBe('');
+    expect(buildTeachingContinuityContext(2, '   ')).toBe('');
+  });
+
+  it('bounds the earlier transcript included in a later-part instruction', () => {
+    const context = buildTeachingContinuityContext(2, 'x'.repeat(3000), 1000);
+    expect(context).toContain('x'.repeat(1000));
+    expect(context).not.toContain('x'.repeat(1001));
+  });
+
   it('chooses one, two, or three teaching parts from the distinct idea count', () => {
     const plan = (ideas: string[]) => ({
       parts: [{ title: 'A', ideas: ideas.slice(0, 2) }, { title: 'B', ideas: ideas.slice(2, 4) }, { title: 'C', ideas: ideas.slice(4) }],
