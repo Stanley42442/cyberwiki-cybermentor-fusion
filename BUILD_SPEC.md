@@ -185,6 +185,24 @@ Spec section 2, bullets "Topic recap chat" and "Resume".
 - Decision on Task C:
   - Proceed with Task C after owner review of Task B. Keep it on this branch and reuse the existing `chat_threads`, `chat_memory`, and per-thread `session_states` pattern. The recap thread must be created only after every subtopic is complete; it must restore its own check state on reopen. Do not start Task C until this Task B diff/report has been reviewed.
 
+## 5.4 Report back — Task B review blockers (implemented 2026-12-15)
+
+- What changed (files):
+  - `src/lib/lessonFlow.ts`: expanded pending actions to retain their action type, original request, expected state, bounded recent context, source session key, and preallocated destination thread ID. Added deterministic action/thread identifiers, defensive restoration of the extended metadata, and response de-duplication by action ID.
+  - `src/pages/CourseTutorPage.tsx`: writes a next-block intent to the source thread's `session_states` row before creating or switching to the destination thread. Destination thread IDs are deterministic; retries reuse the same row and handle a concurrent insert conflict by reading the existing row. Continue / Logic Checks progression and its pending intent are now persisted together. A retry restores the action's original expected lesson state and missing student request context. A next-block retry loads the destination transcript rather than copying source-thread history into it.
+  - `src/pages/CourseTutorPage.tsx`: conversation cache updates only after Supabase confirms the write; action-tagged assistant messages are de-duplicated against the stored transcript; a retry first checks whether the response was already saved; pending markers are cleared only after the response and destination progress are saved. The source transition marker is retired afterward. A failed progress read no longer resets the lesson to an empty state, and the UI keeps one recovery control visible for the pending action.
+  - `src/lib/lessonFlow.test.ts`: added coverage for deterministic cross-device IDs, retry / Continue / Logic Checks action restoration, preserved action context, and duplicate assistant response removal.
+- Verification:
+  - GitHub Actions run `49577578707` for commit `7612838eca5cfd6bedc3f02ad35a9da5a42cd3bd`: Vitest passed (30 tests across 4 files); client-owned progression guard passed; production builds passed with `VITE_AI_V2=true` and `VITE_AI_V2=false`.
+  - Edge Function security workflow run `49577578430` passed.
+  - The TypeScript step is configured as non-blocking. It reports 28 existing diagnostics; a normalized comparison against Task B baseline run `49554661854` found no added or removed diagnostics. This is not a clean repository type-check.
+- What could not be done:
+  - No authenticated browser walkthrough across refresh, logout/login, and a second device was available. The automated tests cover the pure recovery and idempotency logic, but the final live-session smoke test remains a review check.
+- Needs deploy:
+  - None. The implementation reuses the existing `session_states` JSON state and its unique `(user_id, session_key)` index. Read-only inspection confirmed RLS is enabled and the existing ownership policy is scoped to `auth.uid() = user_id`. No migration or Edge Function deployment was made.
+- Status:
+  - The Task B review blockers described in this report are implemented and CI-verified on `feat/ai-v2-complete`. Task C remains untouched pending owner review. No merge to `main` or production deployment was made.
+
 ## 6. Questions (ChatGPT writes here; Claude or the owner answers)
 Format: `Q1 [blocking | not blocking]: question` then `A1: answer`. Continue with everything not blocked.
 
