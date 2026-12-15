@@ -28,6 +28,7 @@ export async function streamGroq(key: string, system: string, contents: Turn[], 
     let conversation = groqMessages(system, contents);
     try {
       for (let continuation = 0; continuation <= 2; continuation++) {
+      finishReason = null;
       const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
