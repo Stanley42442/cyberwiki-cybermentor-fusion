@@ -28,7 +28,7 @@ import { useLearnerProfile } from '@/lib/learner-profile';
 import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchLessonBlockContext } from '@/lib/tutorV2';
-import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, setPendingLessonAction, clearPendingLessonAction, type LessonFlowState } from '@/lib/lessonFlow';
+import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -1538,19 +1538,27 @@ export default function CourseTutorPage() {
   const saveConv = useCallback(async (cid: string, topic: CourseTopic, m: Mode, msgs: Msg[]) => {
     if (!user) return;
     const key = modeKey(cid, topic.slug, m);
-    const seenActionIds = new Set<string>();
-    const durableMessages = msgs.filter(message => {
-      if (!message.actionId) return true;
-      if (seenActionIds.has(message.actionId)) return false;
-      seenActionIds.add(message.actionId);
-      return true;
-    });
+    // Read the durable transcript before writing. If another device already saved
+    // this action id, its response wins and is never appended a second time.
+    const { data: stored, error: readError } = await supabase.from('conversations')
+      .select('messages').eq('user_id', user.id).eq('topic_id', key).eq('mode', `course-${m}`).maybeSingle();
+    if (readError) throw readError;
+    const storedMessages = Array.isArray(stored?.messages) ? stored.messages as unknown as Msg[] : [];
+    const storedByAction = new Map(storedMessages.filter(message => message.actionId).map(message => [message.actionId!, message]));
+    const candidate = msgs.map(message => message.actionId && storedByAction.has(message.actionId)
+      ? storedByAction.get(message.actionId)!
+      : message);
+    const candidateIds = new Set(candidate.map(message => message.actionId).filter((id): id is string => !!id));
+    const durableMessages = dedupeActionMessages([
+      ...candidate,
+      ...storedMessages.filter(message => !!message.actionId && !candidateIds.has(message.actionId)),
+    ]);
     const { error } = await supabase.from('conversations').upsert(
       { user_id: user.id, topic_id: key, mode: `course-${m}`, messages: durableMessages as unknown as Record<string, unknown>[], updated_at: new Date().toISOString() },
       { onConflict: 'user_id,topic_id,mode' }
     );
     if (error) throw error;
-    // The in-memory cache must never claim a write succeeded before Supabase confirms it.
+    // Cache only the transcript confirmed by the database.
     convCache.current.set(key, durableMessages);
   }, [user]);
 
@@ -1893,6 +1901,35 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     const controller = new AbortController();
     abortControllerRef.current = controller;
     try {
+      // If a previous device already saved this action's assistant response but
+      // failed before clearing its pending marker, reconcile instead of calling AI again.
+      if (isRetry && AI_V2 && lessonFlow?.pendingAction) {
+        const pending = lessonFlow.pendingAction;
+        const savedKey = pending.kind === 'next_block' && pending.targetThreadId
+          ? `course-${activeCourseId}-${activeTopic.slug}:course-learn::${pending.targetThreadId}`
+          : modeKey(activeCourseId, activeTopic.slug, mode);
+        const { data: durableConversation, error: durableReadError } = await supabase.from('conversations')
+          .select('messages').eq('user_id', user?.id).eq('topic_id', savedKey).eq('mode', 'course-learn').maybeSingle();
+        if (durableReadError) throw durableReadError;
+        const durableMessages = Array.isArray(durableConversation?.messages)
+          ? durableConversation.messages as unknown as Msg[] : [];
+        if (durableMessages.some(message => message.role === 'assistant' && message.actionId === pending.id)) {
+          const cleared = clearPendingLessonAction(lessonFlow);
+          await saveLessonProgress(activeCourseId, activeTopic, 'learn', cleared);
+          setLessonFlow(cleared);
+          if (pending.kind === 'next_block') {
+            setAwaitingConfirmation(false);
+            setNextBlockName(null);
+          } else {
+            convCache.current.set(savedKey, durableMessages);
+            setMessages(durableMessages);
+          }
+          setError(null);
+          abortControllerRef.current = null;
+          setLoading(false);
+          return;
+        }
+      }
       // Record a block transition on the source thread BEFORE creating or switching
       // to the destination thread. The destination UUID is stable across retries.
       let flowForCall: LessonFlowState | null = AI_V2 && mode === 'learn' ? lessonFlow : null;
