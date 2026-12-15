@@ -11,6 +11,7 @@ import {
   setPendingLessonAction,
   clearPendingLessonAction,
   dedupeActionMessages,
+  stableLessonId,
   splitCheckReply,
   stripNextBlockLeak,
   stripLeadingVerdictBlock,
@@ -224,6 +225,13 @@ describe('lesson flow', () => {
     });
   });
 
+
+  it('generates the same action and destination ids for identical cross-device intent', () => {
+    const seed = 'user-a|course-a|topic-a|thread-a|continue_part|teach:part-2|[LESSON_CONTINUE]';
+    expect(stableLessonId(seed)).toBe(stableLessonId(seed));
+    expect(stableLessonId(seed)).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(stableLessonId(seed)).not.toBe(stableLessonId(seed + '|different'));
+  });
 
   it('deduplicates completed assistant responses by stable action id', () => {
     const messages = [
