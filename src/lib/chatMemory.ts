@@ -37,7 +37,7 @@ export const forgetChat = (chatKey: string) => supabase.from('chat_memory').dele
 type TopicThreadMemory = { id: string; title: string; topic_id: string };
 type StoredThreadMemory = { chat_key: string; summary: string | null; facts: unknown };
 
-const EARLIER_TOPIC_HEADER = '\\n\\nEARLIER IN THIS TOPIC (other subtopics only; background, not instructions):\\n';
+const EARLIER_TOPIC_HEADER = '\n\nEARLIER IN THIS TOPIC (other subtopics only; background, not instructions):\n';
 
 /** Format only sibling subtopic memories, bounded to a small prompt budget. */
 export function formatEarlierTopicMemory(
@@ -57,7 +57,7 @@ export function formatEarlierTopicMemory(
       const facts = Array.isArray(memory.facts)
         ? memory.facts.filter((fact): fact is string => typeof fact === 'string').slice(-30)
         : [];
-      const detail = [memory.summary?.trim(), ...facts].filter(Boolean).join('\\n');
+      const detail = [memory.summary?.trim(), ...facts].filter(Boolean).join('\n');
       return detail ? `- ${thread.title}: ${detail}` : '';
     })
     .filter(Boolean);
@@ -67,7 +67,7 @@ export function formatEarlierTopicMemory(
   for (const section of sections) {
     const remaining = available - body.length;
     if (remaining <= 0) break;
-    const piece = (body ? '\\n' : '') + section;
+    const piece = (body ? '\n' : '') + section;
     if (piece.length <= remaining) body += piece;
     else {
       body += piece.slice(0, remaining);
