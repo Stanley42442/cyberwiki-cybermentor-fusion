@@ -1475,7 +1475,14 @@ export default function CourseTutorPage() {
     if (!AI_V2 || !user) { setLessonFlow(null); return null; }
     const key = lessonSessionKey(cid, topic.slug, m);
     const { data, error } = await supabase.from('session_states').select('state').eq('user_id', user.id).eq('session_key', key).maybeSingle();
-    if (error) { console.warn('[ai-v2] lesson progress load failed:', error.message); setLessonFlow(null); return null; }
+    if (error) {
+      console.warn('[ai-v2] lesson progress load failed:', error.message);
+      // Never turn an unavailable database read into an empty lesson state.
+      setHistoryLoadFailed(true);
+      setStarted(false);
+      setError('Your saved lesson actions could not be restored. Reconnect and retry loading before continuing.');
+      return null;
+    }
     const restored = restoreLessonFlow(data?.state);
     setLessonFlow(restored);
     return restored;
@@ -2817,8 +2824,16 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                       onClick={async () => {
                         setHistoryLoadFailed(false);
                         const saved = await loadConversation(activeCourseId!, activeTopic, mode);
-                        if (saved === null) { setHistoryLoadFailed(true); }
-                        else if (saved.length) { setMessages(saved); setStarted(true); }
+                        const restoredFlow = AI_V2 && mode === 'learn'
+                          ? await loadLessonProgress(activeCourseId!, activeTopic, 'learn')
+                          : null;
+                        if (saved === null || (AI_V2 && mode === 'learn' && historyLoadFailed)) {
+                          setHistoryLoadFailed(true);
+                          setStarted(false);
+                        } else {
+                          setMessages(saved);
+                          setStarted(!!saved.length || !!restoredFlow?.pendingAction);
+                        }
                       }}
                       disabled={loading}
                       className="px-6 py-3 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 min-h-[48px] disabled:opacity-40"
