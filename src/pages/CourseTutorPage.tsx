@@ -29,7 +29,7 @@ import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchLessonBlockContext } from '@/lib/tutorV2';
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
-import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
+import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isLikelyTruncatedResponse, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -324,6 +324,9 @@ async function callAIStreamCore(
   // legally end at EOF without a newline. Flush both before returning.
   buf += dec.decode();
   processBuffer(true);
+  if (engine === 'v2' && isLikelyTruncatedResponse(fullText)) {
+    throw new Error('AI response appears incomplete; retry to regenerate the full answer.');
+  }
   if (nextTier !== null) {
     if (signal?.aborted) return fullText;
     return callAIStreamCore(sys, history, onChunk, onUsage, task, signal, nextTier, engine, extras);
