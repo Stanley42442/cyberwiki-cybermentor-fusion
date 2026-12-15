@@ -203,7 +203,11 @@ describe('lesson flow', () => {
         kind: 'next_block',
         text: 'Ready for Information Theory and Data Representation',
         targetBlock: 'Information Theory and Data Representation',
+        targetThreadId: 'thread-destination',
         sourceThreadId: 'thread-previous',
+        sourceSessionKey: 'lesson-flow:source-thread',
+        expectedState: 'destination_thread_created_and_first_response_saved',
+        context: { courseId: 'course-a', topicId: 'topic-a', blockName: 'Information Theory and Data Representation', phase: 'teach', part: 1, check: 0, recentMessages: [{ role: 'user', content: 'Continue' }] },
         createdAt: '2026-12-15T12:01:00.000Z',
       },
     );
