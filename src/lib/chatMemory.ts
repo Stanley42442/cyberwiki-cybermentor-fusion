@@ -48,11 +48,11 @@ export function formatEarlierTopicMemory(
   maxChars = 1500,
 ): string {
   if (maxChars <= EARLIER_TOPIC_HEADER.length) return '';
-  const byKey = new Map(memories.map(memory => [memory.chat_key, memory]));
+  const byThread = new Map(memories.map(memory => [memory.chat_key.split('::').pop() ?? '', memory]));
   const sections = threads
     .filter(thread => thread.id !== activeThreadId && thread.topic_id === topicId)
     .map(thread => {
-      const memory = byKey.get(thread.id);
+      const memory = byThread.get(thread.id);
       if (!memory) return '';
       const facts = Array.isArray(memory.facts)
         ? memory.facts.filter((fact): fact is string => typeof fact === 'string').slice(-30)
