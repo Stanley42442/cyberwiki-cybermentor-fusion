@@ -139,10 +139,10 @@ Spec section 2, bullets "Topic recap chat" and "Resume".
 - Needs deploy:
   - None for this task. No database migration, Edge Function deployment, or production deployment was made.
 - Status:
-  - Task A2 implementation and CI builds are complete on `feat/ai-v2-complete`. Task B has not been started.
+  - Task A2 implementation and CI builds are complete on `feat/ai-v2-complete`. Task B was subsequently implemented and verified; see section 5.3.
 
 
-## 5.2 Report back — Task A3 (implementation pushed; one regression fixture detail remains pending)
+## 5.2 Report back — Task A3 (accepted after Claude review)
 
 - What changed (files):
   - `src/pages/CourseTutorPage.tsx`: client control messages (`[LESSON_CONTINUE]` and `Ready for <block>`) are now excluded from the model's conversation history, so a readiness click cannot be evaluated as a student answer. The first-check instruction explicitly says the student has not answered and requests only a question, with no verdict or feedback. New check instructions include the plan's taught ideas, the active block's teaching text (up to about 2,500 characters), and a round-robin assigned idea. The same taught-material restriction is applied to next checks appended to evaluation replies. New questions are checked for untaught terminology; if found, the client makes one replacement-question request with the blocked terms listed. First-check output is sanitized before both display and persistence. The model is told not to write the understanding prompt; the client strips duplicates and appends it once after callouts.
@@ -192,4 +192,4 @@ Q1 [not blocking]: The one-time replacement question is a second tutor request w
 
 ## 7. Claude review notes
 - A3 reviewed 2026-12-10 and accepted. The exact CSC 101 teaching text is now a fixture (`src/lib/lessonFlow.fixture.ts`, test `lessonFlow.real.test.ts`); Claude added it. The real text exposed a false positive in `untaughtTerms` (a fair question was flagged as "Leibniz considered fixed-function"); Claude fixed it by judging proper names one word at a time. Do not revert that.
-- Next: Task B.
+- Next: Task C, after the owner reviews the Task B diff and report.
