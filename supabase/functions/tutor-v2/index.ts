@@ -244,9 +244,11 @@ Deno.serve(async (req) => {
             { headers: { ...cors, 'Content-Type': 'application/json' } });
         } catch (e) { errs.push(`groq: ${(e as Error).message}`); }
       }
-      // Two keys on each model
+      // Two keys on each model; a malformed request (400/404) is model-level, not key-level.
+      const invalidModels = new Set<string>();
       for (const [i, key] of keys.slice(0, 4).entries()) {
         const model = TUTOR_MODELS[i < 2 ? 0 : 1];
+        if (invalidModels.has(model)) continue;
         try {
           const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
             method: 'POST',
@@ -254,7 +256,11 @@ Deno.serve(async (req) => {
             body: JSON.stringify(forModel(model, { ...payload, generationConfig: { ...payload.generationConfig, maxOutputTokens: MAX_OUTPUT, responseMimeType: 'application/json' } })),
             signal: AbortSignal.timeout(60_000),
           });
-          if (!r.ok) { errs.push(`Gemini ${model} ${r.status}: ${geminiErrorDetail(await r.text())}`); continue; }
+          if (!r.ok) {
+            errs.push(`Gemini ${model} ${r.status}: ${geminiErrorDetail(await r.text())}`);
+            if (r.status === 400 || r.status === 404) invalidModels.add(model);
+            continue;
+          }
           const d = await r.json();
           const text = ((d.candidates?.[0]?.content?.parts ?? []) as Array<{ text?: string; thought?: boolean }>)
             .filter(p => p.text && !p.thought).map(p => p.text).join('');
