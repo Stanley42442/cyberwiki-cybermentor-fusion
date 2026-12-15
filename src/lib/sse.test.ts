@@ -4,7 +4,7 @@ import { parseSseDataLine, splitSseLines } from './sse';
 describe('SSE parsing', () => {
   it('parses complete newline-terminated events', () => {
     const split = splitSseLines('data: {"text":"hello"}\n\n');
-    expect(split.lines.map(parseSseDataLine).filter(Boolean)).toEqual([{ text: 'hello' }, null]);
+    expect(split.lines.map(parseSseDataLine)).toEqual([{ text: 'hello' }, null]);
     expect(split.remainder).toBe('');
   });
 
