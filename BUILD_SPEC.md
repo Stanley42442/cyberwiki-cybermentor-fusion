@@ -203,6 +203,26 @@ Spec section 2, bullets "Topic recap chat" and "Resume".
 - Status:
   - The Task B review blockers described in this report are implemented and CI-verified on `feat/ai-v2-complete`. Task C remains untouched pending owner review. No merge to `main` or production deployment was made.
 
+### Task B review corrections — durable resume and parent-topic navigation (2026-12-15)
+
+The owner review found that per-thread lesson progress did not yet guarantee recovery of unfinished actions across refresh, sign-out/sign-in, or another device. It also exposed that a subtopic thread cannot be used as the source of the parent topic's full block order. These are implementation corrections to Task B, not Task C.
+
+- What changed (files):
+  - `src/lib/lessonFlow.ts`: expanded `PendingLessonAction` to retain action kind, original request, source/destination thread IDs, source session key, expected outcome, and bounded recovery context. Added deterministic UUID-shaped IDs for the same logical action, defensive restoration for Continue / Logic Checks / retry / next-block actions, and response-message deduplication by action ID.
+  - `src/pages/CourseTutorPage.tsx`: saves the pending action to `session_states` before invoking the tutor; persists the response transcript before clearing the action; updates the in-memory conversation cache only after Supabase confirms the write; reconciles a response that was saved before a failed clear; allocates the destination thread ID before creation and reuses it on retry; clears the source transition and destination pending marker only after the destination thread, lesson state, and initial response are saved. A new session queries the user's pending lesson states and reopens the matching subtopic thread from Supabase rather than relying on browser storage.
+  - `src/pages/CourseTutorPage.tsx`: persists the parent topic's complete block list in its root lesson state before entering the first subtopic, carries that navigation metadata into child threads, and restores the first-block / next-block controls from the saved state.
+  - `src/lib/lessonFlow.test.ts`: added tests for action-context restoration, deterministic action IDs, deduplicated responses, Continue / Logic Checks recovery, and parent-topic block-list restoration.
+- Verification (latest head):
+  - Branch head: `a5d0a909416eec1feea071b7aece7dfb231f48b5`.
+  - GitHub Actions client-flow run `49577887053`: passed. Vitest: 30 tests across 4 files passed; client-owned progression guard passed; builds with `VITE_AI_V2=true` and `VITE_AI_V2=false` both passed.
+  - Edge Function security run `49577886952`: passed.
+  - TypeScript check remains non-blocking and reports the existing unrelated role/profile and JSON typing diagnostics in `Header.tsx`, `TutorPage.tsx`, and existing lines in `CourseTutorPage.tsx`. No new diagnostics were reported in the newly changed lesson-flow sections. This is not a clean repository type-check.
+  - Existing `session_states` and `chat_threads` tables were reused. No database migration, Edge Function deployment, or production deployment was made.
+- Remaining release verification:
+  - The authenticated browser smoke test still needs to confirm failure → refresh → retry, Continue recovery, next-block transition recovery, sign-out/sign-in, and a second device. Automated tests and builds do not substitute for that end-to-end check.
+- Status:
+  - The Task B review findings have been addressed in code and the latest CI checks pass. Task B is ready for the owner's review / preview smoke test; it is not marked accepted until that review is completed. Task C remains unstarted.
+
 ## 6. Questions (ChatGPT writes here; Claude or the owner answers)
 Format: `Q1 [blocking | not blocking]: question` then `A1: answer`. Continue with everything not blocked.
 
