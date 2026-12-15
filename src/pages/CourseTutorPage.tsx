@@ -28,7 +28,7 @@ import { useLearnerProfile } from '@/lib/learner-profile';
 import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchLessonBlockContext } from '@/lib/tutorV2';
-import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, type LessonFlowState } from '@/lib/lessonFlow';
+import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -1875,6 +1875,10 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
   const send = async (overrideText?: string, isRetry = false) => {
     const text = (overrideText ?? input).trim();
     if (!text || loading || !activeTopic || !activeCourseId) return;
+    if (AI_V2 && mode === 'learn' && lessonFlow?.pendingAction && !isRetry) {
+      setError('Finish the saved lesson action first. Its recovery button is still available below.');
+      return;
+    }
     lastSentTextRef.current = text;
     if (!isRetry) { setInput(''); if (taRef.current) taRef.current.style.height = 'auto'; }
     setError(null);
@@ -1936,12 +1940,18 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       let lessonIntent: 'teach' | 'question' | 'check' | 'evaluate' | null = null;
       if (AI_V2 && mode === 'learn' && readyMatch && user) {
         const prior = flowForCall?.pendingAction;
+        const actionSeed = [
+          user.id, activeCourseId, activeTopic.id, threadRef.current ?? 'topic-root',
+          'next_block', flowForCall?.phase ?? 'teach', flowForCall?.part ?? 1,
+          flowForCall?.check ?? 0, messages.length, text,
+        ].join('|');
+        const actionId = prior?.id ?? stableLessonId(actionSeed);
         const pendingFlow = setPendingLessonAction(flowForCall ?? createLessonFlow(1, LOGIC_CHECKS_PER_BLOCK, [], readyMatch), {
-          id: prior?.id ?? crypto.randomUUID(),
+          id: actionId,
           kind: 'next_block',
           text,
           targetBlock: readyMatch,
-          targetThreadId: prior?.targetThreadId ?? crypto.randomUUID(),
+          targetThreadId: prior?.targetThreadId ?? stableLessonId(`${actionId}|destination-thread`),
           sourceThreadId: prior?.sourceThreadId ?? threadRef.current,
           sourceSessionKey: prior?.sourceSessionKey ?? lessonSessionKey(activeCourseId, activeTopic.slug, mode),
           expectedState: 'destination_thread_created_and_first_response_saved',
@@ -1995,11 +2005,14 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           // generation fails, the student can resume the exact action on another device.
           const priorPlanningAction = flowForCall?.pendingAction ?? (isRetry ? lessonFlow?.pendingAction : null);
           flowForCall = setPendingLessonAction(createLessonFlow(1, LOGIC_CHECKS_PER_BLOCK, [], readyMatch), {
-            id: priorPlanningAction?.id ?? crypto.randomUUID(),
+            id: priorPlanningAction?.id ?? stableLessonId([
+              user?.id ?? '', activeCourseId, activeTopic.id, threadRef.current ?? 'topic-root',
+              'next_block', readyMatch, messages.length, text,
+            ].join('|')),
             kind: 'next_block',
             text,
             targetBlock: readyMatch,
-            targetThreadId: priorPlanningAction?.targetThreadId ?? crypto.randomUUID(),
+            targetThreadId: priorPlanningAction?.targetThreadId ?? stableLessonId(`${priorPlanningAction?.id ?? readyMatch}|destination-thread`),
             sourceThreadId: priorPlanningAction?.sourceThreadId ?? pendingTransitionRef.current?.threadId ?? null,
             sourceSessionKey: priorPlanningAction?.sourceSessionKey ?? (pendingTransitionRef.current?.threadId
               ? `lesson-flow:course-${activeCourseId}-${activeTopic.slug}:course-learn::${pendingTransitionRef.current.threadId}`
@@ -2086,12 +2099,17 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // action is restored after reload/sign-in and is cleared only after the reply is saved.
       if (AI_V2 && mode === 'learn' && flowForCall) {
         const priorPending = flowForCall.pendingAction ?? (isRetry ? lessonFlow?.pendingAction : null);
-        const actionId = priorPending?.id ?? crypto.randomUUID();
         const actionKind = readyMatch
           ? 'next_block'
           : isLessonContinue
             ? (flowForCall.phase === 'check' ? 'start_logic_checks' : 'continue_part')
             : 'retry_response';
+        const actionSeed = [
+          user?.id ?? '', activeCourseId, activeTopic.id, threadRef.current ?? 'topic-root',
+          actionKind, flowForCall.phase, flowForCall.part, flowForCall.check,
+          updated.length, text,
+        ].join('|');
+        const actionId = priorPending?.id ?? stableLessonId(actionSeed);
         flowForCall = setPendingLessonAction(flowForCall, {
           id: actionId,
           kind: actionKind,
@@ -3108,7 +3126,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                       </button>
                     </div>
                   )}
-                  {awaitingConfirmation && nextBlockName && mode === 'learn' && !loading && (
+                  {awaitingConfirmation && nextBlockName && mode === 'learn' && !loading && lessonFlow?.pendingAction?.kind !== 'next_block' && (
                     <button
                       onClick={async () => {
                         if (lessonFlow) pendingTransitionRef.current = { threadId: threadRef.current, flow: lessonFlow };
