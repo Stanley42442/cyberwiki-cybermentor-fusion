@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   LOGIC_CHECKS_PER_BLOCK,
   hasReusableLessonPlan,
+  isLikelyTruncatedResponse,
   continueLesson,
   createLessonFlow,
   resolveCheck,
@@ -94,6 +95,14 @@ describe('lesson flow', () => {
     expect(material).not.toContain('Earlier block');
     expect(material).not.toContain('Logic Check');
     expect(material).not.toContain('Correct.');
+  });
+
+  it('detects visibly unfinished clauses and unclosed code fences without rejecting complete prose', () => {
+    expect(isLikelyTruncatedResponse('The Difference Engine was a dedicated calculator. It could not be')).toBe(true);
+    expect(isLikelyTruncatedResponse('The Difference Engine was a dedicated calculator.')).toBe(false);
+    expect(isLikelyTruncatedResponse('A complete answer?')).toBe(false);
+    expect(isLikelyTruncatedResponse('A code example follows. ```ts')).toBe(true);
+    expect(isLikelyTruncatedResponse('')).toBe(true);
   });
 
   it('reuses a complete saved plan only for the same block during a retry', () => {
