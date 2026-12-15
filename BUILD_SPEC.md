@@ -223,7 +223,7 @@ The owner review found that per-thread lesson progress did not yet guarantee rec
 - Status:
   - The Task B review findings have been addressed in code and the latest CI checks pass. Task B is ready for the owner's review / preview smoke test; it is not marked accepted until that review is completed. Task C remains unstarted.
 
-## 5.4 Report back — workflow retry latency increment (2026-12-15)
+## 5.5 Report back — workflow retry latency increment (2026-12-15)
 
 This increment hardens the existing client-owned lesson workflow without adding a new service, provider, database table, migration, or Edge Function deployment.
 
