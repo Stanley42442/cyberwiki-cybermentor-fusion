@@ -23,6 +23,7 @@ export interface LessonFlowState {
   blockIndex?: number | null;
   blockCount?: number | null;
   nextBlockName?: string | null;
+  topicBlocks?: string[];
   part: number;
   parts: number;
   partPlan: LessonPartPlan[];
@@ -209,6 +210,7 @@ export function createLessonFlow(parts: number, checks = LOGIC_CHECKS_PER_BLOCK,
     blockIndex: null,
     blockCount: null,
     nextBlockName: null,
+    topicBlocks: [],
     part: 1,
     parts: safeParts,
     partPlan: titles.map((title, i) => ({ title, ideas: ideas[i] })),
@@ -311,6 +313,7 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
     blockIndex: Number.isInteger(v.blockIndex) ? v.blockIndex as number : null,
     blockCount: Number.isInteger(v.blockCount) ? v.blockCount as number : null,
     nextBlockName: typeof v.nextBlockName === 'string' ? v.nextBlockName : null,
+    topicBlocks: Array.isArray(v.topicBlocks) ? v.topicBlocks.filter((name): name is string => typeof name === 'string').slice(0, 100) : [],
     part: v.part as number,
     parts: v.parts as number,
     check: v.check as number,
