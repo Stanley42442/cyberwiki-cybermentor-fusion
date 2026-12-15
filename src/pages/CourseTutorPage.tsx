@@ -1916,6 +1916,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             kind: 'next_block',
             text,
             targetBlock: readyMatch,
+            sourceThreadId: pendingTransitionRef.current?.threadId ?? null,
             createdAt: priorPlanningAction?.createdAt ?? new Date().toISOString(),
           });
           setLessonFlow(flowForCall);
@@ -2224,26 +2225,32 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         if (!AI_V2) saveBlockGate(activeCourseId, activeTopic.id, gate.awaitingConfirmation, gate.nextBlock);
       }
       await saveConv(activeCourseId, activeTopic, mode, final);
+      const completedPendingAction = flowForCall?.pendingAction;
       if (AI_V2 && flowForCall?.pendingAction) {
         flowForCall = clearPendingLessonAction(flowForCall);
         setLessonFlow(flowForCall);
         await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
       }
-      // Once the next block has actually produced and saved its first response,
-      // retire the previous block's persisted navigation action.
-      const previousTransition = pendingTransitionRef.current;
-      if (AI_V2 && previousTransition?.threadId && activeCourseId && activeTopic) {
-        const oldKey = `lesson-flow:course-${activeCourseId}-${activeTopic.slug}:course-learn::${previousTransition.threadId}`;
-        const oldFlow = { ...previousTransition.flow, nextBlockName: null, pendingAction: null };
-        const { error: transitionSaveError } = await supabase.from('session_states').upsert(
-          { user_id: user!.id, session_key: oldKey, state: oldFlow as unknown as import('@/integrations/supabase/types').Json, updated_at: new Date().toISOString() },
-          { onConflict: 'user_id,session_key' },
-        );
-        if (transitionSaveError) throw transitionSaveError;
-        pendingTransitionRef.current = null;
-      } else if (AI_V2 && previousTransition) {
-        pendingTransitionRef.current = null;
+      // Once the next block has produced and saved its first response, retire the
+      // previous block's gate. The source thread id is stored in the pending action,
+      // so this also works if the student refreshed or changed devices mid-transition.
+      const sourceThreadId = completedPendingAction?.sourceThreadId ?? pendingTransitionRef.current?.threadId ?? null;
+      if (AI_V2 && sourceThreadId && activeCourseId && activeTopic && user) {
+        const oldKey = `lesson-flow:course-${activeCourseId}-${activeTopic.slug}:course-learn::${sourceThreadId}`;
+        const { data: oldStateRow, error: oldStateError } = await supabase.from('session_states')
+          .select('state').eq('user_id', user.id).eq('session_key', oldKey).maybeSingle();
+        if (oldStateError) throw oldStateError;
+        const oldFlow = restoreLessonFlow(oldStateRow?.state);
+        if (oldFlow) {
+          const retiredFlow = { ...oldFlow, nextBlockName: null, pendingAction: null };
+          const { error: transitionSaveError } = await supabase.from('session_states').upsert(
+            { user_id: user.id, session_key: oldKey, state: retiredFlow as unknown as import('@/integrations/supabase/types').Json, updated_at: new Date().toISOString() },
+            { onConflict: 'user_id,session_key' },
+          );
+          if (transitionSaveError) throw transitionSaveError;
+        }
       }
+      pendingTransitionRef.current = null;
 
       // Each evaluation now carries its next check in the same model call.
       // The client only persists the split feedback/question and never starts the next block itself.
