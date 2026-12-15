@@ -8,6 +8,8 @@ import {
   setCheckQuestion,
   shouldStartChecksAfterTeachingReply,
   normalizeLessonPlan,
+  setPendingLessonAction,
+  clearPendingLessonAction,
   splitCheckReply,
   stripNextBlockLeak,
   stripLeadingVerdictBlock,
@@ -175,6 +177,38 @@ describe('lesson flow', () => {
     expect(restoreLessonFlow(legacy)).toMatchObject({
       partPlan: [{ title: 'Abacus', ideas: [] }, { title: 'Gear ratios', ideas: [] }],
       partIdeas: [],
+    });
+  });
+
+
+  it('persists pending retry and navigation actions until explicitly cleared', () => {
+    const initial = createLessonFlow(2);
+    const pending = setPendingLessonAction(initial, {
+      id: 'action-123',
+      kind: 'retry_response',
+      text: 'Explain the carry operation again.',
+      createdAt: '2026-12-15T12:00:00.000Z',
+    });
+    const restored = restoreLessonFlow(JSON.parse(JSON.stringify(pending)));
+    expect(restored?.pendingAction).toEqual(pending.pendingAction);
+    expect(clearPendingLessonAction(restored!).pendingAction).toBeNull();
+
+    const navigation = setPendingLessonAction(
+      { ...initial, phase: 'done', nextBlockName: 'Information Theory and Data Representation', blockIndex: 1, blockCount: 6 },
+      {
+        id: 'action-456',
+        kind: 'next_block',
+        text: 'Ready for Information Theory and Data Representation',
+        targetBlock: 'Information Theory and Data Representation',
+        createdAt: '2026-12-15T12:01:00.000Z',
+      },
+    );
+    expect(restoreLessonFlow(JSON.parse(JSON.stringify(navigation)))).toMatchObject({
+      phase: 'done',
+      blockIndex: 1,
+      blockCount: 6,
+      nextBlockName: 'Information Theory and Data Representation',
+      pendingAction: { id: 'action-456', kind: 'next_block', targetBlock: 'Information Theory and Data Representation' },
     });
   });
 
