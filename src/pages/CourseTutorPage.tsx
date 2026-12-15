@@ -1538,10 +1538,11 @@ export default function CourseTutorPage() {
     if (!user) return;
     const key = modeKey(cid, topic.slug, m);
     convCache.current.set(key, msgs);
-    await supabase.from('conversations').upsert(
+    const { error } = await supabase.from('conversations').upsert(
       { user_id: user.id, topic_id: key, mode: `course-${m}`, messages: msgs as unknown as Record<string, unknown>[], updated_at: new Date().toISOString() },
       { onConflict: 'user_id,topic_id,mode' }
     );
+    if (error) throw error;
   }, [user]);
 
   const condense = useCallback(async (msgs: Msg[]): Promise<Msg[]> => {
@@ -1683,6 +1684,7 @@ export default function CourseTutorPage() {
       if (!AI_V2) restoreBlockGate(cid, topic.id);
     }
     let restoredFlow = await loadLessonProgress(cid, topic, 'learn');
+    if (AI_V2 && restoredFlow?.blockName) activeSubtopicRef.current = restoredFlow.blockName;
     if (AI_V2 && restoredFlow?.pendingAction && saved?.some(message => message.role === 'assistant' && message.actionId === restoredFlow?.pendingAction?.id)) {
       // The reply was saved but clearing the pending marker may have failed; reconcile from the durable transcript.
       restoredFlow = clearPendingLessonAction(restoredFlow);
