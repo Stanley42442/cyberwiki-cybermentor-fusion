@@ -1898,6 +1898,19 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       let lessonIntent: 'teach' | 'question' | 'check' | 'evaluate' | null = null;
       if (AI_V2 && mode === 'learn') {
         if (readyMatch) {
+          // Persist the block-start intent before even planning the lesson. If planning or
+          // generation fails, the student can resume the exact action on another device.
+          const priorPlanningAction = isRetry ? lessonFlow?.pendingAction : null;
+          flowForCall = setPendingLessonAction(createLessonFlow(1, LOGIC_CHECKS_PER_BLOCK, [], readyMatch), {
+            id: priorPlanningAction?.id ?? crypto.randomUUID(),
+            kind: 'next_block',
+            text,
+            targetBlock: readyMatch,
+            createdAt: priorPlanningAction?.createdAt ?? new Date().toISOString(),
+          });
+          setLessonFlow(flowForCall);
+          await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
+          await saveConv(activeCourseId, activeTopic, mode, updated);
           const cardContext = await fetchLessonBlockContext(activeCourseId, activeTopic.name, readyMatch);
           const fallbackIdeas = cardContext?.keyPoints ?? [];
           const planRaw = await callJsonV2(
@@ -1921,13 +1934,14 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           const ideaSource = plannerIdeas.length ? plannerIdeas : fallbackIdeas;
           const ideaCount = Math.max(1, new Set(ideaSource.map(idea => idea.toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()).filter(Boolean)).size);
           const partPlan = normalizeLessonPlan(plan, ideaCount, plannerIdeas.length ? [] : fallbackIdeas);
-          flowForCall = createLessonFlow(
+          const plannedFlow = createLessonFlow(
             partPlan.length,
             LOGIC_CHECKS_PER_BLOCK,
             partPlan.map(part => part.title),
             readyMatch,
             partPlan.map(part => part.ideas),
           );
+          flowForCall = { ...plannedFlow, pendingAction: flowForCall.pendingAction };
           const topicBlocks = extractTopicBlocks(messages.find(message => message.role === 'assistant' && !message.isInternal)?.content ?? '');
           const currentBlockIndex = topicBlocks.findIndex(name => name.toLocaleLowerCase() === readyMatch.toLocaleLowerCase());
           flowForCall = { ...flowForCall, blockIndex: currentBlockIndex >= 0 ? currentBlockIndex + 1 : null, blockCount: topicBlocks.length || null, nextBlockName: currentBlockIndex >= 0 ? topicBlocks[currentBlockIndex + 1] ?? null : null };
@@ -1956,7 +1970,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // Persist the user's turn and retry intent before calling the provider. The saved
       // action is restored after reload/sign-in and is cleared only after the reply is saved.
       if (AI_V2 && mode === 'learn' && flowForCall) {
-        const priorPending = isRetry ? lessonFlow?.pendingAction : null;
+        const priorPending = flowForCall.pendingAction ?? (isRetry ? lessonFlow?.pendingAction : null);
         const actionId = priorPending?.id ?? crypto.randomUUID();
         flowForCall = setPendingLessonAction(flowForCall, {
           id: actionId,
@@ -2913,8 +2927,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                       Ask a question: {askMode ? 'on' : 'off'}
                     </button>
                   )}
-                  {AI_V2 && mode === 'learn' && lessonFlow?.pendingAction?.kind === 'retry_response' && !loading && (
-                    <button type="button" onClick={() => send(lessonFlow.pendingAction!.text, true)} className="w-full mb-2 px-4 py-2.5 rounded-xl border border-destructive/40 bg-destructive/10 text-destructive text-sm font-semibold">Retry the pending AI response →</button>
+                  {AI_V2 && mode === 'learn' && lessonFlow?.pendingAction && !loading && (
+                    <button type="button" onClick={() => send(lessonFlow.pendingAction!.text, true)} className="w-full mb-2 px-4 py-2.5 rounded-xl border border-destructive/40 bg-destructive/10 text-destructive text-sm font-semibold">{lessonFlow.pendingAction.kind === 'next_block' ? `Retry starting ${lessonFlow.pendingAction.targetBlock ?? 'the next block'} →` : 'Retry the pending AI response →'}</button>
                   )}
                   {AI_V2 && mode === 'learn' && lessonFlow?.phase === 'teach' && !loading && (
                     <div className="w-full mb-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2">
