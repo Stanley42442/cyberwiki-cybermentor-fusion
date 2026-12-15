@@ -23,7 +23,7 @@ const ChatThreads = ({ userId, courseId, topic, activeId, onOpen }: Props) => {
     supabase.from('chat_threads').select('*').eq('course_id', courseId).order('created_at', { ascending: false })
       .then(({ data }) => setThreads(data ?? []));
   }, [courseId]);
-  useEffect(load, [load]);
+  useEffect(load, [load, activeId]);
 
   const create = async () => {
     const title = name.trim();
