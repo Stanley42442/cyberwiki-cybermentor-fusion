@@ -29,7 +29,8 @@ import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchLessonBlockContext } from '@/lib/tutorV2';
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
-import { LOGIC_CHECKS_PER_BLOCK, buildTeachingContinuityContext, continueLesson, createLessonFlow, hasReusableLessonPlan, isLikelyTruncatedResponse, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
+import { buildLessonInstruction, buildSupplementaryTeachingCardPrompt } from '@/lib/ai/prompts';
+import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isLikelyTruncatedResponse, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -381,40 +382,6 @@ async function callAIStream(
 // Fired as a SEPARATE non-streaming call after the main teaching stream
 // completes, so the teaching prose gets the full token budget and the
 // callout sections get their own independent generation budget.
-function buildBlocksPrompt(
-  blockName: string,
-  teachingContent: string,
-  topicName: string,
-  courseCode: string,
-): string {
-  const ctx = teachingContent.slice(0, 6000);
-  return `You are generating 5 supplementary callout sections for a cybersecurity lecture block at UNIPORT Nigeria.
-
-Block just taught: "${blockName}" (within topic: "${topicName}", ${courseCode})
-
-Teaching content delivered to the student:
----
-${ctx}
----
-
-Output EXACTLY these 5 callout sections in this exact order. NO preamble, NO [RESPONSE_START], NO intro — start immediately with "Professional Vocabulary:".
-
-Professional Vocabulary:
-- **[term]** — [one-sentence definition]
-[list every key technical term introduced in the teaching content above — minimum 4 terms. Each term MUST be its own bullet line in the exact "- **Term** — definition" format. Never combine multiple terms into one paragraph or one line.]
-
-Real-World Example:
-[2-3 sentences giving a relevant real-world application. Use a Nigerian or African organisation only when the connection is factually supportable. Do not invent a historical usage claim or imply that an organisation used a specific technology without evidence. If the connection is illustrative rather than documented, explicitly label it "Illustrative example".]
-
-Common Mistake:
-[1-2 sentences naming the most common student misconception about ${blockName} and the correct understanding.]
-
-Professional expression: "[One sentence a CISO or Lead Engineer could deliver in a technical briefing. Use accurate terminology and a plausible outcome; do not promise or guarantee a measurable result unless the teaching content provides evidence for it.]"
-
-In Simple Terms:
-[Re-explain ${blockName} from scratch in plain language, as if talking to someone with no technical background who missed the lecture entirely. A student who reads ONLY this section should walk away understanding what ${blockName} is and why it matters — without needing the professional vocabulary or the mechanism walkthrough above. Rules: do not reuse technical terms without immediately defining them in everyday words; use one concrete everyday analogy (cooking, transport, phones, money, or school); use short sentences, one idea each; 3-6 sentences total. This is not a shorter version of the teaching — it is a complete re-explanation in plain language.]`;
-}
-
 async function callJSON(
   sys: string,
   history: { role: string; content: string }[],
@@ -1082,61 +1049,6 @@ function lessonVerdictKind(raw: string): 'correct' | 'partial' | 'incorrect' {
   if (marker === 'correct' || marker === 'partial' || marker === 'incorrect') return marker;
   if (/^\s*Partially correct/im.test(raw)) return 'partial';
   return /^\s*Correct\.\s/im.test(raw) ? 'correct' : 'incorrect';
-}
-
-function buildLessonInstruction(flow: LessonFlowState, intent: 'teach' | 'question' | 'check' | 'evaluate', taughtMaterial = ''): string {
-  const previous = flow.previousQuestions.length ? flow.previousQuestions.map((q, i) => (i + 1) + '. ' + q).join('\n') : '(none yet)';
-  const earlierParts = flow.partPlan.slice(0, flow.part - 1)
-    .map((part, index) => `Part ${index + 1} — ${part.title}: ${part.ideas.join('; ')}`).join('\n') || '(none)';
-  const currentPart = flow.partPlan[flow.part - 1];
-  const currentIdeas = currentPart?.ideas ?? flow.partIdeas;
-  const allTaughtIdeas = flow.partPlan.flatMap(part => part.ideas);
-  const targetCheck = intent === 'evaluate' ? Math.min(flow.check + 1, flow.checks) : flow.check;
-  const assignedIdea = allTaughtIdeas.length ? allTaughtIdeas[Math.max(0, targetCheck - 1) % allTaughtIdeas.length] : '(use only a clearly named idea in the taught material)';
-  const taughtSection = taughtMaterial.trim()
-    ? 'Taught material from this block (authoritative scope):\n' + taughtMaterial.slice(-2500)
-    : 'Taught material: no teaching transcript was available; use only the listed part-plan ideas.';
-  if (intent === 'teach') return [
-    'AI V2 CLIENT-DRIVEN LESSON FLOW — authoritative state.',
-    'Block: "' + flow.blockName + '". Teach part ' + flow.part + ' of ' + flow.parts + ': "' + (currentPart?.title ?? flow.partTitles[flow.part - 1] ?? ('Part ' + flow.part)) + '".',
-    ...(flow.part === 1 ? ['Open with a concise overview of this subtopic and explain how it fits into the parent topic before teaching its assigned ideas.'] : []),
-    'Target 250–500 words. Expand to fit the assigned ideas; do not stop at a short paragraph. Include a worked example with real numbers wherever the block has a numerical or practical mechanism.',
-    'Earlier parts already covered (do not re-explain or summarise them):\n' + earlierParts,
-    buildTeachingContinuityContext(flow.part, taughtMaterial),
-    'Do not re-explain these. Cover ONLY this part’s ideas: ' + currentIdeas.join('; '),
-    'Accuracy requirements: distinguish the capabilities of individual historical machines and their inventors; do not attribute one machine’s features to another. For example, describe the Pascaline and Leibniz’s Stepped Reckoner separately. Do not invent dates, specifications, quotations, or historical usage claims. Clearly label modern analogies as analogies, not historical components.',
-    'Do not preview, summarise, or teach the next part. Do not ask a Logic Check or emit completion markers.',
-    'Do not write the understanding prompt. The client displays it exactly once after supplementary callouts.'
-  ].join('\n');
-  if (intent === 'question') return [
-    'AI V2 CLIENT-DRIVEN LESSON FLOW — the student asked a question about part ' + flow.part + ' of ' + flow.parts + ' of "' + flow.blockName + '".',
-    'Answer that exact question directly and completely. Do not restart the lesson, repeat earlier-part ideas, introduce the next part, ask a Logic Check, or emit completion markers.',
-    'Do not write the understanding prompt. The client displays it exactly once after supplementary callouts.'
-  ].join('\n');
-  if (intent === 'check') return [
-    'AI V2 CLIENT-DRIVEN LESSON FLOW — ask Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '".',
-    'The student has not answered anything yet. Do not give a verdict, praise, confirmation, or feedback. Output ONLY the question.',
-    'This check is assigned to this taught idea: ' + assignedIdea,
-    taughtSection,
-    'Test ONLY ideas and terms that appear in this taught material. Do not introduce new people, devices, terms, or facts.',
-    'Never repeat or paraphrase these earlier questions:',
-    previous,
-    'Do not teach new material. Start with "Logic Check:" and stop after the question. Do not mention the next block, emit completion markers, or write the understanding prompt.'
-  ].join('\n');
-  return [
-    'AI V2 CLIENT-DRIVEN LESSON FLOW — evaluate the student answer to Logic Check ' + flow.check + ' of ' + flow.checks + ' for "' + flow.blockName + '".',
-    'Evaluate this exact check question: ' + (flow.currentQuestion ?? '(use the latest check question in the conversation)'),
-    taughtSection,
-    'If advancing to another check, it is assigned to this taught idea: ' + assignedIdea + '. Test ONLY ideas and terms in the taught material. Do not introduce new people, devices, terms, or facts.',
-    'First line must be the verdict, then concise, specific feedback. Include exactly one hidden marker: <!--VERDICT:correct-->, <!--VERDICT:partial-->, or <!--VERDICT:incorrect--> according to the verdict.',
-    flow.retryCount === 0
-      ? 'This is the FIRST attempt. If incorrect or partial, give brief feedback and one targeted hint, then repeat the EXACT SAME Logic Check under a new "Logic Check:" line. Do not show the model answer and do not ask a new check.'
-      : 'This is the SECOND attempt. If incorrect or partial, give brief feedback and show the complete model answer. Do not repeat this check again.',
-    flow.retryCount === 0
-      ? 'If the answer is correct, and this is not the final check, append a blank line then "Logic Check:" and one new question testing a different idea. If this is the final check, finish with the verdict, feedback, and a short summary of this block only.'
-      : 'After this second attempt, if another check remains, append a blank line then "Logic Check:" and one new question testing a different idea. If this was the final check, finish with the verdict, feedback, and a short summary of this block only.',
-    'Never teach new material, mention the next block, say that you are moving on, or emit BLOCK_COMPLETE/ALL_BLOCKS_COMPLETE markers.'
-  ].join('\n');
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -2321,7 +2233,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       const extras: V2Extras | undefined = !AI_V2 ? undefined : {
         v2: { courseId: activeCourseId, mode: lessonIntent === 'question' ? 'ask' : lessonIntent ? 'teach' : askMode ? 'ask' : 'teach' },
         followup: isFinalTeachingPart && flowForCall
-          ? buildBlocksPrompt(flowForCall.blockName, '{{TEACHING}}', activeTopic.name, courseCode)
+          ? buildSupplementaryTeachingCardPrompt(flowForCall.blockName, '{{TEACHING}}', activeTopic.name, courseCode)
           : undefined,
         onReset: () => { callouts = ''; },
         onCallout: (chunk) => {
@@ -2465,7 +2377,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           // system_instruction (buildBlocksPrompt), so this trigger message is just
           // a seat-warmer that satisfies the Gemini API contract.
           const blocksRaw = await callAI(
-            buildBlocksPrompt(flowForCall?.blockName ?? teachingBlockName, teachingReply, activeTopic?.name ?? '', course?.code ?? ''),
+            buildSupplementaryTeachingCardPrompt(flowForCall?.blockName ?? teachingBlockName, teachingReply, activeTopic?.name ?? '', course?.code ?? ''),
             [{ role: 'user', content: 'Generate the 5 callout blocks now.' }],
             setAiUsage,
             'system',
