@@ -401,9 +401,10 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
 
 /** Conservative guard for responses that visibly stop mid-clause or mid-structure. */
 export function isLikelyTruncatedResponse(raw: string): boolean {
-  const text = stripUnderstandingPrompt(raw).replace(/\\[RESPONSE_START\\]/g, '').trim();
+  const text = stripUnderstandingPrompt(raw).replace(/\[RESPONSE_START\]/g, '').trim();
   if (!text) return true;
-  if (/(?:\\.{3}|…|[,;:]|\\b(?:a|an|the|of|to|for|with|and|or|but|because|which|that|while|as|by|from|into|through|is|are|was|were|be|been|being|can|could|would|should))$/i.test(text)) return true;
-  const fences = (text.match(/\\`\\`\\`/g) ?? []).length;
+  if (/(?:\.{3}|…|[,;:]|\b(?:a|an|the|of|to|for|with|and|or|but|because|which|that|while|as|by|from|into|through|is|are|was|were|be|been|being|can|could|would|should))$/i.test(text)) return true;
+  const fence = String.fromCharCode(96).repeat(3);
+  const fences = (text.match(new RegExp(fence, 'g')) ?? []).length;
   return fences % 2 === 1;
 }
