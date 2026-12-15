@@ -2214,7 +2214,15 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             taughtMaterialForBlock(updated, flowForCall.blockName, 2500),
           ].filter(Boolean).join('\n\n')
         : '';
-      const modelHistory = AI_V2 ? recentWindow(condensed.filter(message => !message.isInternal)) : condensed;
+      // The previous teaching transcript is already supplied explicitly in the continuation prompt.
+      // Re-sending the same assistant lecture in chat history encourages the model to imitate/restate it.
+      // For later teaching parts, keep the student's turns but remove prior assistant turns; retain the
+      // authoritative transcript separately in buildTeachingContinuityContext.
+      const isLaterTeachingPart = AI_V2 && lessonIntent === 'teach' && !!flowForCall && flowForCall.part > 1;
+      const historyForCall = condensed.filter(message =>
+        !message.isInternal && !(isLaterTeachingPart && message.role === 'assistant')
+      );
+      const modelHistory = AI_V2 ? recentWindow(historyForCall) : condensed;
       // A fresh subtopic thread contains only the hidden readiness control.
       // Keep that control out of the transcript sent as an answer, but provide
       // a neutral user turn so the tutor API receives a valid first request.
