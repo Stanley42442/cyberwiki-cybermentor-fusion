@@ -115,6 +115,22 @@ export function stripUnderstandingPrompt(raw: string): string {
     .trim();
 }
 
+/** Builds an explicit continuity constraint for later teaching parts. */
+export function buildTeachingContinuityContext(part: number, previousTeaching: string, maxChars = 2500): string {
+  const prior = previousTeaching.trim();
+  if (part <= 1 || !prior) return '';
+  const excerpt = prior.length > maxChars ? prior.slice(-maxChars) : prior;
+  return [
+    'ACTUAL CONTENT ALREADY TAUGHT IN THIS BLOCK (authoritative transcript; do not repeat it):',
+    excerpt,
+    'CONTINUITY RULES:',
+    '- Continue directly from the point where the previous part ended; do not restart with a new overview or repeat its opening paragraph.',
+    '- Do not re-explain the abacus, the origins of computation, or the automatic carry mechanism if they already appear above.',
+    '- A brief linking sentence is allowed, but spend the response on the new assigned ideas only.',
+    '- Do not paraphrase the previous part as an introduction, recap, or conclusion.',
+  ].join('\\n');
+}
+
 /** Collects only teaching replies from the active block, excluding checks and evaluations. */
 export function taughtMaterialForBlock(
   messages: Array<{ role: string; content: string; isLogicCheck?: boolean; verdict?: string; isSummary?: boolean; isInternal?: boolean }>,
