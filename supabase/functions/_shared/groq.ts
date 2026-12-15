@@ -24,6 +24,7 @@ export async function streamGroq(key: string, system: string, contents: Turn[], 
   const errs: string[] = [];
   for (const model of MODELS) {
     let sent = false;
+    let emittedAny = false;
     let finishReason: string | null = null;
     let conversation = groqMessages(system, contents);
     try {
@@ -53,7 +54,7 @@ export async function streamGroq(key: string, system: string, contents: Turn[], 
           const choice = event.choices?.[0];
           finishReason = choice?.finish_reason ?? finishReason;
           const text = choice?.delta?.content ?? '';
-          if (text) { sent = true; responseText += text; onText(text); }
+          if (text) { sent = true; emittedAny = true; responseText += text; onText(text); }
         } catch { /* Ignore malformed provider events. */ }
       };
       while (true) {
@@ -66,7 +67,11 @@ export async function streamGroq(key: string, system: string, contents: Turn[], 
       }
       buf += dec.decode();
       if (buf) processLine(buf.endsWith('\r') ? buf.slice(0, -1) : buf);
-      if (!sent) { errs.push(`${model} empty`); break; }
+      if (!sent) {
+        if (emittedAny) throw new Error(`${model} continuation returned no content`);
+        errs.push(`${model} empty`);
+        break;
+      }
       if (finishReason !== 'length') return { model, finishReason };
       if (continuation === 2) throw new Error(`${model} reached the output limit after two continuations`);
       conversation = [
@@ -78,9 +83,10 @@ export async function streamGroq(key: string, system: string, contents: Turn[], 
       responseText = '';
       }
       if (sent) return { model, finishReason };
+      if (emittedAny) throw new Error(`${model} continuation did not complete`);
       errs.push(`${model} empty`);
     } catch (e) {
-      if (sent) throw e; // never mix two models' text
+      if (emittedAny) throw e; // never mix two models' text after any visible output
       errs.push(`${model} ${(e as Error).message}`);
     }
   }
