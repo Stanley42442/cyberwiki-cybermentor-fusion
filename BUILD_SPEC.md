@@ -252,3 +252,26 @@ Q1 [not blocking]: The one-time replacement question is a second tutor request w
 ## 7. Claude review notes
 - A3 reviewed 2026-12-10 and accepted. The exact CSC 101 teaching text is now a fixture (`src/lib/lessonFlow.fixture.ts`, test `lessonFlow.real.test.ts`); Claude added it. The real text exposed a false positive in `untaughtTerms` (a fair question was flagged as "Leibniz considered fixed-function"); Claude fixed it by judging proper names one word at a time. Do not revert that.
 - Next: Task C, after the owner reviews the Task B diff and report.
+
+
+## 5.6 Report back — stage-specific teaching prompts (2026-12-15)
+
+This increment separates the AI instructions by workflow stage while preserving the existing client-owned lesson state machine and provider selection. It does not start Task C.
+
+- What changed (files):
+  - `src/lib/ai/prompts/teaching/style-contract.ts`: added the shared UNIPORT teaching-quality contract for academic level, explanation sequence, formatting, terminology, factual precision, examples, and avoidance of filler.
+  - `src/lib/ai/prompts/teaching/initial-teaching.ts`: added a dedicated first-part prompt that establishes the subtopic context and the teaching voice before covering the first assigned ideas.
+  - `src/lib/ai/prompts/teaching/continuation-teaching.ts`: added one parameterized continuation prompt for every later part. It receives the actual prior teaching transcript and earlier part assignments, then teaches only the current part's ideas without restarting or recapping.
+  - `src/lib/ai/prompts/teaching/teaching-card.ts`: moved the supplementary five-section teaching-card prompt into its own module; it remains a separate generation after the final teaching part.
+  - `src/lib/ai/prompts/questions/student-question.ts`: separated clarification answers from teaching and assessment instructions.
+  - `src/lib/ai/prompts/assessments/logic-check.ts`: separated new Logic Check generation from answer evaluation while preserving taught-material restrictions, no-repeat rules, verdict markers, retry behavior, and next-check behavior.
+  - `src/lib/ai/prompts/index.ts`: added a small stage selector so the current tutor call sites select the appropriate prompt without changing the client-owned workflow.
+  - `src/pages/CourseTutorPage.tsx`: replaced the inline prompt builders with imports from the new prompt modules. Groq/Gemini provider routing and the lesson-flow state machine were not changed.
+  - `src/lib/ai/prompts/prompts.test.ts`: added tests for first-part selection, parameterized later-part continuity, independent question/check/evaluation prompts, shared style rules, and supplementary card content.
+- Verification:
+  - Code and test files are committed and pushed to `feat/ai-v2-complete`; CI verification is pending at the time of this report.
+  - The repository's TypeScript workflow remains non-blocking and has known pre-existing diagnostics; report its result separately from test/build success.
+- Needs deploy:
+  - None. No database schema, migration, Supabase Edge Function, or provider configuration changed.
+- Status:
+  - Prompt modularization is implemented on the feature branch. Await CI and preview verification before treating it as release-ready. Task C remains unstarted; no merge to `main` or production deployment was made.
