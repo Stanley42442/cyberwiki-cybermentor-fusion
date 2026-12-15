@@ -8,7 +8,21 @@ export interface LessonPartPlan {
   ideas: string[];
 }
 
+export type PendingLessonAction = {
+  id: string;
+  kind: 'retry_response' | 'next_block';
+  text: string;
+  targetBlock?: string | null;
+  createdAt: string;
+};
+
 export interface LessonFlowState {
+  /** Durable action intent; cleared only after its outcome is saved. */
+  pendingAction?: PendingLessonAction | null;
+  /** Parent-topic navigation metadata, retained when a subtopic gets its own thread. */
+  blockIndex?: number | null;
+  blockCount?: number | null;
+  nextBlockName?: string | null;
   part: number;
   parts: number;
   partPlan: LessonPartPlan[];
@@ -174,12 +188,27 @@ export function stripNextBlockLeak(text: string, blockDone: boolean): string {
   return cut.length ? text.slice(0, Math.min(...cut)).trim() : text.trim();
 }
 
+export function setPendingLessonAction(
+  state: LessonFlowState,
+  action: PendingLessonAction,
+): LessonFlowState {
+  return { ...state, pendingAction: action };
+}
+
+export function clearPendingLessonAction(state: LessonFlowState): LessonFlowState {
+  return { ...state, pendingAction: null };
+}
+
 export function createLessonFlow(parts: number, checks = LOGIC_CHECKS_PER_BLOCK, partTitles: string[] = [], blockName = '', partIdeas: string[][] = []): LessonFlowState {
   const safeParts = Math.max(1, Math.min(3, Math.floor(parts)));
   const safeChecks = Math.max(1, Math.floor(checks));
   const titles = Array.from({ length: safeParts }, (_, i) => partTitles[i] ?? `Part ${i + 1}`);
   const ideas = Array.from({ length: safeParts }, (_, i) => partIdeas[i] ?? []);
   return {
+    pendingAction: null,
+    blockIndex: null,
+    blockCount: null,
+    nextBlockName: null,
     part: 1,
     parts: safeParts,
     partPlan: titles.map((title, i) => ({ title, ideas: ideas[i] })),
@@ -262,7 +291,26 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
   const partIdeas = Array.isArray(v.partIdeas)
     ? v.partIdeas.filter((idea): idea is string => typeof idea === 'string')
     : (partPlan[(v.part as number) - 1]?.ideas ?? []);
+  const pending = v.pendingAction && typeof v.pendingAction === 'object'
+    ? v.pendingAction as Partial<PendingLessonAction>
+    : null;
+  const pendingAction: PendingLessonAction | null = pending &&
+    typeof pending.id === 'string' &&
+    (pending.kind === 'retry_response' || pending.kind === 'next_block') &&
+    typeof pending.text === 'string'
+      ? {
+          id: pending.id,
+          kind: pending.kind,
+          text: pending.text,
+          targetBlock: typeof pending.targetBlock === 'string' ? pending.targetBlock : null,
+          createdAt: typeof pending.createdAt === 'string' ? pending.createdAt : '',
+        }
+      : null;
   return {
+    pendingAction,
+    blockIndex: Number.isInteger(v.blockIndex) ? v.blockIndex as number : null,
+    blockCount: Number.isInteger(v.blockCount) ? v.blockCount as number : null,
+    nextBlockName: typeof v.nextBlockName === 'string' ? v.nextBlockName : null,
     part: v.part as number,
     parts: v.parts as number,
     check: v.check as number,
