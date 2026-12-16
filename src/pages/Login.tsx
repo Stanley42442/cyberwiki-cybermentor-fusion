@@ -4,12 +4,14 @@ import Layout from "@/components/Layout";
 import { useAuth } from "@/lib/auth-context";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import ResendVerification from "@/components/ResendVerification";
 
 const Login = () => {
   const [matric, setMatric] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [awaitingUser, setAwaitingUser] = useState(false);
+  const [needsVerify, setNeedsVerify] = useState(false);
 
   // Forgot password state
   const [showReset, setShowReset] = useState(false);
@@ -44,6 +46,7 @@ const Login = () => {
       setTimeout(() => { setAwaitingUser(false); navigate('/'); }, 5000);
     } catch (err) {
       toast.error((err as Error).message || 'Login failed');
+      if ((err as Error).message?.includes('verify your email')) setNeedsVerify(true);
       setLoading(false);
     }
   };
@@ -186,6 +189,8 @@ const Login = () => {
                   {awaitingUser ? 'Loading profile…' : loading ? 'Signing in...' : 'Sign In'}
                 </button>
               </form>
+
+              {needsVerify && <ResendVerification />}
 
               <p className="text-center text-sm text-muted-foreground mt-5">
                 Don't have an account?{' '}

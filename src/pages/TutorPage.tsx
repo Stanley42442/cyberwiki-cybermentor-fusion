@@ -1,3 +1,6 @@
+import { extractJson } from '@/lib/aiJson';
+import { callJsonV2, TUTOR_V2_URL } from '@/lib/tutorV2';
+import { AI_V2 } from '@/lib/featureFlags';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { Menu, X, Send, Square, ChevronRight, ExternalLink, RotateCcw, AlertCircle, RefreshCw, WifiOff , Volume2, Pause, Play } from 'lucide-react';
@@ -233,6 +236,18 @@ async function callAI(
   return data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
 }
 
+async function callJSON(
+  sys: string,
+  history: { role: string; content: string }[],
+  onUsage?: (u: AIUsage) => void,
+): Promise<string> {
+  if (AI_V2) {
+    try { return await callJsonV2(sys, history, await getToken(), onUsage); }
+    catch (e) { console.warn('[v2] JSON call failed, falling back to legacy proxy:', (e as Error).message); }
+  }
+  return callAI(sys, history as Parameters<typeof callAI>[1], onUsage);
+}
+
 // ── Resilient JSON parsing for quiz/exam/grading AI responses ────────────────
 // The model is instructed to "Return ONLY raw JSON", but in practice can:
 //   (a) wrap it in ```json fences (already stripped before this runs),
@@ -248,27 +263,20 @@ async function callAI(
 // the raw response (truncated) to the existing structured logger so it shows
 // up in the Log Viewer / ingest-logs table instead of vanishing.
 function parseAIJson<T = any>(raw: string, context: string): T {
-  const stripped = raw.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
   try {
-    return JSON.parse(stripped) as T;
-  } catch (firstErr) {
-    const start = stripped.search(/[[{]/);
-    const end = Math.max(stripped.lastIndexOf('}'), stripped.lastIndexOf(']'));
-    if (start !== -1 && end > start) {
-      try {
-        return JSON.parse(stripped.slice(start, end + 1)) as T;
-      } catch { /* fall through to logging below */ }
-    }
+    return extractJson(raw) as T;
+  } catch (err) {
     log.error('ai-json', `${context}: failed to parse AI JSON response`, {
-      error: (firstErr as Error).message,
+      error: (err as Error).message,
       rawLength: raw.length,
       rawPreview: raw.slice(0, 1500),
     });
-    throw new Error(`${context} returned invalid JSON: ${(firstErr as Error).message}`);
+    throw new Error(`${context} returned invalid JSON: ${(err as Error).message}`);
   }
 }
 
 // ─── Streaming callAI ────────────────────────────────────────
+// v2 first for chat; any failure that is not a user abort falls back to the old proxy.
 async function callAIStream(
   systemPrompt: string,
   history: { role: string; content: string }[],
@@ -276,7 +284,28 @@ async function callAIStream(
   onUsage?: (u: AIUsage) => void,
   task: 'chat' | 'system' = 'chat',
   signal?: AbortSignal,
+): Promise<string> {
+  if (AI_V2 && task === 'chat') {
+    try {
+      return await callAIStreamCore(systemPrompt, history, onChunk, onUsage, task, signal, 1, TUTOR_V2_URL);
+    } catch (e) {
+      if ((e as Error).name === 'AbortError' || signal?.aborted) throw e;
+      console.warn('[v2] tutor-v2 failed, falling back to legacy proxy:', (e as Error).message);
+      onChunk('');
+    }
+  }
+  return callAIStreamCore(systemPrompt, history, onChunk, onUsage, task, signal, 1, PROXY);
+}
+
+async function callAIStreamCore(
+  systemPrompt: string,
+  history: { role: string; content: string }[],
+  onChunk: (partial: string) => void,
+  onUsage?: (u: AIUsage) => void,
+  task: 'chat' | 'system' = 'chat',
+  signal?: AbortSignal,
   startTier: number = 1,  // which proxy tier to start from (1–5); >1 on client-side reconnect
+  url: string = PROXY,
 ): Promise<string> {
   const tok = await getToken();
   const safeHistory = history.length > HISTORY_LIMIT ? history.slice(history.length - HISTORY_LIMIT) : history;
@@ -293,7 +322,7 @@ async function callAIStream(
     contents,
     generationConfig: { maxOutputTokens: 32768, temperature: 0.4, topP: 0.95 },
   });
-  const doFetch = (bearer: string) => fetch(PROXY, {
+  const doFetch = (bearer: string) => fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${bearer}` },
     signal,
@@ -329,7 +358,7 @@ async function callAIStream(
         // Proxy exhausted this tier's keys — reconnect with the next tier so it
         // gets a fresh 150s Supabase clock instead of sharing our depleted budget.
         if (signal?.aborted) return fullText;
-        return callAIStream(systemPrompt, history, onChunk, onUsage, task, signal, j.nextTier as number);
+        return callAIStreamCore(systemPrompt, history, onChunk, onUsage, task, signal, j.nextTier as number, url);
       }
       if (j.usage && onUsage) onUsage(j.usage as AIUsage);
       if (j.text) { fullText += j.text as string; onChunk(fullText); }
@@ -671,7 +700,7 @@ TEACHING STANDARD \u2014 every skill must hit all nine of these before you move 
 1. WHAT IT IS: Define it precisely the way you would say it in a team meeting or technical briefing \u2014 not a textbook definition. Name the concept first, define it second.
 2. HOW IT WORKS ON THE JOB: Walk through what a ${career?.title ?? 'professional'} actually DOES with this. Which tool? Which command, workflow, or decision process? A junior must be able to DO this, not just recite it. Be specific about what this looks like on a real engagement, in a real SOC, or in a real audit. MINIMUM for this point: (a) step-by-step description of what the professional does, (b) specific tool or command used, (c) concrete Nigerian professional context example. A single paragraph or bullet list is never sufficient for this point — explain the WHY behind each step.
 3. WHY EMPLOYERS CARE: Connect it directly to the ${career?.title ?? 'role'} \u2014 what job task does this appear in? What would your manager ask you to do with this in your first 90 days? What happens to the team or organisation if someone does not know this well? Name a specific Nigerian institution type (fintech startup, CBN-regulated bank, telecoms company, international remote role) and describe the precise consequence \u2014 audit finding, security incident, failed probation \u2014 of not knowing this.
-4. PROFESSIONAL VOCABULARY: Define every term a ${career?.title ?? 'professional'} uses when discussing this skill. Output it as its own callout — the label "Professional Vocabulary:" alone on its own line with nothing after the colon, then a MARKDOWN BULLET LIST starting on the next line — one term per `- ` bullet, NEVER inline in a paragraph and never on the same line as the label:
+4. PROFESSIONAL VOCABULARY: Define every term a ${career?.title ?? 'professional'} uses when discussing this skill. Output it as its own callout — the label "Professional Vocabulary:" alone on its own line with nothing after the colon, then a MARKDOWN BULLET LIST starting on the next line — one term per \`- \` bullet, NEVER inline in a paragraph and never on the same line as the label:
    Professional Vocabulary:
    - **Term one:** definition.
    - **Term two:** definition.
@@ -1284,7 +1313,7 @@ export default function TutorPage() {
       setQuizPhase('loading'); setLoading(true);
       try {
         const sys = buildPrompt(career, level, topic, weakAreas, 'quiz', courseContext, profileContext);
-        const raw = await callAI(sys, [{ role: 'user', content: `Generate 10 quiz questions on "${topic.title}". Return ONLY the JSON array.` }], setAiUsage);
+        const raw = await callJSON(sys, [{ role: 'user', content: `Generate 10 quiz questions on "${topic.title}". Return ONLY the JSON array.` }], setAiUsage);
         const parsed = parseAIJson<QuizQ[]>(raw, 'Quiz generation');
         setQuizQs(parsed); setQuizAns({}); setQuizPhase('form'); setStarted(true);
       } catch (e) { setError('Quiz generation failed: ' + (e as Error).message); setQuizPhase('idle'); }
@@ -1294,7 +1323,7 @@ export default function TutorPage() {
       setExamPhase('loading'); setLoading(true);
       try {
         const sys = buildPrompt(career, level, topic, weakAreas, 'exam', courseContext, profileContext);
-        const raw = await callAI(sys, [{ role: 'user', content: 'Generate exam JSON now.' }], setAiUsage);
+        const raw = await callJSON(sys, [{ role: 'user', content: 'Generate exam JSON now.' }], setAiUsage);
         const parsed = parseAIJson<{ sections?: ExamSection[] }>(raw, 'Exam generation');
         setExamSecs(parsed.sections ?? []); setExamAns({}); setExamPhase('form');
         setExamTimer(2700); setTimerOn(true); setStarted(true); setExamQIdx(0);
@@ -1456,7 +1485,7 @@ Then immediately begin teaching the first skill in full to the nine-point Teachi
     try {
       const sys = buildGradingPrompt(career?.title ?? '', topic?.title ?? '');
       const answersText = quizQs.map((q, i) => `Q${i + 1}: ${q.q}\nChosen: ${q.opts[quizAns[i] ?? -1] ?? 'Not answered'}\nCorrect: ${q.opts[q.a]}`).join('\n\n');
-      const raw = await callAI(sys, [{ role: 'user', content: `Grade these quiz answers. Return ONLY raw JSON: {"score":N,"results":[{"q":"...","chosen":"...","correct":"...","is_correct":true/false,"explanation":"..."}],"weak_areas":["..."],"overall_feedback":"..."}\n\nAnswers:\n${answersText}` }], setAiUsage);
+      const raw = await callJSON(sys, [{ role: 'user', content: `Grade these quiz answers. Return ONLY raw JSON: {"score":N,"results":[{"q":"...","chosen":"...","correct":"...","is_correct":true/false,"explanation":"..."}],"weak_areas":["..."],"overall_feedback":"..."}\n\nAnswers:\n${answersText}` }], setAiUsage);
       const parsed = parseAIJson(raw, 'Quiz grading');
       setQuizResult(parsed);
       if (user && topic) {
@@ -1483,7 +1512,7 @@ Then immediately begin teaching the first skill in full to the nine-point Teachi
       const answersText = examSecs.map((sec, si) =>
         `${sec.name}:\n` + sec.questions.map((q, qi) => `Q${qi + 1} [${q.marks}m]: ${q.q}\nAnswer: ${examAns[`${si}_${qi}`] ?? '(no answer)'}`).join('\n\n')
       ).join('\n\n---\n\n');
-      const raw = await callAI(sys, [{ role: 'user', content: `Mark this exam. Return ONLY raw JSON: {"score":N,"grade":"A/B/C/D/F","overall_feedback":"...","sections":[{"name":"...","marks_awarded":N,"marks_total":N,"feedback":"..."}],"improvement":["...]}\n\nExam answers:\n${answersText}` }], setAiUsage);
+      const raw = await callJSON(sys, [{ role: 'user', content: `Mark this exam. Return ONLY raw JSON: {"score":N,"grade":"A/B/C/D/F","overall_feedback":"...","sections":[{"name":"...","marks_awarded":N,"marks_total":N,"feedback":"..."}],"improvement":["...]}\n\nExam answers:\n${answersText}` }], setAiUsage);
       const parsed = parseAIJson(raw, 'Exam marking');
       setExamResult(parsed);
       if (user && topic) {

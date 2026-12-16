@@ -1574,32 +1574,13 @@ Deno.serve(async (req: Request) => {
                   streamed = true;
                   console.log('[proxy] served by OpenRouter/Gemma-4-31B (tier 2)');
                 } catch (e) {
-                  emitNextTier(3, (e as Error).message);
-                }
-                break;
-              }
-              case 3: {
-                // OpenRouter/Llama-3.3-70B: separate OR rate-limit bucket from Gemma
-                try {
-                  await callOpenRouterStream('meta-llama/llama-3.3-70b-instruct:free', body, ctrl, enc, 30_000, 70_000, sb);
-                  streamed = true;
-                  console.log('[proxy] served by OpenRouter/Llama-3.3-70B (tier 3)');
-                } catch (e) {
-                  emitNextTier(4, (e as Error).message);
-                }
-                break;
-              }
-              case 4: {
-                // OpenRouter/DeepSeek-V3: separate OR bucket, strong instruction-following
-                try {
-                  await callOpenRouterStream('nvidia/nemotron-3-super-120b-a12b:free', body, ctrl, enc, 30_000, 70_000, sb);
-                  streamed = true;
-                  console.log('[proxy] served by OpenRouter/DeepSeek-V3 (tier 4)');
-                } catch (e) {
                   emitNextTier(5, (e as Error).message);
                 }
                 break;
               }
+              // Tiers 3, 4 and 6 were removed: their free models now return 404.
+              case 3:
+              case 4:
               case 5: {
                 // OpenRouter/Nemotron-Ultra-550B: separate OR bucket, 1M ctx
                 try {
@@ -1607,21 +1588,11 @@ Deno.serve(async (req: Request) => {
                   streamed = true;
                   console.log('[proxy] served by OpenRouter/Nemotron-Ultra-550B (tier 5)');
                 } catch (e) {
-                  emitNextTier(6, (e as Error).message);
-                }
-                break;
-              }
-              case 6: {
-                // OpenRouter/Nemotron-Super-49B: separate OR bucket, instruction-optimised
-                try {
-                  await callOpenRouterStream('nvidia/nemotron-3-nano-30b-a3b:free', body, ctrl, enc, 20_000, 70_000, sb);
-                  streamed = true;
-                  console.log('[proxy] served by OpenRouter/Nemotron-Super-49B (tier 6)');
-                } catch (e) {
                   emitNextTier(7, (e as Error).message);
                 }
                 break;
               }
+              case 6:
               case 7: {
                 // Google/Flash-lite: fast AI Studio fallback before hitting shared NIM pool
                 try {
@@ -1711,36 +1682,12 @@ Deno.serve(async (req: Request) => {
         } catch (e) { errs.push(`or-gemma4: ${(e as Error).message}`); }
       }
 
-      // 3 — OpenRouter/Llama-3.3-70B (separate OR bucket from Gemma)
-      if (!text) {
-        try {
-          text = await callOpenRouter('meta-llama/llama-3.3-70b-instruct:free', body, 15_000, nsOverall(25_000));
-          if (text) console.log('[proxy] served by OpenRouter/Llama-3.3-70B (tier 3 non-stream)');
-        } catch (e) { errs.push(`or-llama33: ${(e as Error).message}`); }
-      }
-
-      // 4 — OpenRouter/DeepSeek-V3 (separate OR bucket, strong instruction-following)
-      if (!text) {
-        try {
-          text = await callOpenRouter('nvidia/nemotron-3-super-120b-a12b:free', body, 15_000, nsOverall(25_000));
-          if (text) console.log('[proxy] served by OpenRouter/DeepSeek-V3 (tier 4 non-stream)');
-        } catch (e) { errs.push(`or-nemotron-super-120b: ${(e as Error).message}`); }
-      }
-
       // 5 — OpenRouter/Nemotron-Ultra-550B (separate OR bucket, 1M ctx)
       if (!text) {
         try {
           text = await callOpenRouter('nvidia/nemotron-3-ultra-550b-a55b:free', body, 15_000, nsOverall(25_000));
           if (text) console.log('[proxy] served by OpenRouter/Nemotron-Ultra-550B (tier 5 non-stream)');
         } catch (e) { errs.push(`or-nemotron-ultra: ${(e as Error).message}`); }
-      }
-
-      // 6 — OpenRouter/Nemotron-Super-49B (separate OR bucket, instruction-optimised)
-      if (!text) {
-        try {
-          text = await callOpenRouter('nvidia/nemotron-3-nano-30b-a3b:free', body, 10_000, nsOverall(20_000));
-          if (text) console.log('[proxy] served by OpenRouter/Nemotron-Super-49B (tier 6 non-stream)');
-        } catch (e) { errs.push(`or-nemotron49: ${(e as Error).message}`); }
       }
 
       // 7 — Google/Flash-lite (AI Studio, fast fallback before shared NIM pool)
