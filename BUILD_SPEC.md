@@ -331,3 +331,28 @@ The handoff lists the SSE final-buffer concern as unconfirmed. Claude reviewed i
 
 ### Note for the Lecturer Tier work (feat/lecturer-tier)
 Lecturer material reaches the model through the course-material block. Under the current Groq truncation that block is dropped, so lecturer content would not influence answers. Section 8 D1's `priority` blocks (course material in position 2) must exist before the Lecturer Tier work starts.
+
+## 8b. Revision of Section 8 (Claude, 2026-12-16) — supersedes conflicting parts of Section 8
+
+Owner decision: Google (Gemini) models are the default tutor provider again; Groq is fallback only. Evidence from production logs (2026-12-15/16): the deployed `tutor-v2` already runs Gemini first and Groq second. Gemini serves most calls (`gemini-3.1-flash-lite`, ttft 1.3–9 s). Roughly every third call in a lesson fails on ALL Gemini keys (six `empty stream` on 3.1-flash-lite, then six `HTTP 400` on `gemini-3.5-flash-lite`) after 8–30 s, and only then does Groq answer. So the slow responses come from those Gemini failures, not from Groq. The Groq dashboard spike at 10:48 was one such fallback call.
+
+### D0 (new, do first): provider order = Gemini first, Groq fallback
+- In `supabase/functions/tutor-v2/index.ts`, replace the "Groq block then Gemini loop" ordering. Extract two functions, `serveWithGemini()` and `serveWithGroq()`, each returning `'done'` or `'failed_before_text'`. Default order: Gemini, then Groq. Env `TUTOR_PRIMARY` (`gemini` default, `groq` allowed) can flip it without a code change.
+- Keep every existing safety rule: never mix two providers' text after any visible output; refund the reserved call when everything fails; JSON mode uses the same order; `[RESPONSE_START]` handling unchanged. Update the file header comment and the 5.x report text that says "Groq primary".
+- Test: with `TUTOR_PRIMARY` unset the Gemini path is tried first; with `groq` the Groq path is tried first; a Gemini failure before text falls through to Groq; a mid-stream failure does not.
+
+### D1 revised: Groq budget (applies to the fallback only)
+- Groq's limits on our account are per organization: 8K tokens/min, plus the daily request/token caps shown in the console. Default `GROQ_SYSTEM_BUDGET` = 10,000 characters (NOT 14,000). `HISTORY` stays 3,000.
+- Priority blocks stay as specified (lesson state, course material, memory, in that order, sent in a `priority` field), with Groq-side caps: lesson state 3,500 (the taught-material transcript trimmed from its oldest end, to about 1,500 chars), course material 1,200, memory 600, student-style suffix 800. The core rules get the remainder, minimum 3,500 characters, cut from the middle as today.
+- The Gemini path is unchanged (it gets `system_instruction` + `priority` joined in the original order; no truncation).
+- Circuit breaker: on a Groq 429, skip Groq for 5 minutes (module-level `groqCooldownUntil`); log once when it trips and once when it resets.
+- Everything else in D1 (logging line `groq system core=… priority=… suffix=… dropped=…`, tests, legacy parity) stands.
+
+### D5 (new): find out why Gemini fails on the same kind of call every time
+Do NOT guess a fix. Add diagnostics only, then report:
+- For every failed Gemini attempt log one line: model, key suffix, HTTP status, and for 400/404 the `geminiErrorDetail` (≤160 chars, already in the file). For `empty stream`, log the last `finishReason`, `promptFeedback.blockReason` and whether any `thought` parts were seen (counts only, no text).
+- Add the request kind to the `ttft`/failure log lines: `kind=teach|callouts|check|evaluate|ask|json`, derived from the client's intent (send it in the request body as `v2.kind`, client sets it from `lessonIntent`).
+- Claude deploys this, reads the logs, then writes the fix into this spec. Likely suspects to check afterwards (do not act on them now): the retry payload's `thinkingBudget: 0` being rejected by `gemini-3.5-flash-lite`; a safety/empty candidate on the check or evaluate prompt.
+
+### Order of work
+D0, then D5, then D1 revised, then D2–D4 as written. Report under "5.7 Report back — Section 8 / 8b". Then stop for Claude's review and deploy.
