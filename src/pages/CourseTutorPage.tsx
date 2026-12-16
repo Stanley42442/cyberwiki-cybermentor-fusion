@@ -30,7 +30,7 @@ import { AI_V2 } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchLessonBlockContext } from '@/lib/tutorV2';
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
 import { buildLessonInstruction, buildSupplementaryTeachingCardPrompt } from '@/lib/ai/prompts';
-import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isLikelyTruncatedResponse, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
+import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isLikelyTruncatedResponse, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -2222,13 +2222,18 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       const historyForCall = condensed.filter(message =>
         !message.isInternal && !(isLaterTeachingPart && message.role === 'assistant')
       );
-      const modelHistory = AI_V2 ? recentWindow(historyForCall) : condensed;
-      // A fresh subtopic thread contains only the hidden readiness control.
-      // Keep that control out of the transcript sent as an answer, but provide
-      // a neutral user turn so the tutor API receives a valid first request.
-      if (AI_V2 && isTeachingBlock && modelHistory.length === 0) {
-        modelHistory.push({ role: 'user', content: `Begin teaching the subtopic "${teachingBlockName}" as requested.` });
-      }
+      // The tutor API rejects an empty `contents` array. Hidden controls never reach the model and later
+      // teaching parts drop earlier assistant turns, so the history can be empty (HTTP 400) or end on an old
+      // student question. finalizeModelHistory always ends on a valid, neutral turn.
+      const windowed = AI_V2 ? recentWindow(historyForCall) : condensed;
+      const modelHistory = AI_V2
+        ? finalizeModelHistory(windowed, {
+            laterTeachingPart: isLaterTeachingPart,
+            teachingBlockName: isTeachingBlock ? teachingBlockName : undefined,
+            blockName: flowForCall?.blockName,
+            part: flowForCall?.part,
+          })
+        : windowed;
       if (condensed.length !== updated.length) { updated = condensed; setMessages(condensed); }
       streamRecvRef.current = ''; streamDispRef.current = ''; streamDoneRef.current = false;
       setStreamingContent('');

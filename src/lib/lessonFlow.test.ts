@@ -6,6 +6,7 @@ import {
   isLikelyTruncatedResponse,
   continueLesson,
   createLessonFlow,
+  finalizeModelHistory,
   resolveCheck,
   restoreLessonFlow,
   setCheckQuestion,
@@ -342,5 +343,30 @@ describe('lesson flow', () => {
     const state = continueLesson(createLessonFlow(2));
     expect(restoreLessonFlow(JSON.parse(JSON.stringify(state)))).toEqual(state);
     expect(restoreLessonFlow({ part: 9, parts: 2, check: 0, checks: 3, phase: 'teach' })).toBeNull();
+  });
+});
+
+describe('finalizeModelHistory', () => {
+  it('never sends an empty history for a later teaching part (the HTTP 400 regression)', () => {
+    const out = finalizeModelHistory([], { laterTeachingPart: true, blockName: 'Early Mechanical Calculation', part: 2 });
+    expect(out).toEqual([{ role: 'user', content: 'Continue the lesson with part 2 of "Early Mechanical Calculation".' }]);
+  });
+
+  it('ends on a neutral turn instead of an old student question', () => {
+    const out = finalizeModelHistory([{ role: 'user', content: 'What is a carry?' }], { laterTeachingPart: true, blockName: 'B', part: 3 });
+    expect(out).toHaveLength(2);
+    expect(out[0].content).toBe('What is a carry?');
+    expect(out[1]).toEqual({ role: 'user', content: 'Continue the lesson with part 3 of "B".' });
+  });
+
+  it('keeps the first-part neutral turn for a fresh subtopic thread', () => {
+    expect(finalizeModelHistory([], { laterTeachingPart: false, teachingBlockName: 'The Abacus' }))
+      .toEqual([{ role: 'user', content: 'Begin teaching the subtopic "The Abacus" as requested.' }]);
+  });
+
+  it('is never empty for any other intent, and leaves a non-empty history untouched', () => {
+    expect(finalizeModelHistory([], { laterTeachingPart: false })).toHaveLength(1);
+    const h = [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }];
+    expect(finalizeModelHistory(h, { laterTeachingPart: false })).toBe(h);
   });
 });

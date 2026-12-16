@@ -431,3 +431,27 @@ export function isLikelyTruncatedResponse(raw: string): boolean {
   const fences = (text.match(new RegExp(fence, 'g')) ?? []).length;
   return fences % 2 === 1;
 }
+
+export interface HistoryTurn { role: string; content: string }
+
+/**
+ * The tutor API rejects an empty `contents` array (HTTP 400, and the legacy fallback rejects it too).
+ * Hidden control turns never reach the model, and later teaching parts also drop earlier assistant turns,
+ * so the remaining history can be empty, or end on an old student question. Make it valid and unambiguous.
+ */
+export function finalizeModelHistory<T extends HistoryTurn>(
+  history: T[],
+  opts: { laterTeachingPart: boolean; teachingBlockName?: string; blockName?: string; part?: number },
+): T[] {
+  if (opts.laterTeachingPart) {
+    const where = opts.blockName ? ' of "' + opts.blockName + '"' : '';
+    return [...history, { role: 'user', content: 'Continue the lesson with part ' + (opts.part ?? 'next') + where + '.' } as T];
+  }
+  if (history.length === 0) {
+    const content = opts.teachingBlockName
+      ? 'Begin teaching the subtopic "' + opts.teachingBlockName + '" as requested.'
+      : 'Continue as instructed.';
+    return [{ role: 'user', content } as T];
+  }
+  return history;
+}

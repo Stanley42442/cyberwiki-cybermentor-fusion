@@ -413,3 +413,9 @@ weak areas { logic gates: confuses NAND/NOR; }
 
 ### Report back
 Under "5.8 Report back — Task E": files, migration file, functions to deploy, which small model you used for the updater, and anything you could not do. Questions go under Section 6; pick the safer option and note it. Then stop for Claude's review.
+
+### D6 (done by Claude, 2026-12-16): empty `contents` regression on Continue — pull this before any other work
+Symptom: "Something went wrong" on the second part of a subtopic. Logs: `POST 400` from `tutor-v2` then `POST 400` from `gemini-proxy`, no provider call, no `[tutor-v2]` log line (the 400 is `contents array required`).
+Cause: commit `534d09f` removed earlier assistant turns from the model history for later teaching parts, and hidden controls (`[LESSON_CONTINUE]`, "Ready for …") are never sent, so on Continue the history was empty. The old neutral-turn guard only covered the first part (`isTeachingBlock`).
+Fix (already pushed): `finalizeModelHistory()` in `src/lib/lessonFlow.ts`, used in `CourseTutorPage.tsx`. Later teaching parts always end on a neutral user turn ("Continue the lesson with part N of …"), which also stops the model answering an old student question by mistake; the first part keeps its neutral turn; any other empty history gets one too. Four tests added in `lessonFlow.test.ts` (29 pass).
+ChatGPT: `git pull` this branch before starting Section 8b so nothing overwrites it; do not revert it; add a client test for the request body if you touch that code path again. Lesson learned for the report: a green CI does not cover a live Continue; the pure helper now does.
