@@ -296,7 +296,9 @@ Deno.serve(async (req) => {
             signal: AbortSignal.timeout(60_000),
           });
           if (!r.ok) {
-            errs.push(`Gemini ${model} ${r.status}: ${geminiErrorDetail(await r.text())}`);
+            const detail = r.status === 400 || r.status === 404 ? geminiErrorDetail(await r.text()) : '';
+            errs.push(`Gemini ${model} ${r.status}: ${detail}`);
+            console.warn(`[tutor-v2] gemini attempt failed kind=json model=${model} key=…${key.slice(-4)} status=${r.status}${detail ? ` detail=${detail}` : ''}`);
             if (r.status === 400 || r.status === 404) invalidModels.add(model);
             continue;
           }
@@ -311,7 +313,7 @@ Deno.serve(async (req) => {
       if (groqKey && primary === 'gemini') {
         try {
           let jsonText = '';
-          const result = await serveWithGroq(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true);
+          const result = await serveWithGroq(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix);
           JSON.parse(jsonText);
           console.log(`[tutor-v2] json served by Groq fallback ${result.model} finish=${result.finishReason ?? 'unknown'}`);
           return new Response(JSON.stringify({ text: jsonText, usage: { today: rl.today, limit: rl.limit } }),
@@ -474,6 +476,7 @@ Deno.serve(async (req) => {
             } catch (e) {
               if (timer) clearTimeout(timer);
               errs.push(`${model} …${key.slice(-4)} ${(e as Error).message}`);
+              console.warn(`[tutor-v2] gemini attempt failed kind=${requestKind} model=${model} key=…${key.slice(-4)} status=network detail=${redactSecrets((e as Error).message).slice(0, 160)}`);
               fail();
               if (sentAny) {
                 // Mid-stream failure: do not mix two models' text; let the client fall back and reset.
