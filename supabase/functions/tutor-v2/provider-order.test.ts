@@ -4,8 +4,8 @@ import {
   sanitizeGeminiErrorText,
   serveTutorProviders,
   shouldTryGroqFallback,
-  tutorProviderOrder,
   type TutorProvider,
+  tutorProviderOrder,
 } from "./provider-order.ts";
 
 Deno.test("Gemini is the default tutor provider", () => {
