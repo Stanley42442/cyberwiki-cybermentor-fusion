@@ -135,7 +135,7 @@ export function buildTeachingContinuityContext(part: number, previousTeaching: s
     '- Keep each machine’s capabilities in separate sentences or subsections. Never use a shared statement such as “both machines performed addition and multiplication” unless that statement is independently true of each machine.',
     '- If uncertain about a historical date, mechanism, capability, or actual use, omit the detail or qualify it; do not fill gaps with plausible-sounding claims.',
     '- Modern company examples must be explicitly hypothetical/illustrative and must not imply that the named organisation historically used the device or that a specific workflow is documented.',
-  ].join('\\n');
+  ].join('\n');
 }
 
 /** Collects only teaching replies from the active block, excluding checks and evaluations. */
