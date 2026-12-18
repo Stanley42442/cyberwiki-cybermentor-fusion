@@ -16,9 +16,10 @@ function trimOldestTranscript(text: string, cap: number): string {
   const at = text.indexOf(marker);
   if (at < 0) return text.slice(0, cap);
   const head = text.slice(0, at);
-  const transcript = text.slice(at);
-  const keep = Math.max(0, cap - head.length);
-  return head + (keep > 0 ? marker + "\n[earlier teaching omitted]\n" + transcript.slice(-Math.max(0, keep - marker.length - 30)) : "");
+  const transcript = text.slice(at + marker.length);
+  const prefix = head + marker + "\n[earlier teaching omitted]\n";
+  const keep = Math.max(0, cap - prefix.length);
+  return prefix.slice(0, cap) + transcript.slice(-keep);
 }
 
 function capPriority(block: GroqPriorityBlock): string {
@@ -34,6 +35,7 @@ export function buildGroqSystem(
 ): { system: string; metrics: GroqSystemMetrics } {
   const safeBudget = Math.max(5_000, Math.floor(budget));
   const capped = priority.map(block => ({ ...block, text: capPriority(block) }));
+  const priorityDropped = priority.reduce((total, block, index) => total + Math.max(0, block.text.length - capped[index].text.length), 0);
   const safeSuffix = suffix.slice(-800);
   // Reserve priority and suffix before allocating the remaining budget to core rules.
   const priorityText = capped.map(block => block.text);
@@ -85,11 +87,9 @@ export async function streamGroq(
   const configuredBudget = Number(Deno.env.get("GROQ_SYSTEM_BUDGET") ?? GROQ_SYSTEM_BUDGET_DEFAULT);
   const built = groqMessages(system, contents, priority, suffix, configuredBudget);
   console.log(`[tutor-v2] groq system core=${built.metrics.coreChars} priority=${built.metrics.priorityChars} suffix=${built.metrics.suffixChars} dropped=${built.metrics.droppedChars}`);
-  if (built.metrics.droppedChars > 0) {
-    priority.forEach((block, index) => {
-      if (block.text.length > PRIORITY_CAPS[block.kind]) console.warn(`[tutor-v2] groq priority block index=${index} kind=${block.kind} trimmed`);
-    });
-  }
+  priority.forEach((block, index) => {
+    if (block.text.length > PRIORITY_CAPS[block.kind]) console.warn(`[tutor-v2] groq priority block index=${index} kind=${block.kind} trimmed`);
+  });
   for (const model of MODELS) {
     let sent = false, emittedAny = false;
     let finishReason: string | null = null;
