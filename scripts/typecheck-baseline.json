@@ -1,0 +1,9 @@
+{
+  "src/lib/lessonFlow.ts": {},
+  "src/lib/sse.ts": {},
+  "src/pages/CourseTutorPage.tsx": {
+    "TS2367: This comparison appears to be unintentional because the types '\"guest\" | \"verified_student\" | \"trusted_contributor\"' and '\"subscriber\"' have no overlap.": 1,
+    "TS2352: Conversion of type 'UserProfile' to type 'Record<string, unknown>' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.": 2,
+    "TS2322: Type 'Record<string, unknown>[]' is not assignable to type 'Json'.": 3
+  }
+}
