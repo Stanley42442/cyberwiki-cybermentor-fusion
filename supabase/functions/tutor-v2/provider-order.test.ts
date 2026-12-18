@@ -1,9 +1,9 @@
 import {
   composeGeminiSystem,
+  type ProviderOutcome,
   sanitizeGeminiErrorText,
   serveTutorProviders,
   shouldTryGroqFallback,
-  type ProviderOutcome,
   tutorProviderOrder,
   type TutorProvider,
 } from "./provider-order.ts";
