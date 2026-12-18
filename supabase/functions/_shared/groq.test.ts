@@ -121,3 +121,21 @@ Deno.test("priority caps preserve lesson header and ideas while bounding course 
   assert(built.metrics.suffixChars <= 800);
   assert(built.metrics.droppedChars > 0);
 });
+
+Deno.test("check prompt trims the oldest taught transcript and keeps its newest section", () => {
+  const newest = "NEWEST TAUGHT CHECK MATERIAL";
+  const checkPrompt = [
+    "AI V2 CLIENT-DRIVEN LESSON FLOW — ask Logic Check 2 of 3.",
+    "This check is assigned to this taught idea: gear ratios.",
+    "Taught material from this block (authoritative scope):",
+    "OLD MATERIAL ".repeat(500),
+    newest,
+  ].join("\n");
+  const built = buildGroqSystem("core".repeat(3000), [
+    { kind: "lesson_state", text: checkPrompt },
+  ]);
+  assert(built.system.includes("Logic Check 2 of 3"));
+  assert(built.system.includes("gear ratios"));
+  assert(built.system.includes(newest));
+  assert(!built.system.includes("OLD MATERIAL ".repeat(300)));
+});
