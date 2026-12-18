@@ -94,7 +94,12 @@ export async function streamGroq(
   jsonMode = false, priority: GroqPriorityBlock[] = [], suffix = "",
 ): Promise<{ model: string; finishReason: string | null; systemMetrics: GroqSystemMetrics }> {
   const errs: string[] = [];
-  const configuredBudget = Number(Deno.env.get("GROQ_SYSTEM_BUDGET") ?? GROQ_SYSTEM_BUDGET_DEFAULT);
+  let configuredBudget = GROQ_SYSTEM_BUDGET_DEFAULT;
+  try {
+    configuredBudget = Number(Deno.env.get("GROQ_SYSTEM_BUDGET") ?? GROQ_SYSTEM_BUDGET_DEFAULT);
+  } catch {
+    // Unit tests run without environment permissions; production Edge Functions have them.
+  }
   const built = groqMessages(system, contents, priority, suffix, configuredBudget);
   console.log(`[tutor-v2] groq system core=${built.metrics.coreChars} priority=${built.metrics.priorityChars} suffix=${built.metrics.suffixChars} dropped=${built.metrics.droppedChars}`);
   priority.forEach((block, index) => {
@@ -119,7 +124,9 @@ export async function streamGroq(
         });
         if (!r.ok) {
           errs.push(`${model} HTTP ${r.status}`);
-          if (r.status === 429) throw new Error("GROQ_RATE_LIMITED");
+          if (r.status === 429) {
+            throw new Error(`GROQ_RATE_LIMITED: ${model} continuation failed after partial output (HTTP 429)`);
+          }
           if (emittedAny) throw new Error(`${model} continuation failed after partial output (HTTP ${r.status})`);
           break;
         }
