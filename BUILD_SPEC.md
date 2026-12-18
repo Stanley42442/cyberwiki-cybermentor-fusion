@@ -511,3 +511,17 @@ Exact per-request metrics line:
 
 **Stop point:** Section 8 / 8b implementation and CI verification are complete. Hand off to Claude for review and deployment; do not proceed to Task E or Task C yet.
 
+
+## 10.1 Claude review of 8b implementation + deploy (Claude, 2026-12-18)
+Reviewed `tutor-v2`, `groq.ts`, `provider-order.ts`, client payload/finish handling. Deployed to production as `tutor-v2` v7 (byte-identical to repo @ 963dda5; verified by diff). v7 replaces the v6 stopgap.
+
+Accepted: Gemini-first order and `TUTOR_PRIMARY`; no mixing after visible text; refund paths; D2 sanitizer; D5 logs; finish-reason truncation; Groq priority budget and 429 cooldown.
+
+Small fixes needed (one push, with tests):
+1. `index.ts` line ~416: `else console.warn('GROQ_API_KEY not set; using Gemini fallback')` is attached to `if (groqKey && primary === 'groq')`, so it logs on EVERY default (Gemini-first) request. Warn only when `!groqKey`.
+2. `provider-order.ts` exports `serveWithGemini`/`serveWithGroq`/`serveTutorProviders`, tested in `provider-order.test.ts`, but `index.ts` does not use them (it defines its own `serveWithGemini`/`serveWithGroq`). The ordering tests therefore do not cover the real path. Make `index.ts` use the tested functions, or test the real handler logic.
+3. Gemini double-MAX_TOKENS path sends `reset` and sets `sentAny=false` but leaves `anyTextEmitted=true`, so Groq fallback is skipped and the student gets an error. Reset `anyTextEmitted` there too (client discards text on reset).
+4. Gemini now gets lesson instruction BEFORE course material and memory (priority order) instead of last. Watch for weaker instruction-following on Gemini; if seen, put `lesson_state` last for Gemini only.
+5. Client treats any non-length finish (SAFETY, RECITATION, OTHER) as complete. Treat `SAFETY`/`RECITATION`/`OTHER` with a short reply as failed.
+
+Do not change D6, main, or lecturer-tier.
