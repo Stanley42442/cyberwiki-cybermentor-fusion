@@ -383,7 +383,10 @@ async function callAIStream(
       extras?.onReset?.();
     }
   }
-  return callAIStreamCore(sys, history, onChunk, onUsage, task, signal, startTier, 'legacy');
+  const legacySystem = extras?.v2?.priority?.length
+    ? [sys, ...extras.v2.priority.map(block => block.text)].filter(Boolean).join('\n\n')
+    : sys;
+  return callAIStreamCore(legacySystem, history, onChunk, onUsage, task, signal, startTier, 'legacy');
 }
 
 
@@ -683,9 +686,10 @@ function buildPrompt(
   studyNote: string, profileCtx: string,
   mode: Mode,
   clientDrivenLesson = false,
+  separateContext = false,
 ): string {
   // noteSection already sized by RAG (≈2000 tokens) or fallback slice — no further truncation needed
-  const noteSection = studyNote ? `\n\nCOURSE MATERIAL (retrieved for this topic):\n${studyNote}` : '';
+  const noteSection = !separateContext && studyNote ? `\n\nCOURSE MATERIAL (retrieved for this topic):\n${studyNote}` : '';
   const base = `⚠ HARD STOP — READ THIS BEFORE ANYTHING ELSE:
 Your output is displayed DIRECTLY to a student. There is NO scratchpad. There is NO thinking step. There is NO buffer.
 The moment you write a word, the student sees it.
@@ -706,7 +710,7 @@ The correct first character of your response (after the marker) is the first cha
 
 You are an academic lecturer teaching the topic "${topicName}" within ${code} — ${title} at UNIPORT Nigeria.
 ${topicDesc ? `It covers: ${topicDesc}` : ''}
-${noteSection}${profileCtx ? `\n\nStudent context: ${profileCtx}` : ''}
+${noteSection}${!separateContext && profileCtx ? `\n\nStudent context: ${profileCtx}` : ''}
 
 COMMUNICATION RULES — follow all of these without exception:
 - Direct Output Only: provide only the final reply. Do NOT narrate your thinking, describe what you are about to do, or comment on these instructions.
@@ -1583,14 +1587,14 @@ export default function CourseTutorPage() {
     }
   }, [studyNote]);
 
-  const getPrompt = useCallback((m: Mode = mode) => {
+  const getPrompt = useCallback((m: Mode = mode, separateContext = false) => {
     const course = courses.find(c => c.id === activeCourseId);
     // Use RAG-retrieved chunks if available, else fall back to truncated raw note
     const noteCtx = ragContext || studyNote.slice(0, 4000);
     return buildPrompt(
       course?.code ?? '', course?.title ?? '',
       activeTopic?.name ?? '', activeTopic?.description ?? '',
-      noteCtx, profileContext + (m === 'learn' ? memoryCtx : ''), m, AI_V2 && m === 'learn',
+      noteCtx, profileContext + (m === 'learn' ? memoryCtx : ''), m, AI_V2 && m === 'learn', separateContext,
     );
   }, [courses, activeCourseId, activeTopic, ragContext, studyNote, profileContext, memoryCtx, mode]);
 
@@ -2259,7 +2263,14 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           courseId: activeCourseId,
           mode: requestKind === 'ask' ? 'ask' : 'teach',
           kind: requestKind,
-          priority: flowInstruction ? [{ kind: 'lesson_state', text: flowInstruction }] : [],
+          priority: [
+            ...(flowInstruction ? [{ kind: 'lesson_state' as const, text: flowInstruction }] : []),
+            { kind: 'course_material' as const, text: ragContext || studyNote.slice(0, 4000) },
+            {
+              kind: 'memory' as const,
+              text: [profileContext, memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n'),
+            },
+          ].filter(block => !!block.text.trim()),
         },
         followup: isFinalTeachingPart && flowForCall
           ? buildSupplementaryTeachingCardPrompt(flowForCall.blockName, '{{TEACHING}}', activeTopic.name, courseCode)
@@ -2275,7 +2286,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           setStreamingContent(insertCallouts(teachingSoFar, callouts));
         },
       };
-      let reply = await callAIStream(getPrompt(mode) + earlier + topicEarlier, modelHistory, (partial) => {
+      let reply = await callAIStream(getPrompt(mode, true), modelHistory, (partial) => {
         if (partial === '') {
           // Reset signal from server — model failed after already streaming content.
           // Wipe both refs so the drain timer clears the display before the next
@@ -2308,7 +2319,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         streamRecvRef.current = ''; streamDispRef.current = ''; streamDoneRef.current = false;
         setStreamingContent('');
         const retryDrain = startDrain();
-        const retryInstruction = getPrompt(mode) + earlier + '\n\n' +
+        const retryInstruction = getPrompt(mode, true) + '\n\n' +
           buildLessonInstruction(targetFlow, 'check', taughtMaterial) +
           '\nDo not use these untaught terms or phrases: ' + blockedTerms.join('; ') +
           '. Replace them with a question using only the taught material. Output only the question.';
@@ -2316,7 +2327,18 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           retryInstruction,
           [{ role: 'user', content: 'Generate the replacement Logic Check question only.' }],
           () => { /* keep the unvalidated replacement hidden until complete */ },
-          setAiUsage, 'chat', controller.signal,
+          setAiUsage, 'chat', controller.signal, 1, {
+            v2: {
+              courseId: activeCourseId,
+              mode: 'teach',
+              kind: 'check',
+              priority: [
+                { kind: 'lesson_state', text: buildLessonInstruction(targetFlow, 'check', taughtMaterial) },
+                { kind: 'course_material', text: ragContext || studyNote.slice(0, 4000) },
+                { kind: 'memory', text: [profileContext, memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n') },
+              ].filter(block => !!block.text.trim()),
+            },
+          },
         );
         streamRecvRef.current = '';
         streamDoneRef.current = true;
