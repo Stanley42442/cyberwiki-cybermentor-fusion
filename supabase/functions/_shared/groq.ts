@@ -4,6 +4,8 @@ export interface Turn { role: string; parts: { text: string }[] }
 export interface GroqPriorityBlock { kind: "lesson_state" | "course_material" | "memory"; text: string }
 export interface GroqSystemMetrics { coreChars: number; priorityChars: number; suffixChars: number; droppedChars: number }
 const MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
+const SYSTEM_HEAD = 8_000;
+const SYSTEM_TAIL = 2_000;
 const HISTORY = 3_000;
 export const GROQ_SYSTEM_BUDGET_DEFAULT = 10_000;
 const PRIORITY_CAPS: Record<GroqPriorityBlock["kind"], number> = {
@@ -66,8 +68,16 @@ export function groqMessages(
 ) {
   const built = priority.length || suffix
     ? buildGroqSystem(system, priority, suffix, budget)
-    : { system: system.length > 10_000 ? system.slice(0, 6_993) + "\n[...]\n" + system.slice(-2_000) : system,
-        metrics: { coreChars: Math.min(system.length, 9_000), priorityChars: 0, suffixChars: 0, droppedChars: Math.max(0, system.length - 9_000) } };
+    : { system: system.length > SYSTEM_HEAD + SYSTEM_TAIL
+        ? system.slice(0, SYSTEM_HEAD) + "\n[...]\n" + system.slice(-SYSTEM_TAIL)
+        : system,
+      metrics: {
+        coreChars: Math.min(system.length, SYSTEM_HEAD + SYSTEM_TAIL + 7),
+        priorityChars: 0,
+        suffixChars: 0,
+        droppedChars: Math.max(0, system.length - SYSTEM_HEAD - SYSTEM_TAIL),
+      },
+    };
   const history: { role: string; content: string }[] = [];
   let left = HISTORY;
   for (let i = contents.length - 1; i >= 0 && left > 0; i--) {
@@ -158,3 +168,21 @@ export async function streamGroq(
   }
   throw new Error(errs.join(' | '));
 }
+
+Deno.test("priority caps preserve lesson header and ideas while bounding course and memory", () => {
+  const lesson = "LESSON STATE HEADER\nPart 2 of 3\nAssigned ideas: carry mechanism, gear ratios\nACTUAL CONTENT ALREADY TAUGHT IN THIS BLOCK\n" + "oldest ".repeat(900);
+  const course = "COURSE-MATERIAL-" + "C".repeat(3000);
+  const memory = "MEMORY-" + "M".repeat(2000);
+  const built = buildGroqSystem("CORE-" + "R".repeat(30_000), [
+    { kind: "lesson_state", text: lesson },
+    { kind: "course_material", text: course },
+    { kind: "memory", text: memory },
+  ], "S".repeat(1200));
+  assert(built.system.includes("Part 2 of 3"));
+  assert(built.system.includes("carry mechanism") && built.system.includes("gear ratios"));
+  assert(built.system.includes("COURSE-MATERIAL-"));
+  assert(built.system.includes("MEMORY-"));
+  assert(built.metrics.priorityChars <= 5_300);
+  assert(built.metrics.suffixChars <= 800);
+  assert(built.metrics.droppedChars > 0);
+});
