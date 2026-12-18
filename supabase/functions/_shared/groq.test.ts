@@ -1,4 +1,4 @@
-import { groqMessages, streamGroq } from "./groq.ts";
+import { buildGroqSystem, groqMessages, streamGroq } from "./groq.ts";
 
 function assert(value: unknown, message = "assertion failed"): asserts value {
   if (!value) throw new Error(message);
