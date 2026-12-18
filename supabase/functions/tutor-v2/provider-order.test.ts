@@ -1,7 +1,8 @@
 import {
-  serveTutorProviders,
-  tutorProviderOrder,
   sanitizeGeminiErrorText,
+  serveTutorProviders,
+  shouldTryGroqFallback,
+  tutorProviderOrder,
   type ProviderOutcome,
   type TutorProvider,
 } from "./provider-order.ts";
@@ -27,8 +28,14 @@ Deno.test("unknown provider values safely retain Gemini as primary", () => {
 Deno.test("Gemini pre-output failure falls through to Groq", async () => {
   const calls: TutorProvider[] = [];
   const result = await serveTutorProviders("gemini", {
-    gemini: async (): Promise<ProviderOutcome> => { calls.push("gemini"); return "failed_before_text"; },
-    groq: async (): Promise<ProviderOutcome> => { calls.push("groq"); return "done"; },
+    gemini: async (): Promise<ProviderOutcome> => {
+      calls.push("gemini");
+      return "failed_before_text";
+    },
+    groq: async (): Promise<ProviderOutcome> => {
+      calls.push("groq");
+      return "done";
+    },
   });
   if (result !== "done" || calls.join(",") !== "gemini,groq") {
     throw new Error(`Unexpected fallback sequence: ${calls.join(",")}`);
@@ -38,8 +45,14 @@ Deno.test("Gemini pre-output failure falls through to Groq", async () => {
 Deno.test("Groq override serves Groq first and only then tries Gemini", async () => {
   const calls: TutorProvider[] = [];
   const result = await serveTutorProviders("groq", {
-    groq: async (): Promise<ProviderOutcome> => { calls.push("groq"); return "done"; },
-    gemini: async (): Promise<ProviderOutcome> => { calls.push("gemini"); return "done"; },
+    groq: async (): Promise<ProviderOutcome> => {
+      calls.push("groq");
+      return "done";
+    },
+    gemini: async (): Promise<ProviderOutcome> => {
+      calls.push("gemini");
+      return "done";
+    },
   });
   if (result !== "done" || calls.join(",") !== "groq") {
     throw new Error(`Groq was not tried first: ${calls.join(",")}`);
@@ -57,9 +70,13 @@ Deno.test("mid-stream failure propagates and never invokes the other provider", 
       },
       groq: async (): Promise<ProviderOutcome> => { calls.push("groq"); return "done"; },
     });
-  } catch { rejected = true; }
+  } catch {
+    rejected = true;
+  }
   if (!rejected || calls.join(",") !== "gemini") {
-    throw new Error(`Mid-stream failure incorrectly switched providers: ${calls.join(",")}`);
+    throw new Error(
+      `Mid-stream failure incorrectly switched providers: ${calls.join(",")}`,
+    );
   }
 });
 
@@ -73,5 +90,19 @@ Deno.test("both providers failing before output returns failed", async () => {
 
 Deno.test("provider error sanitizer preserves letters and replaces line breaks", () => {
   const actual = sanitizeGeminiErrorText("rate limit error\r\nretry");
-  if (actual !== "rate limit error retry") throw new Error(`Unexpected sanitized text: ${actual}`);
+  if (actual !== "rate limit error retry") {
+    throw new Error(`Unexpected sanitized text: ${actual}`);
+  }
+});
+
+Deno.test("Groq fallback is allowed only before Gemini emits text", () => {
+  if (!shouldTryGroqFallback("gemini", false)) {
+    throw new Error("Expected pre-output Gemini failure to allow fallback");
+  }
+  if (shouldTryGroqFallback("gemini", true)) {
+    throw new Error("Must not switch after visible output");
+  }
+  if (shouldTryGroqFallback("groq", false)) {
+    throw new Error("Groq-primary mode must not retry itself as fallback");
+  }
 });
