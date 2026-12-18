@@ -29,13 +29,13 @@ Deno.test("unknown provider values safely retain Gemini as primary", () => {
 Deno.test("Gemini pre-output failure falls through to Groq", async () => {
   const calls: TutorProvider[] = [];
   const result = await serveTutorProviders("gemini", {
-    gemini: async (): Promise<ProviderOutcome> => {
+    gemini: (): Promise<ProviderOutcome> => {
       calls.push("gemini");
-      return "failed_before_text";
+      return Promise.resolve("failed_before_text");
     },
-    groq: async (): Promise<ProviderOutcome> => {
+    groq: (): Promise<ProviderOutcome> => {
       calls.push("groq");
-      return "done";
+      return Promise.resolve("done");
     },
   });
   if (result !== "done" || calls.join(",") !== "gemini,groq") {
@@ -46,13 +46,13 @@ Deno.test("Gemini pre-output failure falls through to Groq", async () => {
 Deno.test("Groq override serves Groq first and only then tries Gemini", async () => {
   const calls: TutorProvider[] = [];
   const result = await serveTutorProviders("groq", {
-    groq: async (): Promise<ProviderOutcome> => {
+    groq: (): Promise<ProviderOutcome> => {
       calls.push("groq");
-      return "done";
+      return Promise.resolve("done");
     },
-    gemini: async (): Promise<ProviderOutcome> => {
+    gemini: (): Promise<ProviderOutcome> => {
       calls.push("gemini");
-      return "done";
+      return Promise.resolve("done");
     },
   });
   if (result !== "done" || calls.join(",") !== "groq") {
@@ -65,13 +65,13 @@ Deno.test("mid-stream failure propagates and never invokes the other provider", 
   let rejected = false;
   try {
     await serveTutorProviders("gemini", {
-      gemini: async (): Promise<ProviderOutcome> => {
+      gemini: (): Promise<ProviderOutcome> => {
         calls.push("gemini");
-        throw new Error("stream interrupted after visible output");
+        return Promise.reject(new Error("stream interrupted after visible output"));
       },
-      groq: async (): Promise<ProviderOutcome> => {
+      groq: (): Promise<ProviderOutcome> => {
         calls.push("groq");
-        return "done";
+        return Promise.resolve("done");
       },
     });
   } catch {
@@ -86,8 +86,8 @@ Deno.test("mid-stream failure propagates and never invokes the other provider", 
 
 Deno.test("both providers failing before output returns failed", async () => {
   const result = await serveTutorProviders("gemini", {
-    gemini: async () => "failed_before_text",
-    groq: async () => "failed_before_text",
+    gemini: () => Promise.resolve("failed_before_text"),
+    groq: () => Promise.resolve("failed_before_text"),
   });
   if (result !== "failed") throw new Error("Expected total provider failure");
 });
