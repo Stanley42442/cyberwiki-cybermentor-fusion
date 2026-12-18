@@ -32,9 +32,19 @@ jobs:
             echo "A separate next-check action must not be reintroduced."
             exit 1
           fi
-      - name: Type-check application (pre-existing repository diagnostics are non-blocking)
-        run: pnpm exec tsc --noEmit -p tsconfig.app.json
-        continue-on-error: true
+      - name: Capture application type-check diagnostics
+        run: |
+          pnpm exec tsc --noEmit -p tsconfig.app.json > typecheck-diagnostics.txt 2>&1 || true
+          cat typecheck-diagnostics.txt
+      - name: Fail only on new AI V2 type-check regressions
+        run: node scripts/check-typecheck-ratchet.mjs typecheck-diagnostics.txt
+      - name: Upload complete type-check diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-v2-typecheck-diagnostics
+          path: typecheck-diagnostics.txt
+          if-no-files-found: warn
       - name: Build with AI V2 enabled
         run: pnpm exec vite build
         env:
