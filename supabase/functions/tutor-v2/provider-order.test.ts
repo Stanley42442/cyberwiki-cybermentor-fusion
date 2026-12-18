@@ -68,7 +68,10 @@ Deno.test("mid-stream failure propagates and never invokes the other provider", 
         calls.push("gemini");
         throw new Error("stream interrupted after visible output");
       },
-      groq: async (): Promise<ProviderOutcome> => { calls.push("groq"); return "done"; },
+      groq: async (): Promise<ProviderOutcome> => {
+        calls.push("groq");
+        return "done";
+      },
     });
   } catch {
     rejected = true;
