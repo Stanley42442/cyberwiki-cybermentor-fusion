@@ -318,7 +318,7 @@ Design (implement exactly this):
 
 ### Task D3: check line separators elsewhere
 
-Grep the repo (src and supabase/functions) for the same double-escape mistake in regex literals and string joins (`'\\n'` used where a newline is meant, `[\\r\\n]`, `/\\s/`). Fix real instances, report each file and line, and add no behaviour change otherwise. Note: the 5.6 report says the prompt separator was "corrected to `'\\n'`"; confirm the source actually contains `'\n'` (a real newline escape). Source currently shows `.join('\n')`, which is correct; update the report text so it does not read as a backslash-n literal.
+Grep the repo (src and supabase/functions) for the same double-escape mistake in regex literals and string joins (`'\\n'` used where a newline is meant, `[\\r\\n]`, `/\\s/`). Fix real instances, report each file and line, and add no behaviour change otherwise. Note: source `.join('\\n')` is the JavaScript newline escape; `.join('\\\\n')` would emit literal backslash-plus-n. The source was checked and one additional double-escaped join was fixed at `src/lib/lessonFlow.ts:138`.
 
 ### Task D4: close the SSE item in the handoff
 
@@ -444,3 +444,67 @@ D0, D2, CI trigger fix (5), D5, D1, truncation (7), then the type-check ratchet 
 
 ### Questions
 (none yet)
+
+## 5.7 Report back — Section 8 / 8b (GPT, 2026-12-18)
+
+### Implemented
+
+- **D0 — provider order:** Gemini is the default primary; Groq is fallback. `TUTOR_PRIMARY=groq` reverses the order. `serveWithGemini()` and `serveWithGroq()` return `done` or `failed_before_text`. A provider switch is allowed only before visible output. Streaming and JSON modes use the same configured order; partial output is never combined across providers; quota refunds and `[RESPONSE_START]` handling are preserved.
+- **D1 — Groq prompt budgeting:** added the optional ordered `priority` blocks (lesson state, course material, memory), Groq-side caps of 3,500 / 1,200 / 600 characters, an 800-character suffix cap, a 3,500-character minimum core, and a 10,000-character total system budget. The oldest taught transcript is trimmed while retaining the lesson/check header and assigned ideas. The Gemini prompt is composed from the unchanged core plus priority blocks in order and the existing suffix; it is not truncated.
+- **D1 — rate limit protection:** a Groq HTTP 429 trips a module-level five-minute cooldown. Groq is skipped during the cooldown, with one trip log and one reset log.
+- **D5 — diagnostics:** Gemini failure logs now include request kind, model, key suffix, HTTP/network status, and sanitized 400/404 detail (maximum 160 characters). Empty-stream diagnostics include finish reason, prompt block reason, and thought-part count only. The client sends `v2.kind`; callouts are identified separately. No prompt text is logged and no speculative provider fix was made.
+- **D2 — sanitizer:** replaced the malformed regex behavior with a shared newline sanitizer and a regression test proving letters in “rate limit error” are preserved.
+- **D3 — line separators:** the AI/lesson-flow prompt source scan found and fixed one additional double-escaped join: `src/lib/lessonFlow.ts:138`, now `.join('\\n')`. The checked tutor endpoint, shared guard, Gemini proxy, lesson prompt builders and SSE parser use normal newline escapes; no other malformed occurrence was found in those inspected paths.
+- **D4 — SSE:** marked resolved. The browser flushes the decoder and processes the final residual SSE buffer; the existing no-trailing-newline test covers it, and both Edge relay readers flush/process their residual buffers. No code change was needed.
+- **Truncation:** the server now emits the provider finish reason in the final SSE event. The client trusts `STOP`/`stop` and rejects `MAX_TOKENS`/`length`; the old heuristic is used only when no finish reason arrives. Added regression tests for valid endings such as “Type A”, “what it is”, “to be”, and colon-ended text.
+- **CI/type-check:** the AI V2 safety workflow now runs on `development` pushes and PRs. The client workflow stores full TypeScript diagnostics as an artifact and uses an exact diagnostic baseline: existing errors are tolerated, new errors in the protected AI V2 files fail CI.
+
+### Files changed
+
+- `supabase/functions/tutor-v2/index.ts`
+- `supabase/functions/tutor-v2/provider-order.ts`
+- `supabase/functions/tutor-v2/provider-order.test.ts`
+- `supabase/functions/_shared/groq.ts`
+- `supabase/functions/_shared/groq.test.ts`
+- `src/pages/CourseTutorPage.tsx`
+- `src/lib/tutorV2Payload.ts`
+- `src/lib/tutorV2Payload.test.ts`
+- `src/lib/lessonFlow.ts`
+- `src/lib/lessonFlow.test.ts`
+- `.github/workflows/ai-v2-security.yml`
+- `.github/workflows/edge-function-security.yml`
+- `.github/workflows/ai-v2-client-flow.yml`
+- `scripts/check-typecheck-ratchet.mjs`
+- `scripts/typecheck-baseline.json`
+- `BUILD_SPEC.md`
+
+### Groq continuation size and log format
+
+For the maximum system prompt plus the unchanged 3,000-character history window:
+
+- Previous head/tail clipping: 8,000 + 7-character separator + 2,000 = **10,007 system characters**; **13,007** including the history window.
+- New priority-aware budget: **10,000 system characters**; **13,000** including the history window.
+
+The continuation's generated assistant text and fixed “continue” instruction are appended to both requests and are variable; the comparison above isolates the bounded system plus history envelope.
+
+Exact per-request metrics line:
+
+`[tutor-v2] groq system core=<n> priority=<n> suffix=<n> dropped=<n>`
+
+### Verification
+
+- **Edge Function security tests** — passed: Deno formatting, lint, ownership/status tests, Groq streaming/continuation tests, provider-order/fallback tests, and Edge Function type-check.
+- **AI V2 safety checks** — passed: policy/migration tests and Edge Function type-check.
+- **AI V2 client lesson flow** — passed: Vitest, client progression guard, exact type-check ratchet, diagnostics artifact upload, AI V2 enabled build and AI V2 disabled build.
+- The exact baseline retains the six previously known `CourseTutorPage.tsx` diagnostics; no new diagnostics were introduced in the protected files.
+- The Vercel deployment for the tested `development` commit was a preview build, not a production deployment.
+
+### Not done / review gate
+
+- No Supabase Edge Function was deployed, no database migration was added or run, and nothing was merged to `main`. `feat/lecturer-tier` was not touched.
+- The live Gemini failure cause remains intentionally undiagnosed until Claude deploys this branch and inspects the new logs.
+- D3 scanning covered the AI/provider/prompt-related source paths; it was not an exhaustive audit of every unrelated UI component.
+- Task E and Task C remain blocked pending Claude's review/deploy/log inspection as required by this spec.
+
+**Stop point:** Section 8 / 8b implementation and CI verification are complete. Hand off to Claude for review and deployment; do not proceed to Task E or Task C yet.
+
