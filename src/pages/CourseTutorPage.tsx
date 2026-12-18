@@ -2333,9 +2333,9 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
               mode: 'teach',
               kind: 'check',
               priority: [
-                { kind: 'lesson_state', text: buildLessonInstruction(targetFlow, 'check', taughtMaterial) },
-                { kind: 'course_material', text: ragContext || studyNote.slice(0, 4000) },
-                { kind: 'memory', text: [profileContext, memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n') },
+                { kind: 'lesson_state' as const, text: buildLessonInstruction(targetFlow, 'check', taughtMaterial) },
+                { kind: 'course_material' as const, text: ragContext || studyNote.slice(0, 4000) },
+                { kind: 'memory' as const, text: [profileContext, memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n') },
               ].filter(block => !!block.text.trim()),
             },
           },
