@@ -67,7 +67,9 @@ Deno.test("mid-stream failure propagates and never invokes the other provider", 
     await serveTutorProviders("gemini", {
       gemini: (): Promise<ProviderOutcome> => {
         calls.push("gemini");
-        return Promise.reject(new Error("stream interrupted after visible output"));
+        return Promise.reject(
+          new Error("stream interrupted after visible output"),
+        );
       },
       groq: (): Promise<ProviderOutcome> => {
         calls.push("groq");
