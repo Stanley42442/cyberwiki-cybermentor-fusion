@@ -28,6 +28,7 @@ import { useLearnerProfile } from '@/lib/learner-profile';
 import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchLessonBlockContext } from '@/lib/tutorV2';
+import { buildTutorV2RequestPayload } from '@/lib/tutorV2Payload';
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
 import { buildLessonInstruction, buildSupplementaryTeachingCardPrompt } from '@/lib/ai/prompts';
 import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
@@ -266,17 +267,17 @@ async function callAIStreamCore(
 ): Promise<string> {
   const tok  = await getToken();
   const safe = history.length > HISTORY_LIMIT ? history.slice(-HISTORY_LIMIT) : history;
-  const payload = JSON.stringify({
-    ...(engine === 'v2' && extras?.v2 ? { v2: extras.v2 } : {}),
-    ...(engine === 'v2' && extras?.followup ? { followup: { system: extras.followup } } : {}),
-    ...(task === 'system' ? { task: 'system' } : {}),
-    stream            : true,
-    startTier,
-    model             : 'gemma-4-31b-it',
-    system_instruction: { parts: [{ text: sys }] },
-    contents          : safe.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-    generationConfig  : { maxOutputTokens: 32768, temperature: 0.4, topP: 0.95 },
-  });
+  const payload = JSON.stringify(engine === 'v2'
+    ? buildTutorV2RequestPayload(sys, safe, extras?.v2, extras?.followup)
+    : {
+        ...(task === 'system' ? { task: 'system' } : {}),
+        stream: true,
+        startTier,
+        model: 'gemma-4-31b-it',
+        system_instruction: { parts: [{ text: sys }] },
+        contents: safe.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+        generationConfig: { maxOutputTokens: 32768, temperature: 0.4, topP: 0.95 },
+      });
   const doFetch = (bearer: string) => fetch(engine === 'v2' ? TUTOR_V2_URL : PROXY, {
     method : 'POST',
     headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: `Bearer ${bearer}` },
