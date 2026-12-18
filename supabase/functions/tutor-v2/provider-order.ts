@@ -5,17 +5,23 @@ export type TutorProvider = "gemini" | "groq";
 export type ProviderOutcome = "done" | "failed_before_text";
 export type ProviderAttempt = () => Promise<ProviderOutcome>;
 
-export function tutorProviderOrder(configured?: string | null): TutorProvider[] {
+export function tutorProviderOrder(
+  configured?: string | null,
+): TutorProvider[] {
   return configured?.trim().toLowerCase() === "groq"
     ? ["groq", "gemini"]
     : ["gemini", "groq"];
 }
 
-export async function serveWithGemini(attempt: ProviderAttempt): Promise<ProviderOutcome> {
+export async function serveWithGemini(
+  attempt: ProviderAttempt,
+): Promise<ProviderOutcome> {
   return await attempt();
 }
 
-export async function serveWithGroq(attempt: ProviderAttempt): Promise<ProviderOutcome> {
+export async function serveWithGroq(
+  attempt: ProviderAttempt,
+): Promise<ProviderOutcome> {
   return await attempt();
 }
 
@@ -32,6 +38,13 @@ export async function serveTutorProviders(
     ? await serveWithGroq(handlers.groq)
     : await serveWithGemini(handlers.gemini);
   return second === "done" ? "done" : "failed";
+}
+
+export function shouldTryGroqFallback(
+  primary: TutorProvider,
+  anyTextEmitted: boolean,
+): boolean {
+  return primary === "gemini" && !anyTextEmitted;
 }
 
 export function sanitizeGeminiErrorText(value: string): string {
