@@ -20,7 +20,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { blockedInput, looksLikeQuestion, redactSecrets, styleInstruction } from '../_shared/guard.ts';
 import { streamGroq } from '../_shared/groq.ts';
 import { forModel, TUTOR_MODELS } from '../_shared/gemini-models.ts';
-import { sanitizeGeminiErrorText, shouldTryGroqFallback, tutorProviderOrder } from './provider-order.ts';
+import { composeGeminiSystem, sanitizeGeminiErrorText, shouldTryGroqFallback, tutorProviderOrder } from './provider-order.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -246,7 +246,7 @@ Deno.serve(async (req) => {
       suffix += styleInstruction(style);
     }
 
-    const geminiSystem = [system, ...priority.map(block => block.text), suffix].filter(Boolean).join('\n\n');
+    const geminiSystem = composeGeminiSystem(system, priority, suffix);
     const requestKind = body.v2?.kind ?? (body.json ? 'json' : ask ? 'ask' : 'teach');
     const payload = {
       ...(geminiSystem ? { system_instruction: { parts: [{ text: geminiSystem }] } } : {}),
