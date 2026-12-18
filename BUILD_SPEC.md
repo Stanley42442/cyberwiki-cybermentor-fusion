@@ -318,7 +318,7 @@ Design (implement exactly this):
 
 ### Task D3: check line separators elsewhere
 
-Grep the repo (src and supabase/functions) for the same double-escape mistake in regex literals and string joins (`'\\n'` used where a newline is meant, `[\\r\\n]`, `/\\s/`). Fix real instances, report each file and line, and add no behaviour change otherwise. Note: source `.join('\n')` is the JavaScript newline escape; `.join('\n')` would emit literal backslash-plus-n. The source was checked and one additional double-escaped join was fixed at `src/lib/lessonFlow.ts:138`.
+Grep the repo (src and supabase/functions) for the same double-escape mistake in regex literals and string joins (\`'\\n'\` used where a newline is meant, \`[\\r\\n]\`, \`/\\s/\`). Fix real instances, report each file and line, and add no behaviour change otherwise. Note: source \`.join('\n')\` is the JavaScript newline escape; \`.join('\\n')\` would emit literal backslash-plus-n. The source was checked and one additional double-escaped join was fixed at \`src/lib/lessonFlow.ts:138\`.
 
 ### Task D4: close the SSE item in the handoff
 
