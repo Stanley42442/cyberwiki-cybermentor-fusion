@@ -33,3 +33,7 @@ export async function serveTutorProviders(
     : await serveWithGemini(handlers.gemini);
   return second === "done" ? "done" : "failed";
 }
+
+export function sanitizeGeminiErrorText(value: string): string {
+  return value.replace(/[\r\n]+/g, " ");
+}
