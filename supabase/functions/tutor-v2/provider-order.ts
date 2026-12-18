@@ -19,10 +19,21 @@ export async function serveWithGemini(
   return await attempt();
 }
 
-export async function serveWithGroq(
-  attempt: ProviderAttempt,
+export async function serveWithGroq<T>(
+  attempt: () => Promise<T>,
+  hasVisibleText: () => boolean,
+  onSuccess: (result: T) => void,
+  onFailure: (error: Error) => void,
 ): Promise<ProviderOutcome> {
-  return await attempt();
+  try {
+    onSuccess(await attempt());
+    return "done";
+  } catch (value) {
+    const error = value instanceof Error ? value : new Error(String(value));
+    onFailure(error);
+    if (hasVisibleText()) throw error;
+    return "failed_before_text";
+  }
 }
 
 /** Run the configured primary, then its fallback only after a pre-output failure. */

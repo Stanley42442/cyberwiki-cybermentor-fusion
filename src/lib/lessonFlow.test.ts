@@ -387,6 +387,14 @@ describe('provider finish reason truncation', () => {
     expect(isTruncatedByFinishReason('length', 'A seemingly complete paragraph.')).toBe(true);
   });
 
+  it.each(['SAFETY', 'RECITATION', 'OTHER'])('rejects short provider finish %s', (finish) => {
+    expect(isTruncatedByFinishReason(finish, 'I cannot provide that response.')).toBe(true);
+  });
+
+  it.each(['SAFETY', 'RECITATION', 'OTHER'])('accepts substantial provider finish %s', (finish) => {
+    expect(isTruncatedByFinishReason(finish, 'This is a longer provider response that contains enough explanatory text to be useful to the student, even though the provider returned a non-standard finish reason.')).toBe(false);
+  });
+
   it('uses the old conservative heuristic only when no finish reason arrived', () => {
     expect(isTruncatedByFinishReason(null, 'The explanation is still waiting for')).toBe(true);
     expect(isTruncatedByFinishReason(undefined, 'The explanation is complete.')).toBe(false);

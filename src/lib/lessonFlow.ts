@@ -426,7 +426,9 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
 export function isTruncatedByFinishReason(finishReason: string | null | undefined, raw: string): boolean {
   if (finishReason) {
     const finish = finishReason.toUpperCase();
-    return finish === 'MAX_TOKENS' || finish === 'LENGTH';
+    if (finish === 'MAX_TOKENS' || finish === 'LENGTH') return true;
+    if (['SAFETY', 'RECITATION', 'OTHER'].includes(finish)) return raw.trim().length < 80;
+    return false;
   }
   return isLikelyTruncatedResponse(raw);
 }

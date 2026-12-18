@@ -526,6 +526,19 @@ Small fixes needed (one push, with tests):
 
 Do not change D6, main, or lecturer-tier.
 
+### Report back — Section 10.1 (GPT, 2026-12-18)
+
+**Implemented in one commit:**
+- `supabase/functions/tutor-v2/index.ts`: warning is emitted only when `GROQ_API_KEY` is absent; the runtime imports and uses the shared tested provider wrappers; the double-`MAX_TOKENS` reset clears the visible-output state so a safe fallback can run.
+- `supabase/functions/tutor-v2/provider-order.ts` and `provider-order.test.ts`: moved the Groq pre-output/post-output wrapper behavior into the shared helper used by the endpoint and added runtime-wrapper regression coverage.
+- `src/lib/lessonFlow.ts` and `lessonFlow.test.ts`: short `SAFETY`, `RECITATION`, and `OTHER` responses are treated as failed; substantial responses with those finish reasons are not classified as truncated.
+
+**Review item 4:** Gemini prompt composition was left unchanged. The review described a possible instruction-following concern but supplied no observed regression; reordering without evidence would alter the accepted prompt contract.
+
+**Verification:** GitHub Actions was triggered for commit `3a46ba6`. The first Edge Function run failed only at `deno fmt --check` because the newly added test block needed Deno formatting; that formatting correction is included in the amended single commit. The client workflow was still running when this report was prepared. Final CI status must be checked on the amended commit.
+
+**Not done:** no deployment, migrations, secrets changes, `main` changes, or `feat/lecturer-tier` changes. No production provider was invoked.
+
 ## 11. Task F: NVIDIA NIM as the middle fallback (Claude, 2026-12-18; owner decision)
 Owner decision: provider order for tutor-v2 becomes **Gemini, then NVIDIA NIM (`openai/gpt-oss-120b`, then `openai/gpt-oss-20b`), then Groq**. Do this AFTER the 10.1 fixes and AFTER Claude's live log check. Do not deploy.
 

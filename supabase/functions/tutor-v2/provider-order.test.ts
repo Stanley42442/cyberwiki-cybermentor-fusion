@@ -26,6 +26,56 @@ Deno.test("unknown provider values safely retain Gemini as primary", () => {
   }
 });
 
+Deno.test(
+  "runtime Gemini wrapper invokes the actual provider attempt callback",
+  async () => {
+    let called = false;
+    const result = await (await import("./provider-order.ts")).serveWithGemini(
+      async () => {
+        called = true;
+        return "done" as ProviderOutcome;
+      },
+    );
+    if (!called || result !== "done") {
+      throw new Error("Gemini wrapper did not invoke its attempt");
+    }
+  },
+);
+
+Deno.test(
+  "runtime Groq wrapper only yields before visible output",
+  async () => {
+    let failure = "";
+    const outcome = await (await import("./provider-order.ts")).serveWithGroq(
+      async () => {
+        throw new Error("provider unavailable");
+      },
+      () => false,
+      () => {},
+      (error) => {
+        failure = error.message;
+      },
+    );
+    if (outcome !== "failed_before_text" || failure !== "provider unavailable") {
+      throw new Error("Expected safe pre-output failure");
+    }
+    let rejected = false;
+    try {
+      await (await import("./provider-order.ts")).serveWithGroq(
+        async () => {
+          throw new Error("stream interrupted");
+        },
+        () => true,
+        () => {},
+        () => {},
+      );
+    } catch {
+      rejected = true;
+    }
+    if (!rejected) throw new Error("Post-output failure must propagate");
+  },
+);
+
 Deno.test("Gemini pre-output failure falls through to Groq", async () => {
   const calls: TutorProvider[] = [];
   const result = await serveTutorProviders("gemini", {

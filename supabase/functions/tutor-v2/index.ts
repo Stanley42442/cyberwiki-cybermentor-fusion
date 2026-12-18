@@ -20,7 +20,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { blockedInput, looksLikeQuestion, redactSecrets, styleInstruction } from '../_shared/guard.ts';
 import { streamGroq } from '../_shared/groq.ts';
 import { forModel, TUTOR_MODELS } from '../_shared/gemini-models.ts';
-import { composeGeminiSystem, sanitizeGeminiErrorText, shouldTryGroqFallback, tutorProviderOrder } from './provider-order.ts';
+import { composeGeminiSystem, sanitizeGeminiErrorText, serveWithGemini, serveWithGroq, shouldTryGroqFallback, tutorProviderOrder } from './provider-order.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -106,32 +106,6 @@ async function askContext(sb: SB, courseId: string, question: string): Promise<s
   }).filter(Boolean).join('\n\n');
 
   return `\n\nQUESTION LOOKUP (from the course concept map — answer the student's question from this):\nMatched concepts:\n${map}\n${related ? `Related concepts: ${related}\n` : ''}${body ? `\nCourse material:\n${body}` : ''}\n\nIf the question is not covered above, say so plainly and answer from general cybersecurity knowledge, labelled as such.`;
-}
-
-// ── Provider serving: only a pre-output failure may yield to the other provider ──
-type ProviderOutcome = 'done' | 'failed_before_text';
-
-async function serveWithGemini(
-  attempt: () => Promise<ProviderOutcome>,
-): Promise<ProviderOutcome> {
-  return await attempt();
-}
-
-async function serveWithGroq<T>(
-  attempt: () => Promise<T>,
-  hasVisibleText: () => boolean,
-  onSuccess: (result: T) => void,
-  onFailure: (error: Error) => void,
-): Promise<ProviderOutcome> {
-  try {
-    onSuccess(await attempt());
-    return 'done';
-  } catch (value) {
-    const error = value instanceof Error ? value : new Error(String(value));
-    onFailure(error);
-    if (hasVisibleText()) throw error;
-    return 'failed_before_text';
-  }
 }
 
 async function runGroqProvider(
@@ -413,7 +387,7 @@ Deno.serve(async (req) => {
                 return;
               }
             }
-          } else console.warn('[tutor-v2] GROQ_API_KEY not set; using Gemini fallback');
+          } else if (!groqKey) console.warn('[tutor-v2] GROQ_API_KEY not set; using Gemini fallback');
           const failures: Record<string, number> = {};
           const permanentlyFailed = new Set<string>();
           const attempts = TUTOR_MODELS.flatMap((model, m) => keys.slice(0, 2).map(key => ({ model, key, allowed: m + 1 })));
@@ -500,6 +474,7 @@ Deno.serve(async (req) => {
               if (finish === 'MAX_TOKENS') {
                 errs.push(`${model} remained truncated after two continuation attempts`);
                 if (sentAny) { send({ reset: true }); sentAny = false; }
+                anyTextEmitted = false;
                 fail();
                 continue;
               }
