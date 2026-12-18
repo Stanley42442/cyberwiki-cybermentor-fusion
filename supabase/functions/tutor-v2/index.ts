@@ -20,7 +20,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { blockedInput, looksLikeQuestion, redactSecrets, styleInstruction } from '../_shared/guard.ts';
 import { streamGroq } from '../_shared/groq.ts';
 import { forModel, TUTOR_MODELS } from '../_shared/gemini-models.ts';
-import { shouldTryGroqFallback, tutorProviderOrder } from './provider-order.ts';
+import { sanitizeGeminiErrorText, shouldTryGroqFallback, tutorProviderOrder } from './provider-order.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -33,6 +33,7 @@ const SILENCE_MS = 20_000;      // mid-stream inactivity
 // Thinking is off, so the old 8,192 'thinking eats the budget' ceiling should not bind. Override with the
 // TUTOR_V2_MAX_OUTPUT secret if a test (finishReason / output tokens) shows a different real limit.
 const MAX_OUTPUT = Number(Deno.env.get('TUTOR_V2_MAX_OUTPUT') ?? '16384');
+let groqCooldownUntil = 0;
 
 // ── Limits (mirrors gemini-proxy so counters stay consistent) ────────────────
 const RATE_PER_MINUTE = 20;
@@ -108,6 +109,32 @@ async function askContext(sb: SB, courseId: string, question: string): Promise<s
 }
 
 // ── Streaming Gemini call ────────────────────────────────────────────────────
+async function serveWithGemini<T>(attempt: () => Promise<T>): Promise<T> {
+  return await attempt();
+}
+
+async function serveWithGroq(
+  key: string, system: string, contents: { role: string; parts: { text: string }[] }[],
+  onText: (text: string) => void, jsonMode = false,
+  priority: { kind: 'lesson_state' | 'course_material' | 'memory'; text: string }[] = [],
+  suffix = '',
+) {
+  if (Date.now() < groqCooldownUntil) throw new Error('Groq cooldown active after HTTP 429');
+  if (groqCooldownUntil) {
+    groqCooldownUntil = 0;
+    console.info('[tutor-v2] Groq 429 cooldown reset');
+  }
+  try {
+    return await streamGroq(key, system, contents, onText, jsonMode, priority, suffix);
+  } catch (error) {
+    if ((error as Error).message.includes('GROQ_RATE_LIMITED')) {
+      groqCooldownUntil = Date.now() + 5 * 60_000;
+      console.warn('[tutor-v2] Groq 429 cooldown tripped for 5 minutes');
+    }
+    throw error;
+  }
+}
+
 function geminiKeys(): string[] {
   return (Deno.env.get('GEMINI_API_KEYS') ?? '').split(',').map(k => k.trim()).filter(Boolean);
 }
@@ -118,9 +145,9 @@ function geminiErrorDetail(raw: string): string {
     const error = parsed?.error ?? {};
     const code = typeof error.status === 'string' ? error.status : String(error.code ?? 'provider_error');
     const message = typeof error.message === 'string' ? error.message : '';
-    return redactSecrets(`${code}: ${message.replace(/[\\r\\n]+/g, ' ')}`).slice(0, 220);
+    return redactSecrets(sanitizeGeminiErrorText(`${code}: ${message}`)).slice(0, 160);
   } catch {
-    return redactSecrets(raw.replace(/[\\r\\n]+/g, ' ')).slice(0, 160) || 'unreadable provider error';
+    return redactSecrets(sanitizeGeminiErrorText(raw)).slice(0, 160) || 'unreadable provider error';
   }
 }
 
@@ -189,7 +216,7 @@ Deno.serve(async (req) => {
       system_instruction?: { parts: { text: string }[] };
       contents: { role: string; parts: { text: string }[] }[];
       generationConfig?: { maxOutputTokens?: number; temperature?: number; topP?: number };
-      v2?: { courseId?: string; mode?: 'teach' | 'ask' };
+      v2?: { courseId?: string; mode?: 'teach' | 'ask'; kind?: 'teach' | 'callouts' | 'check' | 'evaluate' | 'ask' | 'json'; priority?: { kind: 'lesson_state' | 'course_material' | 'memory'; text: string }[] };
       json?: boolean;                  // quiz / exam / marking
       followup?: { system?: string };  // callouts, streamed after the teaching, same charge
     };
@@ -205,20 +232,24 @@ Deno.serve(async (req) => {
     }
 
     let system = body.system_instruction?.parts?.map(p => p.text).join('\n') ?? '';
+    const priority = body.v2?.priority ?? [];
+    let suffix = '';
     // Ask mode: the student's toggle, or a message that reads like their own question.
     const ask = !!body.v2?.courseId && (body.v2.mode === 'ask' || looksLikeQuestion(last));
     if (ask) {
-      try { system += await askContext(sb, body.v2!.courseId!, last); }
+      try { suffix += await askContext(sb, body.v2!.courseId!, last); }
       catch (e) { console.warn('[tutor-v2] ask lookup failed, continuing without it:', (e as Error).message); }
     }
     if (!body.json) {
       const { data: style } = await sb.from('student_learning_prefs')
         .select('depth, tone, example_style').eq('user_id', user.id).maybeSingle();
-      system += styleInstruction(style);
+      suffix += styleInstruction(style);
     }
 
+    const geminiSystem = [system, ...priority.map(block => block.text), suffix].filter(Boolean).join('\n\n');
+    const requestKind = body.v2?.kind ?? (body.json ? 'json' : ask ? 'ask' : 'teach');
     const payload = {
-      ...(system ? { system_instruction: { parts: [{ text: system }] } } : {}),
+      ...(geminiSystem ? { system_instruction: { parts: [{ text: geminiSystem }] } } : {}),
       contents: body.contents,
       generationConfig: {
         maxOutputTokens: Math.min(body.generationConfig?.maxOutputTokens ?? MAX_OUTPUT, MAX_OUTPUT),
@@ -245,7 +276,7 @@ Deno.serve(async (req) => {
       if (groqKey && primary === 'groq') {
         try {
           let jsonText = '';
-          const result = await streamGroq(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true);
+          const result = await serveWithGroq(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix);
           JSON.parse(jsonText);
           console.log(`[tutor-v2] json served by Groq ${result.model} finish=${result.finishReason ?? 'unknown'}`);
           return new Response(JSON.stringify({ text: jsonText, usage: { today: rl.today, limit: rl.limit } }),
@@ -280,7 +311,7 @@ Deno.serve(async (req) => {
       if (groqKey && primary === 'gemini') {
         try {
           let jsonText = '';
-          const result = await streamGroq(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true);
+          const result = await serveWithGroq(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true);
           JSON.parse(jsonText);
           console.log(`[tutor-v2] json served by Groq fallback ${result.model} finish=${result.finishReason ?? 'unknown'}`);
           return new Response(JSON.stringify({ text: jsonText, usage: { today: rl.today, limit: rl.limit } }),
@@ -304,7 +335,7 @@ Deno.serve(async (req) => {
           if (groqKey && primary === 'groq') {
             try {
               let groqFull = '';
-              const result = await streamGroq(groqKey, system, body.contents, chunk => {
+              const result = await serveWithGroq(groqKey, system, body.contents, chunk => {
                 if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
                 anyTextEmitted = true;
                 groqFull += chunk;
@@ -318,6 +349,8 @@ Deno.serve(async (req) => {
                     chunk => send({ callout: redactSecrets(chunk) }));
                 } catch (e) { console.warn('[tutor-v2] Groq callouts failed:', redactSecrets((e as Error).message).slice(0, 180)); }
               }
+              send({ finish: result.finishReason });
+              send({ finish: result.finishReason });
               send({ usage: { today: rl.today, limit: rl.limit } });
               ctrl.close();
               return;
@@ -342,7 +375,7 @@ Deno.serve(async (req) => {
             const rearm = (ms: number) => { if (timer) clearTimeout(timer); timer = setTimeout(() => abort.abort(new Error(`silent for ${ms}ms`)), ms); };
 
             try {
-              const r = await fetch(
+              const r = await serveWithGemini(() => fetch(
                 `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${key}&alt=sse`,
                 {
                   method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
@@ -351,10 +384,11 @@ Deno.serve(async (req) => {
                     ? { ...payload, generationConfig: { ...payload.generationConfig, thinkingConfig: { thinkingBudget: 0 } } }
                     : payload)),
                 },
-              );
+              ));
               if (!r.ok) {
                 const detail = r.status === 400 || r.status === 404 ? geminiErrorDetail(await r.text()) : '';
                 errs.push(`${model} …${key.slice(-4)} HTTP ${r.status}${detail ? `: ${detail}` : ''}`);
+                console.warn(`[tutor-v2] gemini attempt failed kind=${requestKind} model=${model} key=…${key.slice(-4)} status=${r.status}${detail ? ` detail=${detail}` : ''}`);
                 if (r.status === 400 || r.status === 404) permanentlyFailed.add(model);
                 else if (r.status >= 500) fail();
                 if (timer) clearTimeout(timer);
@@ -365,16 +399,22 @@ Deno.serve(async (req) => {
               let buf = '';
               let full = '';
               let finish = '';
+              let blockReason = '';
+              let thoughtParts = 0;
               const processGeminiLine = (line: string) => {
                 const j = parseGeminiSseLine(line);
                 if (!j) return;
                 const candidates = j.candidates as Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string; thought?: boolean }> } }> | undefined;
+                const feedback = j.promptFeedback as { blockReason?: string } | undefined;
+                blockReason = feedback?.blockReason ?? blockReason;
+                const parts = candidates?.[0]?.content?.parts ?? [];
+                thoughtParts += parts.filter(p => p.thought).length;
                 finish = candidates?.[0]?.finishReason ?? finish;
-                const chunk = (candidates?.[0]?.content?.parts ?? []).filter(p => p.text && !p.thought).map(p => p.text).join('');
+                const chunk = parts.filter(p => p.text && !p.thought).map(p => p.text).join('');
                 if (!chunk) return;
                 if (!sentAny) {
                   send({ text: '[RESPONSE_START]\n' });
-                  console.log(`[tutor-v2] ttft=${Date.now() - t0}ms (setup=${dbMs}ms) model=${model} user=${user.id.slice(0, 8)}`);
+                  console.log(`[tutor-v2] ttft=${Date.now() - t0}ms (setup=${dbMs}ms) kind=${requestKind} model=${model} user=${user.id.slice(0, 8)}`);
                   sentAny = true;
                 }
                 anyTextEmitted = true;
@@ -393,7 +433,7 @@ Deno.serve(async (req) => {
               buf += dec.decode();
               if (buf) processGeminiLine(buf.endsWith('\r') ? buf.slice(0, -1) : buf);
               if (timer) clearTimeout(timer);
-              if (!sentAny) { errs.push(`…${key.slice(-4)} empty stream`); continue; }
+              if (!sentAny) { errs.push(`…${key.slice(-4)} empty stream`); console.warn(`[tutor-v2] gemini attempt failed kind=${requestKind} model=${model} key=…${key.slice(-4)} status=empty finish=${finish || 'none'} blockReason=${blockReason || 'none'} thoughtParts=${thoughtParts}`); continue; }
 
               // Cut off at the output ceiling: continue where it stopped (max 2 more calls)
               for (let n = 0; n < 2 && finish === 'MAX_TOKENS'; n++) {
@@ -426,8 +466,9 @@ Deno.serve(async (req) => {
               }
 
               // Success: the reserved message stands
+              send({ finish });
               send({ usage: { today: rl.today, limit: rl.limit } });
-              console.log(`[tutor-v2] done total=${Date.now() - t0}ms`);
+              console.log(`[tutor-v2] done kind=${requestKind} total=${Date.now() - t0}ms`);
               ctrl.close();
               return;
             } catch (e) {
@@ -448,7 +489,7 @@ Deno.serve(async (req) => {
           if (groqKey && shouldTryGroqFallback(primary, anyTextEmitted)) {
             try {
               let groqFull = '';
-              const result = await streamGroq(groqKey, system, body.contents, chunk => {
+              const result = await serveWithGroq(groqKey, system, body.contents, chunk => {
                 if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
                 anyTextEmitted = true;
                 groqFull += chunk;
