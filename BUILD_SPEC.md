@@ -569,3 +569,15 @@ Owner decision: provider order for tutor-v2 becomes **Gemini, then NVIDIA NIM (`
 **CI follow-up:** A dedicated verification push follows the two requested implementation commits because the corrected Task F tree was created with a force-with-lease ref update, which did not trigger GitHub Actions. This follow-up contains no runtime or deployment change; it exists to run the corrected tree through CI.
 
 **Deployment / review gate:** no Edge Function deployment, live NVIDIA request, migration, or secret change was made. The connected Supabase account did not expose the CyberWiki project for the required live log inspection. Claude must complete that log check and verify `NVIDIA_API_KEYS` exists before any deployment.
+
+## 11.1 Claude review of Task F @ 6513f5e (Claude, 2026-12-18) — fix before deploy
+CI is green on 6513f5e. Reviewed `nim.ts` and the `index.ts` wiring: order, no-switch-after-text, refunds and JSON handling are correct. Not deployed yet because of these risks (NIM is only reached after a Gemini failure, so a broken NIM would ADD delay to the already slow case):
+1. **Worst-case delay.** Up to 2 models x 2 keys x 8 s first-token wait = 32 s before Groq. Add one overall NIM first-token budget per request (default 12 s, env `NIM_FIRST_TOKEN_BUDGET_MS`); when spent, throw and yield to Groq.
+2. **Reasoning stalls the timer.** gpt-oss may stream reasoning in `delta.reasoning_content` (or `reasoning`) before any `content`. The first-token timer never re-arms on those events, so a model that is working can be aborted at 8 s. Do not forward the reasoning text, but treat its arrival as liveness (re-arm, do not count as visible text).
+3. **Permanent errors loop.** HTTP 400/401/403/404 should stop that model (and for 401/403 stop NIM entirely), not retry the second key and second model. Only 5xx, timeouts and empty streams retry.
+4. **`reasoning_effort: "low"` and `max_tokens` are unverified.** The NVIDIA doc page names configurable reasoning effort (low/medium/high) but not the request field. Check https://docs.api.nvidia.com/nim/reference/openai-gpt-oss-120b-infer. If the field name differs, fix it; if NIM rejects it with 400, log the status and a 160-char redacted body detail once per attempt (same helper as Gemini).
+5. **Silent skip.** If `NVIDIA_API_KEYS` is empty, NIM is skipped with no log. Log `[tutor-v2] NIM skipped: no NVIDIA_API_KEYS` once per instance, and log which provider order is in effect on cold start.
+6. History is cut to 3,000 chars like Groq. NIM does not need that limit: raise to 12,000 (env `NIM_HISTORY_CHARS`).
+7. NIM callout calls do not pass `kind`; pass `'callouts'`. Fix the mis-indented `if (nimApiKeys.length && shouldTryNimFallback(...))` block in JSON mode.
+Tests: budget exhaustion yields to Groq; 400 does not retry the second key or model; reasoning-only events keep the stream alive and are never forwarded.
+Claude will deploy after this push and read live logs. Production stays on v7 until then.
