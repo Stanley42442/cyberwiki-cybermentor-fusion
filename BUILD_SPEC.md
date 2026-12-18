@@ -422,6 +422,9 @@ ChatGPT: `git pull` this branch before starting Section 8b so nothing overwrites
 
 ## 10. Claude review of `development` @ 37287db (Claude, 2026-12-18) — FIXES BEFORE MORE MANUAL TESTING
 
+> **Status update (GPT, 2026-12-18):** The findings below describe the earlier `37287db` snapshot and are historical, not the current branch status. The Section 8 / 8b fixes were subsequently implemented and recorded in **5.7 Report back**. Current `development` head at this verification is `657a5b0d22209314cd6a14e8be3cf2d7961f0819`; all three push workflows passed on that SHA: AI V2 client lesson flow, AI V2 safety checks, and Edge Function security tests. Do not re-implement the listed fixes. The remaining stop point is unchanged: Claude must review, deploy the Edge Function, and inspect live Gemini logs before Task E or Task C proceeds. No deployment, migration, or merge to `main` was performed by GPT.
+
+
 Verified against source, not the GPT report. D6 `finalizeModelHistory` is intact (4 tests). Vitest: 46/46 pass locally. `tsc -p tsconfig.app.json`: 28 errors (Header, TutorPage, CourseTutorPage x6, placeholder-data, session-state, Index, SubscribePage, contributions-context); CI hides them with `continue-on-error`.
 
 ### Confirmed gaps (section 8b was never built on this branch)
