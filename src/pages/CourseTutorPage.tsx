@@ -2319,10 +2319,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         streamRecvRef.current = ''; streamDispRef.current = ''; streamDoneRef.current = false;
         setStreamingContent('');
         const retryDrain = startDrain();
-        const retryInstruction = getPrompt(mode, true) + '\n\n' +
-          buildLessonInstruction(targetFlow, 'check', taughtMaterial) +
-          '\nDo not use these untaught terms or phrases: ' + blockedTerms.join('; ') +
-          '. Replace them with a question using only the taught material. Output only the question.';
+        const retryInstruction = getPrompt(mode, true);
         const replacement = await callAIStream(
           retryInstruction,
           [{ role: 'user', content: 'Generate the replacement Logic Check question only.' }],
