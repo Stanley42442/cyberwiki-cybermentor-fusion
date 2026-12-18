@@ -20,7 +20,7 @@ function trimOldestTranscript(text: string, cap: number): string {
   ];
   const marker = markers.find((candidate) => text.includes(candidate));
   const at = marker ? text.indexOf(marker) : -1;
-  if (at < 0) return text.slice(0, cap);
+  if (!marker || at < 0) return text.slice(0, cap);
   const head = text.slice(0, at);
   const transcript = text.slice(at + marker.length);
   const prefix = head + marker + "\n[earlier teaching omitted]\n";
