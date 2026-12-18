@@ -108,12 +108,33 @@ async function askContext(sb: SB, courseId: string, question: string): Promise<s
   return `\n\nQUESTION LOOKUP (from the course concept map — answer the student's question from this):\nMatched concepts:\n${map}\n${related ? `Related concepts: ${related}\n` : ''}${body ? `\nCourse material:\n${body}` : ''}\n\nIf the question is not covered above, say so plainly and answer from general cybersecurity knowledge, labelled as such.`;
 }
 
-// ── Streaming Gemini call ────────────────────────────────────────────────────
-async function serveWithGemini<T>(attempt: () => Promise<T>): Promise<T> {
+// ── Provider serving: only a pre-output failure may yield to the other provider ──
+type ProviderOutcome = 'done' | 'failed_before_text';
+
+async function serveWithGemini(
+  attempt: () => Promise<ProviderOutcome>,
+): Promise<ProviderOutcome> {
   return await attempt();
 }
 
-async function serveWithGroq(
+async function serveWithGroq<T>(
+  attempt: () => Promise<T>,
+  hasVisibleText: () => boolean,
+  onSuccess: (result: T) => void,
+  onFailure: (error: Error) => void,
+): Promise<ProviderOutcome> {
+  try {
+    onSuccess(await attempt());
+    return 'done';
+  } catch (value) {
+    const error = value instanceof Error ? value : new Error(String(value));
+    onFailure(error);
+    if (hasVisibleText()) throw error;
+    return 'failed_before_text';
+  }
+}
+
+async function runGroqProvider(
   key: string, system: string, contents: { role: string; parts: { text: string }[] }[],
   onText: (text: string) => void, jsonMode = false,
   priority: { kind: 'lesson_state' | 'course_material' | 'memory'; text: string }[] = [],
@@ -276,7 +297,16 @@ Deno.serve(async (req) => {
       if (groqKey && primary === 'groq') {
         try {
           let jsonText = '';
-          const result = await serveWithGroq(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix);
+          let groqResult: Awaited<ReturnType<typeof streamGroq>> | undefined;
+          let groqError: Error | null = null;
+          const outcome = await serveWithGroq(
+            () => runGroqProvider(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix),
+            () => false,
+            result => { groqResult = result; },
+            error => { groqError = error; },
+          );
+          if (outcome === 'failed_before_text') throw groqError ?? new Error('Groq failed before usable JSON');
+          const result = groqResult!;
           JSON.parse(jsonText);
           console.log(`[tutor-v2] json served by Groq ${result.model} finish=${result.finishReason ?? 'unknown'}`);
           return new Response(JSON.stringify({ text: jsonText, usage: { today: rl.today, limit: rl.limit } }),
@@ -313,7 +343,16 @@ Deno.serve(async (req) => {
       if (groqKey && primary === 'gemini') {
         try {
           let jsonText = '';
-          const result = await serveWithGroq(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix);
+          let groqResult: Awaited<ReturnType<typeof streamGroq>> | undefined;
+          let groqError: Error | null = null;
+          const outcome = await serveWithGroq(
+            () => runGroqProvider(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix),
+            () => false,
+            result => { groqResult = result; },
+            error => { groqError = error; },
+          );
+          if (outcome === 'failed_before_text') throw groqError ?? new Error('Groq fallback failed before usable JSON');
+          const result = groqResult!;
           JSON.parse(jsonText);
           console.log(`[tutor-v2] json served by Groq fallback ${result.model} finish=${result.finishReason ?? 'unknown'}`);
           return new Response(JSON.stringify({ text: jsonText, usage: { today: rl.today, limit: rl.limit } }),
@@ -337,17 +376,26 @@ Deno.serve(async (req) => {
           if (groqKey && primary === 'groq') {
             try {
               let groqFull = '';
-              const result = await serveWithGroq(groqKey, system, body.contents, chunk => {
-                if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
-                anyTextEmitted = true;
-                groqFull += chunk;
-                send({ text: redactSecrets(chunk) });
-              });
+              let groqResult: Awaited<ReturnType<typeof streamGroq>> | undefined;
+              let groqError: Error | null = null;
+              const outcome = await serveWithGroq(
+                () => runGroqProvider(groqKey, system, body.contents, chunk => {
+                  if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
+                  anyTextEmitted = true;
+                  groqFull += chunk;
+                  send({ text: redactSecrets(chunk) });
+                }, false, priority, suffix),
+                () => anyTextEmitted,
+                result => { groqResult = result; },
+                error => { groqError = error; },
+              );
+              if (outcome === 'failed_before_text') throw groqError ?? new Error('Groq failed before visible output');
+              const result = groqResult!;
               console.log(`[tutor-v2] served by Groq ${result.model} finish=${result.finishReason ?? 'unknown'} total=${Date.now() - t0}ms`);
               if (body.followup?.system) {
                 try {
                   console.log(`[tutor-v2] request kind=callouts parent_kind=${requestKind}`);
-                  await serveWithGroq(groqKey, body.followup.system.replace('{{TEACHING}}', groqFull.slice(0, 6000)),
+                  await runGroqProvider(groqKey, body.followup.system.replace('{{TEACHING}}', groqFull.slice(0, 6000)),
                     [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
                     chunk => send({ callout: redactSecrets(chunk) }));
                 } catch (e) { console.warn('[tutor-v2] Groq callouts failed:', redactSecrets((e as Error).message).slice(0, 180)); }
@@ -369,7 +417,8 @@ Deno.serve(async (req) => {
           const failures: Record<string, number> = {};
           const permanentlyFailed = new Set<string>();
           const attempts = TUTOR_MODELS.flatMap((model, m) => keys.slice(0, 2).map(key => ({ model, key, allowed: m + 1 })));
-          for (const { model, key, allowed } of attempts) {
+          const geminiOutcome = await serveWithGemini(async () => {
+            for (const { model, key, allowed } of attempts) {
             if (permanentlyFailed.has(model) || (failures[model] ?? 0) >= allowed) continue;
             const fail = () => { failures[model] = (failures[model] ?? 0) + 1; };
             const abort = new AbortController();
@@ -377,7 +426,7 @@ Deno.serve(async (req) => {
             const rearm = (ms: number) => { if (timer) clearTimeout(timer); timer = setTimeout(() => abort.abort(new Error(`silent for ${ms}ms`)), ms); };
 
             try {
-              const r = await serveWithGemini(() => fetch(
+              const r = await fetch(
                 `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${key}&alt=sse`,
                 {
                   method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
@@ -386,7 +435,7 @@ Deno.serve(async (req) => {
                     ? { ...payload, generationConfig: { ...payload.generationConfig, thinkingConfig: { thinkingBudget: 0 } } }
                     : payload)),
                 },
-              ));
+              );
               if (!r.ok) {
                 const detail = r.status === 400 || r.status === 404 ? geminiErrorDetail(await r.text()) : '';
                 errs.push(`${model} …${key.slice(-4)} HTTP ${r.status}${detail ? `: ${detail}` : ''}`);
@@ -472,7 +521,7 @@ Deno.serve(async (req) => {
               send({ usage: { today: rl.today, limit: rl.limit } });
               console.log(`[tutor-v2] done kind=${requestKind} total=${Date.now() - t0}ms`);
               ctrl.close();
-              return;
+              return 'done';
             } catch (e) {
               if (timer) clearTimeout(timer);
               errs.push(`${model} …${key.slice(-4)} ${(e as Error).message}`);
@@ -483,21 +532,32 @@ Deno.serve(async (req) => {
                 await refund();
                 send({ error: `stream interrupted: ${(e as Error).message}` });
                 ctrl.close();
-                return;
+                return 'done';
               }
             }
-          }
+            return 'failed_before_text';
+          });
+          if (geminiOutcome === 'done') return;
           // Gemini is the default. Fall back to Groq only if Gemini failed before
           // emitting visible text; never combine provider output.
           if (groqKey && shouldTryGroqFallback(primary, anyTextEmitted)) {
             try {
               let groqFull = '';
-              const result = await serveWithGroq(groqKey, system, body.contents, chunk => {
-                if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
-                anyTextEmitted = true;
-                groqFull += chunk;
-                send({ text: redactSecrets(chunk) });
-              });
+              let groqResult: Awaited<ReturnType<typeof streamGroq>> | undefined;
+              let groqError: Error | null = null;
+              const outcome = await serveWithGroq(
+                () => runGroqProvider(groqKey, system, body.contents, chunk => {
+                  if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
+                  anyTextEmitted = true;
+                  groqFull += chunk;
+                  send({ text: redactSecrets(chunk) });
+                }, false, priority, suffix),
+                () => anyTextEmitted,
+                result => { groqResult = result; },
+                error => { groqError = error; },
+              );
+              if (outcome === 'failed_before_text') throw groqError ?? new Error('Groq fallback failed before visible output');
+              const result = groqResult!;
               console.log(`[tutor-v2] served by Groq fallback ${result.model} finish=${result.finishReason ?? 'unknown'} total=${Date.now() - t0}ms`);
               if (body.followup?.system) {
                 try {
