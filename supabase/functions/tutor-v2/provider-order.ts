@@ -50,3 +50,13 @@ export function shouldTryGroqFallback(
 export function sanitizeGeminiErrorText(value: string): string {
   return value.replace(/[\r\n]+/g, " ");
 }
+
+export function composeGeminiSystem(
+  core: string,
+  priority: { text: string }[] = [],
+  suffix = "",
+): string {
+  return [core, ...priority.map((block) => block.text), suffix]
+    .filter(Boolean)
+    .join("\n\n");
+}
