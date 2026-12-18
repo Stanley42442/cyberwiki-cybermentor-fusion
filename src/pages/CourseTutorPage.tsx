@@ -292,6 +292,7 @@ async function callAIStreamCore(
   const reader = res.body!.getReader();
   const dec = new TextDecoder();
   let fullText = '', buf = '';
+  let finishReason: string | null = null;
   let nextTier: number | null = null;
   const processLine = (line: string) => {
     const j = parseSseDataLine(line);
@@ -302,6 +303,7 @@ async function callAIStreamCore(
       nextTier = j.nextTier as number;
       return;
     }
+    if (typeof j.finish === 'string') finishReason = j.finish;
     if (j.usage && onUsage) onUsage(j.usage as AIUsage);
     if (j.callout) extras?.onCallout?.(j.callout as string);
     if (j.text) { fullText += j.text as string; onChunk(fullText); }
@@ -325,8 +327,14 @@ async function callAIStreamCore(
   // legally end at EOF without a newline. Flush both before returning.
   buf += dec.decode();
   processBuffer(true);
-  if (engine === 'v2' && isLikelyTruncatedResponse(fullText)) {
-    throw new Error('AI response appears incomplete; retry to regenerate the full answer.');
+  if (engine === 'v2') {
+    const finish = finishReason?.toUpperCase();
+    if (finish === 'MAX_TOKENS' || finish === 'LENGTH') {
+      throw new Error('AI response appears incomplete; retry to regenerate the full answer.');
+    }
+    if (!finishReason && isLikelyTruncatedResponse(fullText)) {
+      throw new Error('AI response appears incomplete; retry to regenerate the full answer.');
+    }
   }
   if (nextTier !== null) {
     if (signal?.aborted) return fullText;
@@ -337,7 +345,12 @@ async function callAIStreamCore(
 
 
 interface V2Extras {
-  v2?: { courseId: string; mode: 'teach' | 'ask' };
+  v2?: {
+    courseId: string;
+    mode: 'teach' | 'ask';
+    kind: 'teach' | 'callouts' | 'check' | 'evaluate' | 'ask';
+    priority?: { kind: 'lesson_state' | 'course_material' | 'memory'; text: string }[];
+  };
   followup?: string;                 // callout prompt; '{{TEACHING}}' is filled in server-side
   onCallout?: (chunk: string) => void;
   onReset?: () => void;
@@ -2243,8 +2256,15 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       setStreamingCallout(lessonIntent === 'check');
       let callouts = '';
       let teachingSoFar = '';
+      const flowInstruction = flowForCall && lessonIntent ? buildLessonInstruction(flowForCall, lessonIntent, taughtMaterial) : '';
+      const requestKind = lessonIntent === 'question' ? 'ask' : lessonIntent ?? (askMode ? 'ask' : 'teach');
       const extras: V2Extras | undefined = !AI_V2 ? undefined : {
-        v2: { courseId: activeCourseId, mode: lessonIntent === 'question' ? 'ask' : lessonIntent ? 'teach' : askMode ? 'ask' : 'teach' },
+        v2: {
+          courseId: activeCourseId,
+          mode: requestKind === 'ask' ? 'ask' : 'teach',
+          kind: requestKind,
+          priority: flowInstruction ? [{ kind: 'lesson_state', text: flowInstruction }] : [],
+        },
         followup: isFinalTeachingPart && flowForCall
           ? buildSupplementaryTeachingCardPrompt(flowForCall.blockName, '{{TEACHING}}', activeTopic.name, courseCode)
           : undefined,
@@ -2259,8 +2279,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           setStreamingContent(insertCallouts(teachingSoFar, callouts));
         },
       };
-      const flowInstruction = flowForCall && lessonIntent ? '\n\n' + buildLessonInstruction(flowForCall, lessonIntent, taughtMaterial) : '';
-      let reply = await callAIStream(getPrompt(mode) + earlier + topicEarlier + flowInstruction, modelHistory, (partial) => {
+      let reply = await callAIStream(getPrompt(mode) + earlier + topicEarlier, modelHistory, (partial) => {
         if (partial === '') {
           // Reset signal from server — model failed after already streaming content.
           // Wipe both refs so the drain timer clears the display before the next
