@@ -5,6 +5,7 @@ import {
   streamNim,
   tripNimCooldown,
 } from "./nim.ts";
+import { serveTutorProviders } from "../tutor-v2/provider-order.ts";
 
 function sse(events: unknown[]): Response {
   const body = events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
@@ -161,6 +162,126 @@ Deno.test("NIM HTTP 429 trips cooldown and the next request is skipped", async (
       // Expected: cooldown prevents another request.
     }
     if (calls !== 1) throw new Error("NIM request was not skipped during cooldown");
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetNimCooldownForTest();
+  }
+});
+
+
+Deno.test("NIM first-token budget exhaustion yields to Groq", async () => {
+  const originalFetch = globalThis.fetch;
+  resetNimCooldownForTest();
+  let groqCalled = false;
+  globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal;
+      if (signal?.aborted) reject(signal.reason);
+      else signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+    })) as typeof fetch;
+  try {
+    const result = await serveTutorProviders("gemini", {
+      gemini: () => Promise.resolve("failed_before_text" as const),
+      nim: async () => {
+        try {
+          await streamNim(
+            ["test-key"],
+            "core",
+            [{ role: "user", parts: [{ text: "question" }] }],
+            () => {},
+            false,
+            [],
+            "",
+            "teach",
+            { firstTokenMs: 15, firstTokenBudgetMs: 35 },
+          );
+          return "done";
+        } catch {
+          return "failed_before_text";
+        }
+      },
+      groq: () => {
+        groqCalled = true;
+        return Promise.resolve("done" as const);
+      },
+    });
+    if (result !== "done" || !groqCalled) {
+      throw new Error("NIM budget exhaustion did not yield to Groq");
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetNimCooldownForTest();
+  }
+});
+
+Deno.test("NIM HTTP 400 does not retry another key or model", async () => {
+  const originalFetch = globalThis.fetch;
+  resetNimCooldownForTest();
+  let calls = 0;
+  globalThis.fetch = (() => {
+    calls++;
+    return Promise.resolve(new Response(JSON.stringify({ error: { message: "invalid request" } }), {
+      status: 400,
+      headers: { "Content-Type": "application/json" },
+    }));
+  }) as typeof fetch;
+  try {
+    let rejected = false;
+    try {
+      await streamNim(
+        ["first-key", "second-key"],
+        "core",
+        [{ role: "user", parts: [{ text: "question" }] }],
+        () => {},
+      );
+    } catch (error) {
+      rejected = String(error).includes("HTTP 400");
+    }
+    if (!rejected || calls !== 1) {
+      throw new Error(`NIM HTTP 400 should stop retries immediately; calls=${calls}`);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetNimCooldownForTest();
+  }
+});
+
+Deno.test("NIM reasoning-only events re-arm liveness and are never forwarded", async () => {
+  const originalFetch = globalThis.fetch;
+  resetNimCooldownForTest();
+  const output: string[] = [];
+  const encoder = new TextEncoder();
+  globalThis.fetch = (() => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "private reasoning" }, finish_reason: null }] })}\n\n`));
+        setTimeout(() => {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { reasoning: "more private reasoning" }, finish_reason: null }] })}\n\n`));
+          setTimeout(() => {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: "student answer" }, finish_reason: "stop" }] })}\n\n`));
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+          }, 15);
+        }, 15);
+      },
+    });
+    return Promise.resolve(new Response(stream, { headers: { "Content-Type": "text/event-stream" } }));
+  }) as typeof fetch;
+  try {
+    await streamNim(
+      ["test-key"],
+      "core",
+      [{ role: "user", parts: [{ text: "question" }] }],
+      (text) => output.push(text),
+      false,
+      [],
+      "",
+      "teach",
+      { firstTokenMs: 20, firstTokenBudgetMs: 100 },
+    );
+    if (output.join("") !== "student answer") {
+      throw new Error("NIM reasoning content leaked or the final answer was lost");
+    }
   } finally {
     globalThis.fetch = originalFetch;
     resetNimCooldownForTest();

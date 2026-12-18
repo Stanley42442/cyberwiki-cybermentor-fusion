@@ -581,3 +581,16 @@ CI is green on 6513f5e. Reviewed `nim.ts` and the `index.ts` wiring: order, no-s
 7. NIM callout calls do not pass `kind`; pass `'callouts'`. Fix the mis-indented `if (nimApiKeys.length && shouldTryNimFallback(...))` block in JSON mode.
 Tests: budget exhaustion yields to Groq; 400 does not retry the second key or model; reasoning-only events keep the stream alive and are never forwarded.
 Claude will deploy after this push and read live logs. Production stays on v7 until then.
+
+
+### Report back — Section 11.1 hardening (GPT, 2026-12-18)
+
+- [x] Added a request-wide NIM first-token budget (`NIM_FIRST_TOKEN_BUDGET_MS`, default 12,000 ms); exhaustion throws before visible output so the existing provider chain can continue to Groq.
+- [x] Treats `reasoning_content` and `reasoning` deltas as liveness and re-arms the first-token timer without forwarding reasoning or marking visible output.
+- [x] HTTP 400/401/403 stop NIM retries; HTTP 404 stops retries for the affected model. Transient server errors, timeouts and empty streams remain retryable. HTTP 400 logs a redacted, 160-character response detail.
+- [x] Verified NVIDIA's GPT-OSS 120B endpoint documents `reasoning_effort` (low/medium/high) and `max_tokens` (1–4096); retained the existing request fields. Reference: https://docs.api.nvidia.com/nim/reference/openai-gpt-oss-120b-infer.
+- [x] Added one-time cold-start logs for provider order and missing `NVIDIA_API_KEYS`.
+- [x] Increased NIM history to 12,000 characters by default, configurable with `NIM_HISTORY_CHARS`.
+- [x] Tagged NIM follow-up callout requests with `kind='callouts'` and corrected JSON-mode fallback indentation.
+- [x] Added the three requested regression tests: budget exhaustion yields to Groq; HTTP 400 does not retry another key/model; reasoning-only events keep the stream alive and are never forwarded.
+- Verification: pending GitHub Actions on this commit. No deployment, migration, or production change was performed.

@@ -35,6 +35,8 @@ const SILENCE_MS = 20_000;      // mid-stream inactivity
 // TUTOR_V2_MAX_OUTPUT secret if a test (finishReason / output tokens) shows a different real limit.
 const MAX_OUTPUT = Number(Deno.env.get('TUTOR_V2_MAX_OUTPUT') ?? '16384');
 let groqCooldownUntil = 0;
+let providerOrderLogged = false;
+let nimSkipLogged = false;
 
 // ── Limits (mirrors gemini-proxy so counters stay consistent) ────────────────
 const RATE_PER_MINUTE = 20;
@@ -281,6 +283,14 @@ Deno.serve(async (req) => {
     const nimApiKeys = nimKeys();
     const providerOrder = tutorProviderOrder(Deno.env.get('TUTOR_PRIMARY'));
     const primary = providerOrder[0];
+    if (!providerOrderLogged) {
+      console.info(`[tutor-v2] provider order: ${providerOrder.join(' -> ')}`);
+      providerOrderLogged = true;
+    }
+    if (!nimApiKeys.length && !nimSkipLogged) {
+      console.warn('[tutor-v2] NIM skipped: no NVIDIA_API_KEYS');
+      nimSkipLogged = true;
+    }
     if (!keys.length && !groqKey && !nimApiKeys.length) return errRes('No AI provider keys configured', 500);
     const dbMs = Date.now() - t0;
 
@@ -346,7 +356,7 @@ Deno.serve(async (req) => {
             { headers: { ...cors, 'Content-Type': 'application/json' } });
         } catch (e) { errs.push((e as Error).message); }
       }
-            if (nimApiKeys.length && shouldTryNimFallback(primary, false)) {
+      if (nimApiKeys.length && shouldTryNimFallback(primary, false)) {
         try {
           let jsonText = '';
           const result = await runNimProvider(nimApiKeys, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix, requestKind);
@@ -442,7 +452,7 @@ Deno.serve(async (req) => {
                 try {
                   await runNimProvider(nimApiKeys, body.followup.system.replace('{{TEACHING}}', nimFull.slice(0, 6000)),
                     [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
-                    chunk => send({ callout: redactSecrets(chunk) }));
+                    chunk => send({ callout: redactSecrets(chunk) }), false, [], '', 'callouts');
                 } catch (error) { console.warn('[tutor-v2] NIM callouts failed:', redactSecrets((error as Error).message).slice(0, 180)); }
               }
               send({ finish: result.finishReason });
@@ -600,7 +610,7 @@ Deno.serve(async (req) => {
                 try {
                   await runNimProvider(nimApiKeys, body.followup.system.replace('{{TEACHING}}', nimFull.slice(0, 6000)),
                     [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
-                    chunk => send({ callout: redactSecrets(chunk) }));
+                    chunk => send({ callout: redactSecrets(chunk) }), false, [], '', 'callouts');
                 } catch (error) { console.warn('[tutor-v2] NIM fallback callouts failed:', redactSecrets((error as Error).message).slice(0, 180)); }
               }
               send({ finish: result.finishReason });

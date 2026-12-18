@@ -1,3 +1,4 @@
+import { redactSecrets } from "./guard.ts";
 import { composeGeminiSystem } from "../tutor-v2/provider-order.ts";
 
 export interface NimTurn {
@@ -16,11 +17,44 @@ export interface NimResult {
 const ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions";
 const MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"];
 const FIRST_TOKEN_MS = 8_000;
+const FIRST_TOKEN_BUDGET_DEFAULT_MS = 12_000;
 const SILENCE_MS = 30_000;
-const HISTORY_CHARS = 3_000;
+const HISTORY_CHARS_DEFAULT = 12_000;
 export const NIM_SYSTEM_BUDGET_DEFAULT = 24_000;
 let nimCooldownUntil = 0;
 let cooldownLogged = false;
+
+export interface NimStreamOptions {
+  firstTokenMs?: number;
+  firstTokenBudgetMs?: number;
+  historyChars?: number;
+}
+
+function readPositiveEnv(name: string, fallback: number): number {
+  try {
+    const value = Number(Deno.env.get(name) ?? fallback);
+    return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function nimErrorDetail(raw: string, keys: string[]): string {
+  let detail = raw;
+  try {
+    const parsed = JSON.parse(raw);
+    const error = parsed?.error ?? {};
+    const code = typeof error.code === "string" ? error.code : "provider_error";
+    const message = typeof error.message === "string" ? error.message : raw;
+    detail = `${code}: ${message}`;
+  } catch {
+    // Keep the bounded raw response detail when NVIDIA does not return JSON.
+  }
+  for (const key of keys) {
+    if (key) detail = detail.replaceAll(key, "[removed]");
+  }
+  return redactSecrets(detail).replace(/[\r\n]+/g, " ").slice(0, 160) || "unreadable provider error";
+}
 
 function trimCoreMiddle(core: string, cap: number): string {
   if (core.length <= cap) return core;
@@ -50,11 +84,11 @@ export function buildNimSystem(
   return composeGeminiSystem(safeCore, priority, suffix);
 }
 
-function nimMessages(system: string, contents: NimTurn[]) {
+function nimMessages(system: string, contents: NimTurn[], historyLimit: number) {
   const messages: { role: string; content: string }[] = [
     { role: "system", content: system },
   ];
-  let remaining = HISTORY_CHARS;
+  let remaining = historyLimit;
   const history: { role: string; content: string }[] = [];
   for (let i = contents.length - 1; i >= 0 && remaining > 0; i--) {
     const content = contents[i].parts.map((part) => part.text).join(" ").slice(0, remaining);
@@ -107,6 +141,7 @@ export async function streamNim(
   priority: NimPriorityBlock[] = [],
   suffix = "",
   kind = "teach",
+  options: NimStreamOptions = {},
 ): Promise<NimResult> {
   const now = Date.now();
   if (nimCooldownActive(now)) {
@@ -119,13 +154,19 @@ export async function streamNim(
   }
   const usableKeys = keys.map((key) => key.trim()).filter(Boolean).slice(0, 2);
   if (!usableKeys.length) throw new Error("NVIDIA_API_KEYS is not configured");
+  const firstTokenMs = options.firstTokenMs ?? FIRST_TOKEN_MS;
+  const firstTokenBudgetMs = options.firstTokenBudgetMs ??
+    readPositiveEnv("NIM_FIRST_TOKEN_BUDGET_MS", FIRST_TOKEN_BUDGET_DEFAULT_MS);
+  const historyLimit = options.historyChars ?? readPositiveEnv("NIM_HISTORY_CHARS", HISTORY_CHARS_DEFAULT);
+  const firstTokenDeadline = Date.now() + firstTokenBudgetMs;
+  let firstTokenReceived = false;
 
   const jsonInstruction = jsonMode
     ? "Return only valid JSON. Do not include markdown fences, commentary, or text outside the JSON value."
     : "";
   const effectiveSuffix = [suffix, jsonInstruction].filter(Boolean).join("\n\n");
   const builtSystem = buildNimSystem(system, priority, effectiveSuffix, readBudget());
-  const baseMessages = nimMessages(builtSystem, contents);
+  const baseMessages = nimMessages(builtSystem, contents, historyLimit);
   const errors: string[] = [];
 
   for (const model of MODELS) {
@@ -136,10 +177,7 @@ export async function streamNim(
         for (let continuation = 0; continuation <= 2; continuation++) {
           const controller = new AbortController();
           let receivedText = false;
-          let timer: ReturnType<typeof setTimeout> | null = setTimeout(
-            () => controller.abort(new Error("NIM first token timeout after 8000ms")),
-            FIRST_TOKEN_MS,
-          );
+          let timer: ReturnType<typeof setTimeout> | null = null;
           const armSilenceTimeout = () => {
             if (timer) clearTimeout(timer);
             timer = setTimeout(
@@ -147,6 +185,28 @@ export async function streamNim(
               SILENCE_MS,
             );
           };
+          const armFirstTokenTimeout = () => {
+            if (timer) clearTimeout(timer);
+            if (firstTokenReceived) {
+              armSilenceTimeout();
+              return;
+            }
+            const remaining = firstTokenDeadline - Date.now();
+            if (remaining <= 0) {
+              controller.abort(new Error("NIM_FIRST_TOKEN_BUDGET_EXHAUSTED"));
+              return;
+            }
+            timer = setTimeout(
+              () => controller.abort(new Error(
+                Date.now() >= firstTokenDeadline
+                  ? "NIM_FIRST_TOKEN_BUDGET_EXHAUSTED"
+                  : "NIM first token timeout",
+              )),
+              Math.min(firstTokenMs, remaining),
+            );
+          };
+          if (firstTokenReceived) armSilenceTimeout();
+          else armFirstTokenTimeout();
           try {
             const response = await fetch(ENDPOINT, {
               method: "POST",
@@ -170,7 +230,8 @@ export async function streamNim(
                 tripNimCooldown();
                 throw new Error(`NIM ${model} HTTP 429`);
               }
-              throw new Error(`NIM ${model} HTTP ${response.status}`);
+              const detail = response.status === 400 ? nimErrorDetail(await response.text(), usableKeys) : "";
+              throw new Error(`NIM ${model} HTTP ${response.status}${detail ? ` detail=${detail}` : ""}`);
             }
             if (!response.body) throw new Error(`NIM ${model} returned an empty body`);
             const reader = response.body.getReader();
@@ -189,10 +250,16 @@ export async function streamNim(
                   finishReason = choice.finish_reason;
                 }
                 // Deliberately ignore reasoning, reasoning_content and all non-content fields.
-                const delta = choice?.delta?.content;
-                const text = typeof delta === "string" ? delta : "";
+                const delta = choice?.delta;
+                const reasoning = typeof delta?.reasoning_content === "string"
+                  ? delta.reasoning_content
+                  : typeof delta?.reasoning === "string" ? delta.reasoning : "";
+                if (reasoning && !firstTokenReceived) armFirstTokenTimeout();
+                const content = delta?.content;
+                const text = typeof content === "string" ? content : "";
                 if (text) {
                   receivedText = true;
+                  firstTokenReceived = true;
                   armSilenceTimeout();
                   responseText += text;
                   completeText += text;
@@ -238,7 +305,11 @@ export async function streamNim(
         errors.push(message);
         const status = message.match(/HTTP ([0-9]{3})/)?.[1] ??
           (message.includes("timeout") || message.includes("silent") ? "timeout" : "provider_error");
-        console.warn(`[tutor-v2] nim attempt failed kind=${kind} model=${model} status=${status}`);
+        const detail = message.match(/ detail=(.*)$/)?.[1];
+        console.warn(`[tutor-v2] nim attempt failed kind=${kind} model=${model} status=${status}${detail ? ` detail=${detail.slice(0, 160)}` : ""}`);
+        if (message.includes("NIM_FIRST_TOKEN_BUDGET_EXHAUSTED")) throw error;
+        if (status === "400" || status === "401" || status === "403") throw error;
+        if (status === "404") break;
         // JSON is buffered until validated, so a failed JSON attempt may safely yield.
         if (completeText && !jsonMode) throw error;
         if (message.includes("HTTP 429") || message.includes("NIM_RATE_LIMITED_COOLDOWN")) {
