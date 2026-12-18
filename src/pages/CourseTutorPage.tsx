@@ -268,7 +268,7 @@ async function callAIStreamCore(
   const tok  = await getToken();
   const safe = history.length > HISTORY_LIMIT ? history.slice(-HISTORY_LIMIT) : history;
   const payload = JSON.stringify(engine === 'v2'
-    ? buildTutorV2RequestPayload(sys, safe, extras?.v2, extras?.followup)
+    ? buildTutorV2RequestPayload(sys, safe, extras?.v2, extras?.followup, startTier)
     : {
         ...(task === 'system' ? { task: 'system' } : {}),
         stream: true,
