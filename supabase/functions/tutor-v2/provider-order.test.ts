@@ -3,8 +3,8 @@ import {
   sanitizeGeminiErrorText,
   serveTutorProviders,
   shouldTryGroqFallback,
-  tutorProviderOrder,
   type ProviderOutcome,
+  tutorProviderOrder,
   type TutorProvider,
 } from "./provider-order.ts";
 
@@ -116,8 +116,15 @@ Deno.test("Gemini prompt composition preserves the legacy prompt when priority i
   if (composeGeminiSystem(core) !== core) {
     throw new Error("No-priority Gemini prompt must remain unchanged");
   }
-  const composed = composeGeminiSystem(core, [{ text: "lesson state" }], "student style");
-  if (composed !== "core rules and lesson card material\\n\\nlesson state\\n\\nstudent style") {
+  const composed = composeGeminiSystem(
+    core,
+    [{ text: "lesson state" }],
+    "student style",
+  );
+  if (
+    composed !==
+      "core rules and lesson card material\\n\\nlesson state\\n\\nstudent style"
+  ) {
     throw new Error("Gemini priority prompt order changed");
   }
 });
