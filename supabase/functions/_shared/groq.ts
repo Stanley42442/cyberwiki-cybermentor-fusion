@@ -172,7 +172,7 @@ export async function streamGroq(
       if (emittedAny) throw new Error(`${model} continuation did not complete`);
       errs.push(`${model} empty`);
     } catch (e) {
-      if ((e as Error).message === "GROQ_RATE_LIMITED") throw e;
+      if ((e as Error).message.includes("GROQ_RATE_LIMITED")) throw e;
       if (emittedAny) throw e;
       errs.push(`${model} ${(e as Error).message}`);
     }
