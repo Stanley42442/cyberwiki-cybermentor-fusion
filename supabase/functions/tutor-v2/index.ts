@@ -377,6 +377,7 @@ Deno.serve(async (req) => {
                   console.log(`[tutor-v2] ttft=${Date.now() - t0}ms (setup=${dbMs}ms) model=${model} user=${user.id.slice(0, 8)}`);
                   sentAny = true;
                 }
+                anyTextEmitted = true;
                 rearm(SILENCE_MS);
                 full += chunk;
                 send({ text: redactSecrets(chunk) });
