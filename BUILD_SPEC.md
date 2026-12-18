@@ -525,3 +525,16 @@ Small fixes needed (one push, with tests):
 5. Client treats any non-length finish (SAFETY, RECITATION, OTHER) as complete. Treat `SAFETY`/`RECITATION`/`OTHER` with a short reply as failed.
 
 Do not change D6, main, or lecturer-tier.
+
+## 11. Task F: NVIDIA NIM as the middle fallback (Claude, 2026-12-18; owner decision)
+Owner decision: provider order for tutor-v2 becomes **Gemini, then NVIDIA NIM (`openai/gpt-oss-120b`, then `openai/gpt-oss-20b`), then Groq**. Do this AFTER the 10.1 fixes and AFTER Claude's live log check. Do not deploy.
+
+- New `supabase/functions/_shared/nim.ts` modelled on `groq.ts`: `streamNim(keys, system, contents, onText, jsonMode, priority, suffix)`. Endpoint `https://integrate.api.nvidia.com/v1/chat/completions`, models `openai/gpt-oss-120b` then `openai/gpt-oss-20b`, same streaming parse, finish-reason and `length` continuation rules (max 2) as `groq.ts`. Keys come from the existing secret `NVIDIA_API_KEYS` (comma-separated; use the first two). Never log keys.
+- NO 10K clipping: NIM gets the Gemini-style system (`composeGeminiSystem`, full prompt). Keep a safety cap (default 24,000 chars, env `NIM_SYSTEM_BUDGET`) that drops from the middle of the core rules only, never the priority blocks.
+- Reasoning: gpt-oss models are reasoning models. Send the lowest reasoning effort the NIM API accepts and exclude reasoning text from output. If NIM returns reasoning in a separate field, never forward it. Verify the exact parameter names against https://docs.api.nvidia.com/nim/reference/openai-gpt-oss-120b before coding; do not guess.
+- First-token timeout 8 s per model (same as Gemini), 30 s total stream silence. A timeout before text yields to the next provider.
+- Rate limit: on HTTP 429 skip NIM for 2 minutes (`nimCooldownUntil`, logged once on trip, once on reset). The proxy notes a shared cap of about 40 requests/minute.
+- Ordering via `provider-order.ts`: default `['gemini','nim','groq']`; `TUTOR_PRIMARY` may be `gemini` (default), `nim`, or `groq` (the chosen one first, the rest in default order). Same safety rules: never mix two providers' text after any visible output; refund when all fail; JSON mode uses the same order; `finish` event sent on success.
+- Logs: `served by NIM <model> finish=... total=...ms`, and one line per failed attempt `nim attempt failed kind=... model=... status=...` (no keys).
+- Tests: order with default and each `TUTOR_PRIMARY`; Gemini fail-before-text goes to NIM, NIM fail-before-text goes to Groq; any failure after text does NOT switch provider; NIM 429 cooldown; `length` continuation; JSON mode. These tests must exercise the code `index.ts` actually runs.
+- Needs deploy: tutor-v2 (Claude deploys). No secrets change needed if `NVIDIA_API_KEYS` is set on this project; Claude will check.
