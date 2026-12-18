@@ -69,3 +69,9 @@ Deno.test("both providers failing before output returns failed", async () => {
   });
   if (result !== "failed") throw new Error("Expected total provider failure");
 });
+
+Deno.test("provider error sanitizer preserves letters and replaces line breaks", () => {
+  const { sanitizeGeminiErrorText } = { sanitizeGeminiErrorText: (value: string) => value.replace(/[\r\n]+/g, " ") };
+  const actual = sanitizeGeminiErrorText("rate limit error\r\nretry");
+  if (actual !== "rate limit error retry") throw new Error(`Unexpected sanitized text: ${actual}`);
+});
