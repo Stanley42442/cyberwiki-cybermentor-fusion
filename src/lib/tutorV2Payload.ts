@@ -14,7 +14,7 @@ export interface TutorV2RequestMeta {
 }
 
 export interface TutorV2HistoryMessage {
-  role: "user" | "assistant";
+  role: string;
   content: string;
 }
 
@@ -24,12 +24,13 @@ export function buildTutorV2RequestPayload(
   history: TutorV2HistoryMessage[],
   v2?: TutorV2RequestMeta,
   followup?: string,
+  startTier = 1,
 ) {
   return {
     ...(v2 ? { v2 } : {}),
     ...(followup ? { followup: { system: followup } } : {}),
     stream: true,
-    startTier: 1,
+    startTier,
     model: "gemma-4-31b-it",
     system_instruction: { parts: [{ text: systemInstruction }] },
     contents: history.map((message) => ({
