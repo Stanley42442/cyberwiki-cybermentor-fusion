@@ -19,6 +19,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { blockedInput, looksLikeQuestion, redactSecrets, styleInstruction } from '../_shared/guard.ts';
 import { streamGroq } from '../_shared/groq.ts';
 import { forModel, TUTOR_MODELS } from '../_shared/gemini-models.ts';
+import { tutorProviderOrder } from './provider-order.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -284,6 +285,7 @@ Deno.serve(async (req) => {
       async start(ctrl) {
         const send = (o: unknown) => ctrl.enqueue(enc.encode(`data: ${JSON.stringify(o)}\n\n`));
         let sentAny = false;
+        let anyTextEmitted = false;
         const errs: string[] = [];
 
         try {
@@ -381,7 +383,7 @@ Deno.serve(async (req) => {
                   contents: [...payload.contents,
                     { role: 'model', parts: [{ text: full }] },
                     { role: 'user', parts: [{ text: 'Continue exactly where you stopped. Do not repeat anything or add a preamble.' }] }],
-                }, chunk => { full += chunk; send({ text: redactSecrets(chunk) }); });
+                }, chunk => { anyTextEmitted = true; full += chunk; send({ text: redactSecrets(chunk) }); });
                 finish = more;
               }
 
