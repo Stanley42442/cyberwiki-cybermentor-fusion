@@ -4,6 +4,7 @@ import {
   buildTeachingContinuityContext,
   hasReusableLessonPlan,
   isLikelyTruncatedResponse,
+  isTruncatedByFinishReason,
   continueLesson,
   createLessonFlow,
   finalizeModelHistory,
@@ -368,5 +369,24 @@ describe('finalizeModelHistory', () => {
     expect(finalizeModelHistory([], { laterTeachingPart: false })).toHaveLength(1);
     const h = [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }];
     expect(finalizeModelHistory(h, { laterTeachingPart: false })).toBe(h);
+  });
+});
+
+describe('provider finish reason truncation', () => {
+  it.each(['Type A', 'Plan A', 'what it is', 'to be', 'as', 'A complete explanation:'])(
+    'accepts a complete response ending in "%s" when the provider says STOP',
+    (ending) => {
+      expect(isTruncatedByFinishReason('STOP', `This is a complete explanation ending in ${ending}`)).toBe(false);
+    },
+  );
+
+  it('treats MAX_TOKENS and length as truncated', () => {
+    expect(isTruncatedByFinishReason('MAX_TOKENS', 'A seemingly complete paragraph.')).toBe(true);
+    expect(isTruncatedByFinishReason('length', 'A seemingly complete paragraph.')).toBe(true);
+  });
+
+  it('uses the old conservative heuristic only when no finish reason arrived', () => {
+    expect(isTruncatedByFinishReason(null, 'The explanation is still waiting for')).toBe(true);
+    expect(isTruncatedByFinishReason(undefined, 'The explanation is complete.')).toBe(false);
   });
 });
