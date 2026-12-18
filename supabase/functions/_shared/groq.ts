@@ -1,14 +1,71 @@
-// Primary tutor provider. Keep prompts bounded for Groq's per-model rate limits.
+// Groq is the fallback tutor provider. Keep its prompt within the account's
+// organization-level token budget while reserving lesson-critical context.
 export interface Turn { role: string; parts: { text: string }[] }
+export interface GroqPriorityBlock { kind: "lesson_state" | "course_material" | "memory"; text: string }
+export interface GroqSystemMetrics { coreChars: number; priorityChars: number; suffixChars: number; droppedChars: number }
+const MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
+const HISTORY = 3_000;
+export const GROQ_SYSTEM_BUDGET_DEFAULT = 10_000;
+const PRIORITY_CAPS: Record<GroqPriorityBlock["kind"], number> = {
+  lesson_state: 3_500, course_material: 1_200, memory: 600,
+};
 
-const MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b']; // separate limits
-const SYSTEM_HEAD = 8_000, SYSTEM_TAIL = 2_000, HISTORY = 3_000; // characters
+function trimOldestTranscript(text: string, cap: number): string {
+  if (text.length <= cap) return text;
+  const marker = "ACTUAL CONTENT ALREADY TAUGHT IN THIS BLOCK";
+  const at = text.indexOf(marker);
+  if (at < 0) return text.slice(0, cap);
+  const head = text.slice(0, at);
+  const transcript = text.slice(at);
+  const keep = Math.max(0, cap - head.length);
+  return head + (keep > 0 ? marker + "\n[earlier teaching omitted]\n" + transcript.slice(-Math.max(0, keep - marker.length - 30)) : "");
+}
 
-export function groqMessages(system: string, contents: Turn[]) {
-  // The head holds the tutor rules; the tail holds the question lookup and student preferences.
-  const sys = system.length > SYSTEM_HEAD + SYSTEM_TAIL
-    ? `${system.slice(0, SYSTEM_HEAD)}\n\n[...]\n\n${system.slice(-SYSTEM_TAIL)}`
-    : system;
+function capPriority(block: GroqPriorityBlock): string {
+  const cap = PRIORITY_CAPS[block.kind];
+  return block.kind === "lesson_state" ? trimOldestTranscript(block.text, cap) : block.text.slice(0, cap);
+}
+
+export function buildGroqSystem(
+  core: string,
+  priority: GroqPriorityBlock[] = [],
+  suffix = "",
+  budget = GROQ_SYSTEM_BUDGET_DEFAULT,
+): { system: string; metrics: GroqSystemMetrics } {
+  const safeBudget = Math.max(5_000, Math.floor(budget));
+  const capped = priority.map(block => ({ ...block, text: capPriority(block) }));
+  const safeSuffix = suffix.slice(-800);
+  // Reserve priority and suffix before allocating the remaining budget to core rules.
+  const priorityText = capped.map(block => block.text);
+  const priorityChars = priorityText.reduce((n, value) => n + value.length, 0);
+  const suffixChars = safeSuffix.length;
+  const coreBudget = Math.max(3_500, safeBudget - priorityChars - suffixChars);
+  const coreText = core.length <= coreBudget
+    ? core
+    : core.slice(0, Math.floor(coreBudget * 0.7)) + "\n[...]\n" + core.slice(-(coreBudget - Math.floor(coreBudget * 0.7) - 7));
+  const system = [coreText, ...priorityText, safeSuffix].filter(Boolean).join("\n\n");
+  return {
+    system,
+    metrics: {
+      coreChars: coreText.length,
+      priorityChars,
+      suffixChars,
+      droppedChars: Math.max(0, core.length - coreText.length),
+    },
+  };
+}
+
+export function groqMessages(
+  system: string,
+  contents: Turn[],
+  priority: GroqPriorityBlock[] = [],
+  suffix = "",
+  budget = GROQ_SYSTEM_BUDGET_DEFAULT,
+) {
+  const built = priority.length || suffix
+    ? buildGroqSystem(system, priority, suffix, budget)
+    : { system: system.length > 10_000 ? system.slice(0, 6_993) + "\n[...]\n" + system.slice(-2_000) : system,
+        metrics: { coreChars: Math.min(system.length, 9_000), priorityChars: 0, suffixChars: 0, droppedChars: Math.max(0, system.length - 9_000) } };
   const history: { role: string; content: string }[] = [];
   let left = HISTORY;
   for (let i = contents.length - 1; i >= 0 && left > 0; i--) {
@@ -16,82 +73,86 @@ export function groqMessages(system: string, contents: Turn[]) {
     left -= content.length;
     history.unshift({ role: contents[i].role === 'model' ? 'assistant' : 'user', content });
   }
-  return [{ role: 'system', content: sys }, ...history];
+  return { messages: [{ role: "system", content: built.system }, ...history], metrics: built.metrics };
 }
 
 /** Streams a reply through onText. Throws if neither model produced anything. */
-export async function streamGroq(key: string, system: string, contents: Turn[], onText: (t: string) => void, jsonMode = false): Promise<{ model: string; finishReason: string | null }> {
+export async function streamGroq(
+  key: string, system: string, contents: Turn[], onText: (t: string) => void,
+  jsonMode = false, priority: GroqPriorityBlock[] = [], suffix = "",
+): Promise<{ model: string; finishReason: string | null; systemMetrics: GroqSystemMetrics }> {
   const errs: string[] = [];
+  const configuredBudget = Number(Deno.env.get("GROQ_SYSTEM_BUDGET") ?? GROQ_SYSTEM_BUDGET_DEFAULT);
+  const built = groqMessages(system, contents, priority, suffix, configuredBudget);
+  console.log(`[tutor-v2] groq system core=${built.metrics.coreChars} priority=${built.metrics.priorityChars} suffix=${built.metrics.suffixChars} dropped=${built.metrics.droppedChars}`);
+  if (built.metrics.droppedChars > 0) {
+    priority.forEach((block, index) => {
+      if (block.text.length > PRIORITY_CAPS[block.kind]) console.warn(`[tutor-v2] groq priority block index=${index} kind=${block.kind} trimmed`);
+    });
+  }
   for (const model of MODELS) {
-    let sent = false;
-    let emittedAny = false;
+    let sent = false, emittedAny = false;
     let finishReason: string | null = null;
-    let conversation = groqMessages(system, contents);
+    let conversation = built.messages;
     try {
       for (let continuation = 0; continuation <= 2; continuation++) {
-      finishReason = null;
-      const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-        body: JSON.stringify({
-          model, messages: conversation, stream: true,
-          max_completion_tokens: 4096, temperature: 0.4, reasoning_effort: 'low', include_reasoning: false,
-          ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
-        }),
-        signal: AbortSignal.timeout(30_000),
-      });
-      if (!r.ok) {
-        errs.push(`${model} HTTP ${r.status}`);
-        if (emittedAny) throw new Error(`${model} continuation failed after partial output (HTTP ${r.status})`);
-        break;
-      }
-      const reader = r.body!.getReader();
-      const dec = new TextDecoder();
-      let buf = '';
-      let responseText = '';
-      const processLine = (line: string) => {
-        if (!line.startsWith('data:')) return;
-        const data = line.slice(5).trimStart();
-        if (!data || data === '[DONE]') return;
-        try {
-          const event = JSON.parse(data);
-          const choice = event.choices?.[0];
-          finishReason = choice?.finish_reason ?? finishReason;
-          const text = choice?.delta?.content ?? '';
-          if (text) { sent = true; emittedAny = true; responseText += text; onText(text); }
-        } catch { /* Ignore malformed provider events. */ }
-      };
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        const lines = buf.split('\n');
-        buf = lines.pop() ?? '';
-        for (const line of lines) processLine(line.endsWith('\r') ? line.slice(0, -1) : line);
-      }
-      buf += dec.decode();
-      if (buf) processLine(buf.endsWith('\r') ? buf.slice(0, -1) : buf);
-      if (!sent) {
-        if (emittedAny) throw new Error(`${model} continuation returned no content`);
-        errs.push(`${model} empty`);
-        break;
-      }
-      if (!finishReason) throw new Error(`${model} stream ended without a finish reason`);
-      if (finishReason !== 'length') return { model, finishReason };
-      if (jsonMode) throw new Error(`${model} JSON output reached the token limit; partial JSON cannot be safely continued`);
-      if (continuation === 2) throw new Error(`${model} reached the output limit after two continuations`);
-      conversation = [
-        ...conversation,
-        { role: 'assistant', content: responseText },
-        { role: 'user', content: 'Continue exactly where you stopped. Do not repeat anything or add a preamble.' },
-      ];
-      sent = false;
-      responseText = '';
+        finishReason = null;
+        const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+          body: JSON.stringify({
+            model, messages: conversation, stream: true,
+            max_completion_tokens: 4096, temperature: 0.4, reasoning_effort: 'low', include_reasoning: false,
+            ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+          }),
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (!r.ok) {
+          errs.push(`${model} HTTP ${r.status}`);
+          if (r.status === 429) throw new Error("GROQ_RATE_LIMITED");
+          if (emittedAny) throw new Error(`${model} continuation failed after partial output (HTTP ${r.status})`);
+          break;
+        }
+        const reader = r.body!.getReader();
+        const dec = new TextDecoder();
+        let buf = '', responseText = '';
+        const processLine = (line: string) => {
+          if (!line.startsWith('data:')) return;
+          const data = line.slice(5).trimStart();
+          if (!data || data === '[DONE]') return;
+          try {
+            const event = JSON.parse(data), choice = event.choices?.[0];
+            finishReason = choice?.finish_reason ?? finishReason;
+            const text = choice?.delta?.content ?? '';
+            if (text) { sent = true; emittedAny = true; responseText += text; onText(text); }
+          } catch { /* Ignore malformed provider events. */ }
+        };
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const lines = buf.split('\n'); buf = lines.pop() ?? '';
+          for (const line of lines) processLine(line.endsWith('\r') ? line.slice(0, -1) : line);
+        }
+        buf += dec.decode();
+        if (buf) processLine(buf.endsWith('\r') ? buf.slice(0, -1) : buf);
+        if (!sent) {
+          if (emittedAny) throw new Error(`${model} continuation returned no content`);
+          errs.push(`${model} empty`); break;
+        }
+        if (!finishReason) throw new Error(`${model} stream ended without a finish reason`);
+        if (finishReason !== 'length') return { model, finishReason, systemMetrics: built.metrics };
+        if (jsonMode) throw new Error(`${model} JSON output reached the token limit; partial JSON cannot be safely continued`);
+        if (continuation === 2) throw new Error(`${model} reached the output limit after two continuations`);
+        conversation = [...conversation, { role: 'assistant', content: responseText },
+          { role: 'user', content: 'Continue exactly where you stopped. Do not repeat anything or add a preamble.' }];
+        sent = false; responseText = '';
       }
       if (emittedAny) throw new Error(`${model} continuation did not complete`);
       errs.push(`${model} empty`);
     } catch (e) {
-      if (emittedAny) throw e; // never mix two models' text after any visible output
+      if ((e as Error).message === "GROQ_RATE_LIMITED") throw e;
+      if (emittedAny) throw e;
       errs.push(`${model} ${(e as Error).message}`);
     }
   }
