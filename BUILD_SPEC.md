@@ -318,7 +318,7 @@ Design (implement exactly this):
 
 ### Task D3: check line separators elsewhere
 
-Grep the repo (src and supabase/functions) for the same double-escape mistake in regex literals and string joins (`'\\n'` used where a newline is meant, `[\\r\\n]`, `/\\s/`). Fix real instances, report each file and line, and add no behaviour change otherwise. Note: source `.join('\\n')` is the JavaScript newline escape; `.join('\\\\n')` would emit literal backslash-plus-n. The source was checked and one additional double-escaped join was fixed at `src/lib/lessonFlow.ts:138`.
+Grep the repo (src and supabase/functions) for the same double-escape mistake in regex literals and string joins (`'\\n'` used where a newline is meant, `[\\r\\n]`, `/\\s/`). Fix real instances, report each file and line, and add no behaviour change otherwise. Note: source `.join('\n')` is the JavaScript newline escape; `.join('\n')` would emit literal backslash-plus-n. The source was checked and one additional double-escaped join was fixed at `src/lib/lessonFlow.ts:138`.
 
 ### Task D4: close the SSE item in the handoff
 
@@ -454,7 +454,7 @@ D0, D2, CI trigger fix (5), D5, D1, truncation (7), then the type-check ratchet 
 - **D1 — rate limit protection:** a Groq HTTP 429 trips a module-level five-minute cooldown. Groq is skipped during the cooldown, with one trip log and one reset log.
 - **D5 — diagnostics:** Gemini failure logs now include request kind, model, key suffix, HTTP/network status, and sanitized 400/404 detail (maximum 160 characters). Empty-stream diagnostics include finish reason, prompt block reason, and thought-part count only. The client sends `v2.kind`; callouts are identified separately. No prompt text is logged and no speculative provider fix was made.
 - **D2 — sanitizer:** replaced the malformed regex behavior with a shared newline sanitizer and a regression test proving letters in “rate limit error” are preserved.
-- **D3 — line separators:** the AI/lesson-flow prompt source scan found and fixed one additional double-escaped join: `src/lib/lessonFlow.ts:138`, now `.join('\\n')`. The checked tutor endpoint, shared guard, Gemini proxy, lesson prompt builders and SSE parser use normal newline escapes; no other malformed occurrence was found in those inspected paths.
+- **D3 — line separators:** the AI/lesson-flow prompt source scan found and fixed one additional double-escaped join: `src/lib/lessonFlow.ts:138`, now `.join('\n')`. The checked tutor endpoint, shared guard, Gemini proxy, lesson prompt builders and SSE parser use normal newline escapes; no other malformed occurrence was found in those inspected paths.
 - **D4 — SSE:** marked resolved. The browser flushes the decoder and processes the final residual SSE buffer; the existing no-trailing-newline test covers it, and both Edge relay readers flush/process their residual buffers. No code change was needed.
 - **Truncation:** the server now emits the provider finish reason in the final SSE event. The client trusts `STOP`/`stop` and rejects `MAX_TOKENS`/`length`; the old heuristic is used only when no finish reason arrives. Added regression tests for valid endings such as “Type A”, “what it is”, “to be”, and colon-ended text.
 - **CI/type-check:** the AI V2 safety workflow now runs on `development` pushes and PRs. The client workflow stores full TypeScript diagnostics as an artifact and uses an exact diagnostic baseline: existing errors are tolerated, new errors in the protected AI V2 files fail CI.
