@@ -353,7 +353,6 @@ Deno.serve(async (req) => {
                 } catch (e) { console.warn('[tutor-v2] Groq callouts failed:', redactSecrets((e as Error).message).slice(0, 180)); }
               }
               send({ finish: result.finishReason });
-              send({ finish: result.finishReason });
               send({ usage: { today: rl.today, limit: rl.limit } });
               ctrl.close();
               return;
@@ -508,6 +507,7 @@ Deno.serve(async (req) => {
                     chunk => send({ callout: redactSecrets(chunk) }));
                 } catch (e) { console.warn('[tutor-v2] Groq fallback callouts failed:', redactSecrets((e as Error).message).slice(0, 180)); }
               }
+              send({ finish: result.finishReason });
               send({ usage: { today: rl.today, limit: rl.limit } });
               ctrl.close();
               return;
