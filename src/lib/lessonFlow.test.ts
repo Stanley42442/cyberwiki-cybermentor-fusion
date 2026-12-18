@@ -32,6 +32,8 @@ describe('lesson flow', () => {
     expect(context).toContain(earlier);
     expect(context).toContain('do not restart with a new overview');
     expect(context).toContain('spend the response on the new assigned ideas only');
+    expect(context).toContain('\nCONTINUITY RULES:');
+    expect(context).not.toContain('\\nCONTINUITY RULES:');
     expect(context).toContain('Pascaline');
     expect(context).toContain('addition and subtraction');
     expect(context).toContain('Do NOT claim it performed multiplication');
