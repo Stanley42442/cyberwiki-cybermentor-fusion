@@ -4,8 +4,9 @@
 //   - same SSE events ({ text } | { usage } | { error })
 //
 // Provider order:
-//   - Groq is primary (bounded prompt and output, with explicit continuation checks).
-//   - Gemini 3.1 Flash Lite and Gemini 3.5 Flash Lite are fallbacks.
+//   - Gemini 3.1 Flash Lite and Gemini 3.5 Flash Lite are primary by default.
+//   - Groq is the fallback (bounded prompt and output, with explicit continuation checks).
+//   - Set TUTOR_PRIMARY=groq to explicitly reverse the order.
 //
 // The system prompt already carries pre-built lesson cards (client side), so the
 // endpoint does not perform per-message document reading. If every provider fails
@@ -19,6 +20,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { blockedInput, looksLikeQuestion, redactSecrets, styleInstruction } from '../_shared/guard.ts';
 import { streamGroq } from '../_shared/groq.ts';
 import { forModel, TUTOR_MODELS } from '../_shared/gemini-models.ts';
+import { tutorProviderOrder } from './provider-order.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -229,6 +231,7 @@ Deno.serve(async (req) => {
 
     const keys = geminiKeys();
     const groqKey = Deno.env.get('GROQ_API_KEY');
+    const primary = tutorProviderOrder(Deno.env.get('TUTOR_PRIMARY'))[0];
     if (!keys.length && !groqKey) return errRes('No AI provider keys configured', 500);
     const dbMs = Date.now() - t0;
 
@@ -239,7 +242,7 @@ Deno.serve(async (req) => {
     // ── JSON mode: validate first, charge only if the student gets usable JSON ──
     if (body.json) {
       const errs: string[] = [];
-      if (groqKey) {
+      if (groqKey && primary === 'groq') {
         try {
           let jsonText = '';
           const result = await streamGroq(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true);
@@ -274,6 +277,16 @@ Deno.serve(async (req) => {
             { headers: { ...cors, 'Content-Type': 'application/json' } });
         } catch (e) { errs.push((e as Error).message); }
       }
+      if (groqKey && primary === 'gemini') {
+        try {
+          let jsonText = '';
+          const result = await streamGroq(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true);
+          JSON.parse(jsonText);
+          console.log(`[tutor-v2] json served by Groq fallback ${result.model} finish=${result.finishReason ?? 'unknown'}`);
+          return new Response(JSON.stringify({ text: jsonText, usage: { today: rl.today, limit: rl.limit } }),
+            { headers: { ...cors, 'Content-Type': 'application/json' } });
+        } catch (e) { errs.push(`groq fallback: ${(e as Error).message}`); }
+      }
       console.warn(`[tutor-v2] json mode failed: ${errs.join(' | ').slice(0, 900)}`);
       await refund();
       return errRes('Could not generate a valid response. You have not been charged for this attempt.', 502);
@@ -284,14 +297,16 @@ Deno.serve(async (req) => {
       async start(ctrl) {
         const send = (o: unknown) => ctrl.enqueue(enc.encode(`data: ${JSON.stringify(o)}\n\n`));
         let sentAny = false;
+        let anyTextEmitted = false;
         const errs: string[] = [];
 
         try {
-          if (groqKey) {
+          if (groqKey && primary === 'groq') {
             try {
               let groqFull = '';
               const result = await streamGroq(groqKey, system, body.contents, chunk => {
                 if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
+                anyTextEmitted = true;
                 groqFull += chunk;
                 send({ text: redactSecrets(chunk) });
               });
@@ -308,7 +323,12 @@ Deno.serve(async (req) => {
               return;
             } catch (e) {
               errs.push(`groq: ${redactSecrets((e as Error).message).slice(0, 220)}`);
-              if (sentAny) { send({ reset: true }); sentAny = false; }
+              if (sentAny) {
+                await refund();
+                send({ error: `stream interrupted: ${(e as Error).message}` });
+                ctrl.close();
+                return;
+              }
             }
           } else console.warn('[tutor-v2] GROQ_API_KEY not set; using Gemini fallback');
           const failures: Record<string, number> = {};
@@ -381,7 +401,7 @@ Deno.serve(async (req) => {
                   contents: [...payload.contents,
                     { role: 'model', parts: [{ text: full }] },
                     { role: 'user', parts: [{ text: 'Continue exactly where you stopped. Do not repeat anything or add a preamble.' }] }],
-                }, chunk => { full += chunk; send({ text: redactSecrets(chunk) }); });
+                }, chunk => { anyTextEmitted = true; full += chunk; send({ text: redactSecrets(chunk) }); });
                 finish = more;
               }
 
@@ -415,6 +435,38 @@ Deno.serve(async (req) => {
               fail();
               if (sentAny) {
                 // Mid-stream failure: do not mix two models' text; let the client fall back and reset.
+                await refund();
+                send({ error: `stream interrupted: ${(e as Error).message}` });
+                ctrl.close();
+                return;
+              }
+            }
+          }
+          // Gemini is the default. Fall back to Groq only if Gemini failed before
+          // emitting visible text; never combine provider output.
+          if (groqKey && primary === 'gemini' && !anyTextEmitted) {
+            try {
+              let groqFull = '';
+              const result = await streamGroq(groqKey, system, body.contents, chunk => {
+                if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
+                anyTextEmitted = true;
+                groqFull += chunk;
+                send({ text: redactSecrets(chunk) });
+              });
+              console.log(`[tutor-v2] served by Groq fallback ${result.model} finish=${result.finishReason ?? 'unknown'} total=${Date.now() - t0}ms`);
+              if (body.followup?.system) {
+                try {
+                  await streamGroq(groqKey, body.followup.system.replace('{{TEACHING}}', groqFull.slice(0, 6000)),
+                    [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
+                    chunk => send({ callout: redactSecrets(chunk) }));
+                } catch (e) { console.warn('[tutor-v2] Groq fallback callouts failed:', redactSecrets((e as Error).message).slice(0, 180)); }
+              }
+              send({ usage: { today: rl.today, limit: rl.limit } });
+              ctrl.close();
+              return;
+            } catch (e) {
+              errs.push(`groq fallback: ${redactSecrets((e as Error).message).slice(0, 220)}`);
+              if (anyTextEmitted) {
                 await refund();
                 send({ error: `stream interrupted: ${(e as Error).message}` });
                 ctrl.close();
