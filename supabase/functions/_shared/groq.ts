@@ -14,8 +14,12 @@ const PRIORITY_CAPS: Record<GroqPriorityBlock["kind"], number> = {
 
 function trimOldestTranscript(text: string, cap: number): string {
   if (text.length <= cap) return text;
-  const marker = "ACTUAL CONTENT ALREADY TAUGHT IN THIS BLOCK";
-  const at = text.indexOf(marker);
+  const markers = [
+    "ACTUAL CONTENT ALREADY TAUGHT IN THIS BLOCK",
+    "Taught material from this block (authoritative scope):",
+  ];
+  const marker = markers.find((candidate) => text.includes(candidate));
+  const at = marker ? text.indexOf(marker) : -1;
   if (at < 0) return text.slice(0, cap);
   const head = text.slice(0, at);
   const transcript = text.slice(at + marker.length);
