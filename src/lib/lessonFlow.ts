@@ -422,7 +422,16 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
   };
 }
 
-/** Conservative guard for responses that visibly stop mid-clause or mid-structure. */
+/** Prefer authoritative provider finish reasons; use prose heuristics only for legacy/no-reason streams. */
+export function isTruncatedByFinishReason(finishReason: string | null | undefined, raw: string): boolean {
+  if (finishReason) {
+    const finish = finishReason.toUpperCase();
+    return finish === 'MAX_TOKENS' || finish === 'LENGTH';
+  }
+  return isLikelyTruncatedResponse(raw);
+}
+
+/** Conservative fallback guard for responses without a provider finish reason. */
 export function isLikelyTruncatedResponse(raw: string): boolean {
   const text = stripUnderstandingPrompt(raw).replace(/\[RESPONSE_START\]/g, '').trim();
   if (!text) return true;
