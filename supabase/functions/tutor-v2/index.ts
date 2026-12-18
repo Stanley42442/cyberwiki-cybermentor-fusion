@@ -535,6 +535,7 @@ Deno.serve(async (req) => {
                 return 'done';
               }
             }
+            }
             return 'failed_before_text';
           });
           if (geminiOutcome === 'done') return;
@@ -562,7 +563,7 @@ Deno.serve(async (req) => {
               if (body.followup?.system) {
                 try {
                   console.log(`[tutor-v2] request kind=callouts parent_kind=${requestKind}`);
-                  await serveWithGroq(groqKey, body.followup.system.replace('{{TEACHING}}', groqFull.slice(0, 6000)),
+                  await runGroqProvider(groqKey, body.followup.system.replace('{{TEACHING}}', groqFull.slice(0, 6000)),
                     [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
                     chunk => send({ callout: redactSecrets(chunk) }));
                 } catch (e) { console.warn('[tutor-v2] Groq fallback callouts failed:', redactSecrets((e as Error).message).slice(0, 180)); }
