@@ -123,7 +123,7 @@ Deno.test("Gemini prompt composition preserves the legacy prompt when priority i
   );
   if (
     composed !==
-      "core rules and lesson card material\\n\\nlesson state\\n\\nstudent style"
+      "core rules and lesson card material\n\nlesson state\n\nstudent style"
   ) {
     throw new Error("Gemini priority prompt order changed");
   }
