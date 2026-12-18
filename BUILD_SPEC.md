@@ -419,3 +419,28 @@ Symptom: "Something went wrong" on the second part of a subtopic. Logs: `POST 40
 Cause: commit `534d09f` removed earlier assistant turns from the model history for later teaching parts, and hidden controls (`[LESSON_CONTINUE]`, "Ready for …") are never sent, so on Continue the history was empty. The old neutral-turn guard only covered the first part (`isTeachingBlock`).
 Fix (already pushed): `finalizeModelHistory()` in `src/lib/lessonFlow.ts`, used in `CourseTutorPage.tsx`. Later teaching parts always end on a neutral user turn ("Continue the lesson with part N of …"), which also stops the model answering an old student question by mistake; the first part keeps its neutral turn; any other empty history gets one too. Four tests added in `lessonFlow.test.ts` (29 pass).
 ChatGPT: `git pull` this branch before starting Section 8b so nothing overwrites it; do not revert it; add a client test for the request body if you touch that code path again. Lesson learned for the report: a green CI does not cover a live Continue; the pure helper now does.
+
+## 10. Claude review of `development` @ 37287db (Claude, 2026-12-18) — FIXES BEFORE MORE MANUAL TESTING
+
+Verified against source, not the GPT report. D6 `finalizeModelHistory` is intact (4 tests). Vitest: 46/46 pass locally. `tsc -p tsconfig.app.json`: 28 errors (Header, TutorPage, CourseTutorPage x6, placeholder-data, session-state, Index, SubscribePage, contributions-context); CI hides them with `continue-on-error`.
+
+### Confirmed gaps (section 8b was never built on this branch)
+1. **D0 missing.** `tutor-v2/index.ts` is still Groq-first (header lines 7-8, `if (groqKey)` block before the Gemini loop, same in JSON mode). The live function is Gemini-first (stopgap v6 deployed by Claude), so repo and production differ and the next deploy from the repo would flip the order. Implement D0 exactly as written in 8b (`serveWithGemini`/`serveWithGroq`, `TUTOR_PRIMARY`, tests).
+2. **D1 missing.** `_shared/groq.ts` still clips `SYSTEM_HEAD=8000` / `SYSTEM_TAIL=2000` from the middle. Lesson state is in the dropped middle. Implement the `priority` field and caps per 8b, plus the 429 cooldown.
+3. **D5 missing.** No per-attempt Gemini failure log with status/detail, no `kind=` on log lines, no `v2.kind` from the client. (Live stopgap has some logging; the repo does not.)
+4. **D2 not fixed (confirmed defect).** `geminiErrorDetail` uses `/[\\r\\n]+/g` inside a regex literal. That class matches the characters `\`, `r`, `n`, not newlines, so error text is mangled ("error" becomes "e o"). Two places, lines ~119 and ~121 of `tutor-v2/index.ts`. Use `/[\r\n]+/g`. Add a test.
+5. **CI coverage.** `ai-v2-safety` workflow (lesson-card-policy tests, rate-limit migration test, `deno check build-lesson-cards`) runs only on `security/ai-v2-safe-regeneration-current` and PRs to `feat/ai-v2`. Add `development` to its push triggers (and PRs to `development`).
+6. **Type-check is non-blocking.** Keep non-blocking for now, but store the output as an artifact and fail only on NEW errors in `lessonFlow.ts`, `sse.ts`, `CourseTutorPage.tsx` (6 existing errors there: review them, some may be real).
+
+### Potential bug
+7. `isLikelyTruncatedResponse` (`lessonFlow.ts` ~429) matches a trailing word case-insensitively, so valid replies ending in "Type A", "Plan A", "...what it is", "...to be", "...as", or ending with ":" are flagged truncated and retried or rejected. Use the finish reason from the server instead (add `finish` to the final SSE event: `STOP`/`stop` = complete, `MAX_TOKENS`/`length` = truncated) and keep the heuristic only when no finish reason arrived. Add tests for those endings.
+
+### Not verified (needs manual or deploy-side check)
+- Pending-action persistence across logout and devices: code stores `pendingAction` in the flow state and restores it (`restoreLessonFlow`), but whether the flow state is saved server-side (not just localStorage) is not proven. Test A and C in the manual checklist.
+- Groq continuation keeps the full prompt? No: continuation reuses the clipped `conversation`, so it inherits the clipping until D1.
+
+### Order of work
+D0, D2, CI trigger fix (5), D5, D1, truncation (7), then the type-check ratchet (6). One push each. Do not touch `feat/lecturer-tier`, `main`, or the D6 code. Claude deploys and reads logs.
+
+### Questions
+(none yet)
