@@ -103,3 +103,21 @@ Deno.test("legacy short Groq prompt remains unchanged without priority blocks", 
   const built = groqMessages(legacy, [{ role: "user", parts: [{ text: "hello" }] }]);
   assertEquals(built.messages[0].content, legacy);
 });
+
+Deno.test("priority caps preserve lesson header and ideas while bounding course and memory", () => {
+  const lesson = "LESSON STATE HEADER\nPart 2 of 3\nAssigned ideas: carry mechanism, gear ratios\nACTUAL CONTENT ALREADY TAUGHT IN THIS BLOCK\n" + "oldest ".repeat(900);
+  const course = "COURSE-MATERIAL-" + "C".repeat(3000);
+  const memory = "MEMORY-" + "M".repeat(2000);
+  const built = buildGroqSystem("CORE-" + "R".repeat(30_000), [
+    { kind: "lesson_state", text: lesson },
+    { kind: "course_material", text: course },
+    { kind: "memory", text: memory },
+  ], "S".repeat(1200));
+  assert(built.system.includes("Part 2 of 3"));
+  assert(built.system.includes("carry mechanism") && built.system.includes("gear ratios"));
+  assert(built.system.includes("COURSE-MATERIAL-"));
+  assert(built.system.includes("MEMORY-"));
+  assert(built.metrics.priorityChars <= 5_300);
+  assert(built.metrics.suffixChars <= 800);
+  assert(built.metrics.droppedChars > 0);
+});
