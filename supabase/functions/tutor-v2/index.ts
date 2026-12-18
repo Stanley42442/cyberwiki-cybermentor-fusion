@@ -5,8 +5,8 @@
 //
 // Provider order:
 //   - Gemini 3.1 Flash Lite and Gemini 3.5 Flash Lite are primary by default.
-//   - Groq is the fallback (bounded prompt and output, with explicit continuation checks).
-//   - Set TUTOR_PRIMARY=groq to explicitly reverse the order.
+//   - NVIDIA NIM is the middle fallback, followed by Groq.
+//   - TUTOR_PRIMARY may select gemini, nim, or groq as the first provider.
 //
 // The system prompt already carries pre-built lesson cards (client side), so the
 // endpoint does not perform per-message document reading. If every provider fails
@@ -19,8 +19,9 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { blockedInput, looksLikeQuestion, redactSecrets, styleInstruction } from '../_shared/guard.ts';
 import { streamGroq } from '../_shared/groq.ts';
+import { streamNim } from '../_shared/nim.ts';
 import { forModel, TUTOR_MODELS } from '../_shared/gemini-models.ts';
-import { composeGeminiSystem, sanitizeGeminiErrorText, serveWithGemini, serveWithGroq, shouldTryGroqFallback, tutorProviderOrder } from './provider-order.ts';
+import { composeGeminiSystem, sanitizeGeminiErrorText, serveWithGemini, serveWithGroq, shouldTryGroqFallback, shouldTryNimFallback, tutorProviderOrder } from './provider-order.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -132,6 +133,26 @@ async function runGroqProvider(
 
 function geminiKeys(): string[] {
   return (Deno.env.get('GEMINI_API_KEYS') ?? '').split(',').map(k => k.trim()).filter(Boolean);
+}
+
+function nimKeys(): string[] {
+  return (Deno.env.get('NVIDIA_API_KEYS') ?? '').split(',').map(k => k.trim()).filter(Boolean).slice(0, 2);
+}
+
+async function runNimProvider(
+  keys: string[], system: string, contents: { role: string; parts: { text: string }[] }[],
+  onText: (text: string) => void, jsonMode = false,
+  priority: { kind: 'lesson_state' | 'course_material' | 'memory'; text: string }[] = [],
+  suffix = '', kind = 'teach',
+) {
+  return await streamNim(keys, system, contents, onText, jsonMode, priority, suffix, kind);
+}
+
+function logNimFailure(kind: string, error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  // streamNim logs every individual model/key attempt with kind, model and status.
+  void kind;
+  return redactSecrets(message).slice(0, 220);
 }
 
 function geminiErrorDetail(raw: string): string {
@@ -257,8 +278,10 @@ Deno.serve(async (req) => {
 
     const keys = geminiKeys();
     const groqKey = Deno.env.get('GROQ_API_KEY');
-    const primary = tutorProviderOrder(Deno.env.get('TUTOR_PRIMARY'))[0];
-    if (!keys.length && !groqKey) return errRes('No AI provider keys configured', 500);
+    const nimApiKeys = nimKeys();
+    const providerOrder = tutorProviderOrder(Deno.env.get('TUTOR_PRIMARY'));
+    const primary = providerOrder[0];
+    if (!keys.length && !groqKey && !nimApiKeys.length) return errRes('No AI provider keys configured', 500);
     const dbMs = Date.now() - t0;
 
     const rl = await reserveCall(user.id, resolveLimit(profile?.tier ?? null, profile?.subscription_expires_at ?? null), sb);
@@ -268,6 +291,15 @@ Deno.serve(async (req) => {
     // ── JSON mode: validate first, charge only if the student gets usable JSON ──
     if (body.json) {
       const errs: string[] = [];
+      if (nimApiKeys.length && primary === 'nim') {
+        try {
+          let jsonText = '';
+          const result = await runNimProvider(nimApiKeys, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix, requestKind);
+          console.log(`[tutor-v2] json served by NIM ${result.model} finish=${result.finishReason}`);
+          return new Response(JSON.stringify({ text: jsonText, usage: { today: rl.today, limit: rl.limit } }),
+            { headers: { ...cors, 'Content-Type': 'application/json' } });
+        } catch (error) { errs.push(logNimFailure(requestKind, error)); }
+      }
       if (groqKey && primary === 'groq') {
         try {
           let jsonText = '';
@@ -314,7 +346,16 @@ Deno.serve(async (req) => {
             { headers: { ...cors, 'Content-Type': 'application/json' } });
         } catch (e) { errs.push((e as Error).message); }
       }
-      if (groqKey && primary === 'gemini') {
+            if (nimApiKeys.length && shouldTryNimFallback(primary, false)) {
+        try {
+          let jsonText = '';
+          const result = await runNimProvider(nimApiKeys, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix, requestKind);
+          console.log(`[tutor-v2] json served by NIM fallback ${result.model} finish=${result.finishReason}`);
+          return new Response(JSON.stringify({ text: jsonText, usage: { today: rl.today, limit: rl.limit } }),
+            { headers: { ...cors, 'Content-Type': 'application/json' } });
+        } catch (error) { errs.push(logNimFailure(requestKind, error)); }
+      }
+      if (groqKey && primary !== 'groq') {
         try {
           let jsonText = '';
           let groqResult: Awaited<ReturnType<typeof streamGroq>> | undefined;
@@ -383,6 +424,36 @@ Deno.serve(async (req) => {
               if (sentAny) {
                 await refund();
                 send({ error: `stream interrupted: ${(e as Error).message}` });
+                ctrl.close();
+                return;
+              }
+            }
+          } else if (nimApiKeys.length && primary === 'nim') {
+            try {
+              let nimFull = '';
+              const result = await runNimProvider(nimApiKeys, system, body.contents, chunk => {
+                if (!sentAny) { send({ text: '[RESPONSE_START]\\n' }); sentAny = true; }
+                anyTextEmitted = true;
+                nimFull += chunk;
+                send({ text: redactSecrets(chunk) });
+              }, false, priority, suffix, requestKind);
+              console.log(`[tutor-v2] served by NIM ${result.model} finish=${result.finishReason} total=${Date.now() - t0}ms`);
+              if (body.followup?.system) {
+                try {
+                  await runNimProvider(nimApiKeys, body.followup.system.replace('{{TEACHING}}', nimFull.slice(0, 6000)),
+                    [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
+                    chunk => send({ callout: redactSecrets(chunk) }));
+                } catch (error) { console.warn('[tutor-v2] NIM callouts failed:', redactSecrets((error as Error).message).slice(0, 180)); }
+              }
+              send({ finish: result.finishReason });
+              send({ usage: { today: rl.today, limit: rl.limit } });
+              ctrl.close();
+              return;
+            } catch (error) {
+              errs.push(logNimFailure(requestKind, error));
+              if (anyTextEmitted) {
+                await refund();
+                send({ error: 'NIM stream interrupted after visible output; retry the request.' });
                 ctrl.close();
                 return;
               }
@@ -514,8 +585,39 @@ Deno.serve(async (req) => {
             return 'failed_before_text';
           });
           if (geminiOutcome === 'done') return;
-          // Gemini is the default. Fall back to Groq only if Gemini failed before
-          // emitting visible text; never combine provider output.
+          // NIM is the middle fallback. Only a pre-output failure may continue.
+          if (nimApiKeys.length && shouldTryNimFallback(primary, anyTextEmitted)) {
+            try {
+              let nimFull = '';
+              const result = await runNimProvider(nimApiKeys, system, body.contents, chunk => {
+                if (!sentAny) { send({ text: '[RESPONSE_START]\\n' }); sentAny = true; }
+                anyTextEmitted = true;
+                nimFull += chunk;
+                send({ text: redactSecrets(chunk) });
+              }, false, priority, suffix, requestKind);
+              console.log(`[tutor-v2] served by NIM fallback ${result.model} finish=${result.finishReason} total=${Date.now() - t0}ms`);
+              if (body.followup?.system) {
+                try {
+                  await runNimProvider(nimApiKeys, body.followup.system.replace('{{TEACHING}}', nimFull.slice(0, 6000)),
+                    [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
+                    chunk => send({ callout: redactSecrets(chunk) }));
+                } catch (error) { console.warn('[tutor-v2] NIM fallback callouts failed:', redactSecrets((error as Error).message).slice(0, 180)); }
+              }
+              send({ finish: result.finishReason });
+              send({ usage: { today: rl.today, limit: rl.limit } });
+              ctrl.close();
+              return;
+            } catch (error) {
+              errs.push(logNimFailure(requestKind, error));
+              if (anyTextEmitted) {
+                await refund();
+                send({ error: 'NIM stream interrupted after visible output; retry the request.' });
+                ctrl.close();
+                return;
+              }
+            }
+          }
+          // Groq is last unless explicitly configured as primary.
           if (groqKey && shouldTryGroqFallback(primary, anyTextEmitted)) {
             try {
               let groqFull = '';

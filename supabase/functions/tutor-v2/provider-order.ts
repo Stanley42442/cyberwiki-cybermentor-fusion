@@ -1,16 +1,19 @@
 // Shared provider policy for tutor-v2. Provider callbacks return "failed_before_text"
 // only when they can safely yield to the next provider. A thrown error represents
 // a failure after output has started and must never trigger a provider switch.
-export type TutorProvider = "gemini" | "groq";
+export type TutorProvider = "gemini" | "nim" | "groq";
 export type ProviderOutcome = "done" | "failed_before_text";
 export type ProviderAttempt = () => Promise<ProviderOutcome>;
 
 export function tutorProviderOrder(
   configured?: string | null,
 ): TutorProvider[] {
-  return configured?.trim().toLowerCase() === "groq"
-    ? ["groq", "gemini"]
-    : ["gemini", "groq"];
+  const defaults: TutorProvider[] = ["gemini", "nim", "groq"];
+  const selected = configured?.trim().toLowerCase();
+  if (selected !== "gemini" && selected !== "nim" && selected !== "groq") {
+    return defaults;
+  }
+  return [selected, ...defaults.filter((provider) => provider !== selected)];
 }
 
 export async function serveWithGemini(
@@ -36,26 +39,30 @@ export async function serveWithGroq<T>(
   }
 }
 
-/** Run the configured primary, then its fallback only after a pre-output failure. */
+/** Run providers in configured order; only failed-before-text outcomes may continue. */
 export async function serveTutorProviders(
-  primary: TutorProvider,
+  configured: string | null | undefined,
   handlers: Record<TutorProvider, ProviderAttempt>,
 ): Promise<"done" | "failed"> {
-  const first = primary === "gemini"
-    ? await serveWithGemini(handlers.gemini)
-    : await serveWithGroq(handlers.groq);
-  if (first === "done") return "done";
-  const second = primary === "gemini"
-    ? await serveWithGroq(handlers.groq)
-    : await serveWithGemini(handlers.gemini);
-  return second === "done" ? "done" : "failed";
+  for (const provider of tutorProviderOrder(configured)) {
+    const outcome = await handlers[provider]();
+    if (outcome === "done") return "done";
+  }
+  return "failed";
+}
+
+export function shouldTryNimFallback(
+  primary: TutorProvider,
+  anyTextEmitted: boolean,
+): boolean {
+  return primary !== "nim" && !anyTextEmitted;
 }
 
 export function shouldTryGroqFallback(
   primary: TutorProvider,
   anyTextEmitted: boolean,
 ): boolean {
-  return primary === "gemini" && !anyTextEmitted;
+  return primary !== "groq" && !anyTextEmitted;
 }
 
 export function sanitizeGeminiErrorText(value: string): string {

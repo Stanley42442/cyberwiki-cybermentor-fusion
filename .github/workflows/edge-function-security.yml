@@ -17,14 +17,16 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - name: Format authorization policy
+      - name: Format authorization and tutor provider files
         run: deno fmt --check supabase/functions/_shared/contribution-access.ts supabase/functions/_shared/contribution-access.test.ts supabase/functions/tutor-v2/provider-order.ts supabase/functions/tutor-v2/provider-order.test.ts
-      - name: Lint authorization policy
-        run: deno lint supabase/functions/_shared/contribution-access.ts supabase/functions/_shared/contribution-access.test.ts supabase/functions/tutor-v2/provider-order.ts supabase/functions/tutor-v2/provider-order.test.ts
+      - name: Lint authorization and tutor provider files
+        run: deno lint supabase/functions/_shared/contribution-access.ts supabase/functions/_shared/contribution-access.test.ts supabase/functions/_shared/nim.ts supabase/functions/_shared/nim.test.ts supabase/functions/tutor-v2/provider-order.ts supabase/functions/tutor-v2/provider-order.test.ts
       - name: Test ownership and status rules
         run: deno test supabase/functions/_shared/contribution-access.test.ts
       - name: Test Groq streaming and continuation handling
         run: deno test supabase/functions/_shared/groq.test.ts
+      - name: Test NVIDIA NIM streaming, cooldown and JSON handling
+        run: deno test supabase/functions/_shared/nim.test.ts
       - name: Test tutor provider ordering and fallback safety
         run: deno test supabase/functions/tutor-v2/provider-order.test.ts
       - name: Type-check Edge Functions

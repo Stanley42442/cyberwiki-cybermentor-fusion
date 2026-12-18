@@ -551,3 +551,21 @@ Owner decision: provider order for tutor-v2 becomes **Gemini, then NVIDIA NIM (`
 - Logs: `served by NIM <model> finish=... total=...ms`, and one line per failed attempt `nim attempt failed kind=... model=... status=...` (no keys).
 - Tests: order with default and each `TUTOR_PRIMARY`; Gemini fail-before-text goes to NIM, NIM fail-before-text goes to Groq; any failure after text does NOT switch provider; NIM 429 cooldown; `length` continuation; JSON mode. These tests must exercise the code `index.ts` actually runs.
 - Needs deploy: tutor-v2 (Claude deploys). No secrets change needed if `NVIDIA_API_KEYS` is set on this project; Claude will check.
+
+
+### Report back — Task F (GPT, 2026-12-18)
+
+**Implemented in the second implementation commit:**
+- Added `supabase/functions/_shared/nim.ts` with NVIDIA NIM streaming for `openai/gpt-oss-120b` followed by `openai/gpt-oss-20b`, using at most the first two `NVIDIA_API_KEYS`.
+- NIM receives the Gemini-style system prompt and priority blocks. The configurable 24,000-character default budget trims only the middle of core instructions; it fails closed rather than truncating protected priority blocks.
+- Added `reasoning_effort: "low"`, forwards only `delta.content` (never reasoning fields), applies an 8-second first-token timeout and 30-second stream-silence timeout, continues `length` responses at most twice, validates JSON before success, and skips NIM for two minutes after HTTP 429.
+- Updated `provider-order.ts` and `tutor-v2/index.ts` for Gemini → NIM → Groq by default, with `TUTOR_PRIMARY=gemini|nim|groq` moving the selected provider first. JSON and streaming paths both include NIM; fallback is allowed only before visible output.
+- Added NIM adapter tests and provider-order tests. The Edge Function workflow formats the provider-policy files, lints and tests the NIM adapter and provider-order policy, and type-checks the tutor endpoint.
+
+**NVIDIA API reference:** the official endpoint schema confirms the chat-completions URL, SSE streaming, `max_tokens` (maximum 4096), and `reasoning_effort` values including `low`. The implementation uses those documented fields and does not send an undocumented reasoning-output option. <https://docs.api.nvidia.com/nim/reference/openai-gpt-oss-20b-infer>
+
+**Verification:** The first Task F CI run found an incorrect assertion in the NIM budget test: the prompt builder intentionally appends priority blocks and suffix after the core, so the test incorrectly expected the core tail to be the entire prompt's final text. The assertion now checks that the core tail is retained and the suffix remains last. The type-check also caught a control-flow narrowing issue in the testable provider-sequence helper. The helper now invokes the provider callbacks directly in the declared order; the endpoint continues to use the tested Gemini/Groq wrappers and NIM adapter. The Deno formatting correction is included. The corrected commit must pass all three GitHub Actions workflows before Task F is treated as verified.
+
+**CI follow-up:** A dedicated verification push follows the two requested implementation commits because the corrected Task F tree was created with a force-with-lease ref update, which did not trigger GitHub Actions. This follow-up contains no runtime or deployment change; it exists to run the corrected tree through CI.
+
+**Deployment / review gate:** no Edge Function deployment, live NVIDIA request, migration, or secret change was made. The connected Supabase account did not expose the CyberWiki project for the required live log inspection. Claude must complete that log check and verify `NVIDIA_API_KEYS` exists before any deployment.
