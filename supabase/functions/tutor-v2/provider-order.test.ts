@@ -1,4 +1,5 @@
 import {
+  composeGeminiSystem,
   sanitizeGeminiErrorText,
   serveTutorProviders,
   shouldTryGroqFallback,
@@ -107,5 +108,16 @@ Deno.test("Groq fallback is allowed only before Gemini emits text", () => {
   }
   if (shouldTryGroqFallback("groq", false)) {
     throw new Error("Groq-primary mode must not retry itself as fallback");
+  }
+});
+
+Deno.test("Gemini prompt composition preserves the legacy prompt when priority is absent", () => {
+  const core = "core rules and lesson card material";
+  if (composeGeminiSystem(core) !== core) {
+    throw new Error("No-priority Gemini prompt must remain unchanged");
+  }
+  const composed = composeGeminiSystem(core, [{ text: "lesson state" }], "student style");
+  if (composed !== "core rules and lesson card material\\n\\nlesson state\\n\\nstudent style") {
+    throw new Error("Gemini priority prompt order changed");
   }
 });
