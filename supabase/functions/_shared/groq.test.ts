@@ -83,3 +83,23 @@ Deno.test("Groq streaming rejects partial continuations and accepts a completed 
     assert((failure as Error).message.includes("finish reason"));
   });
 });
+
+Deno.test("priority prompt preserves lesson state and trims core before priority", () => {
+  const core = "CORE-HEAD " + "c".repeat(39_970) + " CORE-TAIL";
+  const transcript = "T".repeat(2_000);
+  const lesson = "LESSON STATE HEADER\nPart 2 of 3\nAssigned ideas: carry mechanism, gear ratios, decimal wheels\nACTUAL CONTENT ALREADY TAUGHT IN THIS BLOCK\n" + transcript;
+  const built = groqMessages(core, [{ role: "user", parts: [{ text: "continue" }] }],
+    [{ kind: "lesson_state", text: lesson }], "student style suffix");
+  const system = built.messages[0].content;
+  assert(system.includes("Part 2 of 3"));
+  assert(system.includes("carry mechanism") && system.includes("gear ratios") && system.includes("decimal wheels"));
+  assert(system.includes(transcript.slice(-500)));
+  assert(built.metrics.droppedChars > 0);
+  assertEquals(built.metrics.priorityChars, lesson.length);
+});
+
+Deno.test("legacy short Groq prompt remains unchanged without priority blocks", () => {
+  const legacy = "short system prompt";
+  const built = groqMessages(legacy, [{ role: "user", parts: [{ text: "hello" }] }]);
+  assertEquals(built.messages[0].content, legacy);
+});
