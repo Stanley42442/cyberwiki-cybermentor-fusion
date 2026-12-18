@@ -2,9 +2,9 @@ name: CyberWiki AI v2 safety checks
 
 on:
   push:
-    branches: ["security/ai-v2-safe-regeneration-current"]
+    branches: ["security/ai-v2-safe-regeneration-current", "development"]
   pull_request:
-    branches: ["feat/ai-v2"]
+    branches: ["feat/ai-v2", "development"]
 
 permissions:
   contents: read
