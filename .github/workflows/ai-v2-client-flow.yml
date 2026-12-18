@@ -2,7 +2,7 @@ name: AI V2 client lesson flow
 
 on:
   push:
-    branches: ["feat/ai-v2-complete"]
+    branches: ["feat/ai-v2-complete", "development"]
   pull_request:
     branches: ["main"]
 
