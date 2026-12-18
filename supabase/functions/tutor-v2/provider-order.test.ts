@@ -1,40 +1,71 @@
-import { shouldTryGroqFallback, tutorProviderOrder } from "./provider-order.ts";
+import {
+  serveTutorProviders,
+  tutorProviderOrder,
+  type ProviderOutcome,
+  type TutorProvider,
+} from "./provider-order.ts";
 
 Deno.test("Gemini is the default tutor provider", () => {
-  const order = tutorProviderOrder(undefined);
-  if (order.join(",") !== "gemini,groq") {
-    throw new Error(`Unexpected order: ${order}`);
+  if (tutorProviderOrder(undefined).join(",") !== "gemini,groq") {
+    throw new Error("Gemini must be first by default");
   }
 });
 
 Deno.test("TUTOR_PRIMARY=groq explicitly reverses provider order", () => {
-  const order = tutorProviderOrder("groq");
-  if (order.join(",") !== "groq,gemini") {
-    throw new Error(`Unexpected order: ${order}`);
+  if (tutorProviderOrder("groq").join(",") !== "groq,gemini") {
+    throw new Error("Groq override was not applied");
   }
 });
 
 Deno.test("unknown provider values safely retain Gemini as primary", () => {
-  const order = tutorProviderOrder("unknown");
-  if (order.join(",") !== "gemini,groq") {
-    throw new Error(`Unexpected order: ${order}`);
+  if (tutorProviderOrder("unknown").join(",") !== "gemini,groq") {
+    throw new Error("Unknown values must default to Gemini");
   }
 });
 
-Deno.test("Gemini failure before visible text permits Groq fallback", () => {
-  if (!shouldTryGroqFallback("gemini", false)) {
-    throw new Error("Expected Groq fallback before output");
+Deno.test("Gemini pre-output failure falls through to Groq", async () => {
+  const calls: TutorProvider[] = [];
+  const result = await serveTutorProviders("gemini", {
+    gemini: async (): Promise<ProviderOutcome> => { calls.push("gemini"); return "failed_before_text"; },
+    groq: async (): Promise<ProviderOutcome> => { calls.push("groq"); return "done"; },
+  });
+  if (result !== "done" || calls.join(",") !== "gemini,groq") {
+    throw new Error(`Unexpected fallback sequence: ${calls.join(",")}`);
   }
 });
 
-Deno.test("Gemini mid-stream failure never falls back to Groq", () => {
-  if (shouldTryGroqFallback("gemini", true)) {
-    throw new Error("Must not mix providers after visible output");
+Deno.test("Groq override serves Groq first and only then tries Gemini", async () => {
+  const calls: TutorProvider[] = [];
+  const result = await serveTutorProviders("groq", {
+    groq: async (): Promise<ProviderOutcome> => { calls.push("groq"); return "done"; },
+    gemini: async (): Promise<ProviderOutcome> => { calls.push("gemini"); return "done"; },
+  });
+  if (result !== "done" || calls.join(",") !== "groq") {
+    throw new Error(`Groq was not tried first: ${calls.join(",")}`);
   }
 });
 
-Deno.test("Groq-primary mode does not re-enter Groq as a fallback", () => {
-  if (shouldTryGroqFallback("groq", false)) {
-    throw new Error("Unexpected Groq fallback in Groq-primary mode");
+Deno.test("mid-stream failure propagates and never invokes the other provider", async () => {
+  const calls: TutorProvider[] = [];
+  let rejected = false;
+  try {
+    await serveTutorProviders("gemini", {
+      gemini: async (): Promise<ProviderOutcome> => {
+        calls.push("gemini");
+        throw new Error("stream interrupted after visible output");
+      },
+      groq: async (): Promise<ProviderOutcome> => { calls.push("groq"); return "done"; },
+    });
+  } catch { rejected = true; }
+  if (!rejected || calls.join(",") !== "gemini") {
+    throw new Error(`Mid-stream failure incorrectly switched providers: ${calls.join(",")}`);
   }
+});
+
+Deno.test("both providers failing before output returns failed", async () => {
+  const result = await serveTutorProviders("gemini", {
+    gemini: async () => "failed_before_text",
+    groq: async () => "failed_before_text",
+  });
+  if (result !== "failed") throw new Error("Expected total provider failure");
 });
