@@ -1,18 +1,35 @@
-// Provider order is shared by streaming and JSON requests.
+// Shared provider policy for tutor-v2. Provider callbacks return "failed_before_text"
+// only when they can safely yield to the next provider. A thrown error represents
+// a failure after output has started and must never trigger a provider switch.
 export type TutorProvider = "gemini" | "groq";
+export type ProviderOutcome = "done" | "failed_before_text";
+export type ProviderAttempt = () => Promise<ProviderOutcome>;
 
-export function tutorProviderOrder(
-  configured?: string | null,
-): TutorProvider[] {
+export function tutorProviderOrder(configured?: string | null): TutorProvider[] {
   return configured?.trim().toLowerCase() === "groq"
     ? ["groq", "gemini"]
     : ["gemini", "groq"];
 }
 
-/** Only the default Gemini-first order may fall back to Groq, and only before text is emitted. */
-export function shouldTryGroqFallback(
+export async function serveWithGemini(attempt: ProviderAttempt): Promise<ProviderOutcome> {
+  return await attempt();
+}
+
+export async function serveWithGroq(attempt: ProviderAttempt): Promise<ProviderOutcome> {
+  return await attempt();
+}
+
+/** Run the configured primary, then its fallback only after a pre-output failure. */
+export async function serveTutorProviders(
   primary: TutorProvider,
-  anyTextEmitted: boolean,
-): boolean {
-  return primary === "gemini" && !anyTextEmitted;
+  handlers: Record<TutorProvider, ProviderAttempt>,
+): Promise<"done" | "failed"> {
+  const first = primary === "gemini"
+    ? await serveWithGemini(handlers.gemini)
+    : await serveWithGroq(handlers.groq);
+  if (first === "done") return "done";
+  const second = primary === "gemini"
+    ? await serveWithGroq(handlers.groq)
+    : await serveWithGemini(handlers.gemini);
+  return second === "done" ? "done" : "failed";
 }
