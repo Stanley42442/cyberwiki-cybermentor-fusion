@@ -288,7 +288,7 @@ Decided by Claude, implemented by ChatGPT. Do not redesign; if something is impo
 Evidence (code, not guesses):
 - `src/pages/CourseTutorPage.tsx` ~line 2258 builds the system prompt as `getPrompt(mode) + earlier + topicEarlier + flowInstruction`. `getPrompt(mode)` is `buildPrompt(...)` (about 47 KB of source; the rendered base is far above 10,000 characters). `flowInstruction` (part number, assigned ideas, the 2,500-char taught-material transcript, continuity rules, style contract) is appended at the very END.
 - `supabase/functions/_shared/groq.ts` `groqMessages()` keeps only `system.slice(0, 8000)` + `[...]` + `system.slice(-2000)`. `tutor-v2/index.ts` appends the student-preferences text (and ask-mode lookup) AFTER the client system prompt, so it also lands in the 2,000-char tail.
-- Result on the Groq path (now the primary provider): the base rules survive, but the lesson-state header, the assigned ideas and most of the taught-material transcript are dropped; the course material (RAG `noteSection`) and topic memory (`earlier`, `topicEarlier`), which sit inside or just after the base, are dropped too. This is the most likely cause of the CSC 101 Part 2 repeating Part 1. The prompt-wording changes in 5.6 could not fix it because the text never reached the model.
+- Historical result from the Groq-primary configuration (superseded by Section 8b): the old head/tail clipping dropped the lesson-state header, assigned ideas, most of the taught-material transcript, course material and topic memory. This was a likely contributor to CSC 101 Part 2 repeating Part 1; prompt wording alone could not fix context that never reached the model.
 
 Design (implement exactly this):
 
