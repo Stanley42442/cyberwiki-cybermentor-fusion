@@ -1,0 +1,41 @@
+export type TutorV2PriorityKind = "lesson_state" | "course_material" | "memory";
+export type TutorV2RequestKind = "teach" | "callouts" | "check" | "evaluate" | "ask" | "json";
+
+export interface TutorV2PriorityBlock {
+  kind: TutorV2PriorityKind;
+  text: string;
+}
+
+export interface TutorV2RequestMeta {
+  courseId: string;
+  mode: "teach" | "ask";
+  kind: TutorV2RequestKind;
+  priority?: TutorV2PriorityBlock[];
+}
+
+export interface TutorV2HistoryMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+/** Builds the actual Edge Function request shape, keeping priority context out of system_instruction. */
+export function buildTutorV2RequestPayload(
+  systemInstruction: string,
+  history: TutorV2HistoryMessage[],
+  v2?: TutorV2RequestMeta,
+  followup?: string,
+) {
+  return {
+    ...(v2 ? { v2 } : {}),
+    ...(followup ? { followup: { system: followup } } : {}),
+    stream: true,
+    startTier: 1,
+    model: "gemma-4-31b-it",
+    system_instruction: { parts: [{ text: systemInstruction }] },
+    contents: history.map((message) => ({
+      role: message.role === "assistant" ? "model" : "user",
+      parts: [{ text: message.content }],
+    })),
+    generationConfig: { maxOutputTokens: 32768, temperature: 0.4, topP: 0.95 },
+  };
+}
