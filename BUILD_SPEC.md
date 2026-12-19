@@ -594,3 +594,32 @@ Claude will deploy after this push and read live logs. Production stays on v7 un
 - [x] Tagged NIM follow-up callout requests with `kind='callouts'` and corrected JSON-mode fallback indentation.
 - [x] Added the three requested regression tests: budget exhaustion yields to Groq; HTTP 400 does not retry another key/model; reasoning-only events keep the stream alive and are never forwarded.
 - Verification: pending GitHub Actions on this commit. No deployment, migration, or production change was performed.
+
+## 12. Task G: shrink and de-duplicate the tutor prompt (Claude, 2026-12-19; owner approved)
+Do AFTER 11.1 is pushed and verified. Prompt text changes behaviour, so go in small steps and compare outputs. Do not deploy.
+
+### Measured today (learn mode, AI V2 on, sample block)
+`buildPrompt` core = about 11,300 chars, plus the per-step instruction of about 2,000. Real calls were 19,000 to 27,000 with cards, memory and style. Target: core <= 3,500 chars, per-step instruction <= 2,000 chars, so a normal call is about 6,000 chars before cards/memory.
+
+### Problems found in the V2 learn-mode core (`src/pages/CourseTutorPage.tsx` `buildPrompt`, ~684 to 1018)
+1. Duplication: the "no thinking, no planning, start with [RESPONSE_START]" rule is written three ways (~1.3K). Code-fence rules are written three times (language tag, code only, always fenced).
+2. Always-on rules that belong to one step only: the 4-step "Logic Check Evaluation" sequence and "Socratic recovery" (~1.8K) are sent on every call, including teach. The evaluate instruction (`prompts/assessments/logic-check.ts`) already owns this.
+3. Contradictions with the V2 override: the core says "close every teaching response with exactly one prompt", but the teach instruction says "Do not write the understanding prompt; the client displays it". "Teach Before You Demand" and Socratic recovery conflict with the client-driven checks.
+4. Old-flow leftovers (block granularity, pacing, category A/B/C, pipeline check, worked examples) are already gated off for V2 learn mode. Confirm none leak, and delete the dead branches for V2 after the flag is retired (not now).
+5. Subject facts inside a generic contract: `style-contract.ts` hard-codes "Pascaline / Leibniz / simplified gear teeth". That is one block's content in every lesson. Move it to the lesson card's `notes` or the block plan, not the shared contract.
+6. "COURSE MATERIAL (retrieved for this topic)" is stale wording. With V2 this is lesson cards. Rename the variable `ragContext` to `cardContext` and the heading to "LESSON CARD (restyle this; do not add facts)".
+
+### Target structure
+A. `CORE` (always, <= 3,500 chars, each rule stated once): lecturer persona and UNIPORT setting; `[RESPONSE_START]` marker and "never output planning"; formatting (markdown, bold terms, ## / ###, lists on own lines); code fences (one rule); math (KaTeX, one short example); no asterisk actions, no dividers, no emoji labels in replies; never pad.
+B. Per-step instruction, one only: `teach` (style contract + part scope), `check` (check format), `evaluate` (verdict-first sequence + Socratic recovery, moved here from core), `question` (answer the question, then stop).
+C. Context blocks (already separate): lesson state, card, memory.
+
+### Steps (one push each, tests green after each)
+1. Add `src/lib/ai/prompts/core.ts` exporting `buildTutorCore()`; make learn-mode V2 use it. Keep `buildPrompt` for other modes unchanged.
+2. Move evaluation and Socratic rules into the evaluate instruction only. Fix contradictions (item 3).
+3. Move the Pascaline/Leibniz facts out of `style-contract.ts` into the card or plan data.
+4. Rename `ragContext` and the heading (item 6).
+5. Add `prompts.test.ts` checks: `buildTutorCore().length <= 3500`; contains `[RESPONSE_START]`, "Markdown", "KaTeX", and the fence rule exactly once each; does NOT contain "Logic Check Evaluation" or "SOCRATIC"; `teach` instruction does not contain "VERDICT FIRST"; `evaluate` does.
+
+### Acceptance
+Before/after replies on CSC 101 "Early Mechanical Calculation" (teach part 1, continue, check, wrong answer, correct answer): same structure, verdict first on evaluate, no Logic Check during teach, callouts still coloured, math renders. Record lengths in Report back. If any reply gets worse, revert that step only.
