@@ -6,10 +6,10 @@ Deno.test("fast first Gemini attempt wins without starting the hedge", async () 
   const result = await runHedgedStream({
     models: ["gemini-fast", "gemini-hedge"],
     hedgeMs: 30,
-    startAttempt: async (model, _signal, emit) => {
+    startAttempt: (model, _signal, emit) => {
       started.push(model);
       emit("fast response");
-      return { finish: "STOP" };
+      return Promise.resolve({ finish: "STOP" });
     },
     onText: (chunk) => output.push(chunk),
   });
@@ -73,11 +73,13 @@ Deno.test("a fast primary failure starts the second attempt immediately", async 
   const result = await runHedgedStream({
     models: ["gemini-unavailable", "gemini-backup"],
     hedgeMs: 500,
-    startAttempt: async (model, _signal, emit) => {
+    startAttempt: (model, _signal, emit) => {
       started.push(model);
-      if (model === "gemini-unavailable") throw new Error("HTTP 503");
+      if (model === "gemini-unavailable") {
+        return Promise.reject(new Error("HTTP 503"));
+      }
       emit("backup text");
-      return "backup";
+      return Promise.resolve("backup");
     },
     onText: () => {},
     onHedgeStarted: (_model, _after, reason) => reasons.push(reason),
@@ -100,9 +102,8 @@ Deno.test("both Gemini attempts failing before text rejects for provider fallbac
     await runHedgedStream({
       models: ["gemini-one", "gemini-two"],
       hedgeMs: 50,
-      startAttempt: async (model) => {
-        throw new Error(model + " unavailable");
-      },
+      startAttempt: (model) =>
+        Promise.reject(new Error(model + " unavailable")),
       onText: () => {},
     });
   } catch (error) {
