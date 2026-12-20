@@ -155,7 +155,9 @@ Deno.test("hedge winner and loser abort callbacks expose monitoring lifecycle", 
     startAttempt: async (model, signal, emit) => {
       if (model === "primary") {
         await new Promise<void>((_resolve, reject) => {
-          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          });
         });
       }
       emit("ok");
