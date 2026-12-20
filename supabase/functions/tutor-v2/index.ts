@@ -234,12 +234,15 @@ Deno.serve(async (req) => {
       system_instruction?: { parts: { text: string }[] };
       contents: { role: string; parts: { text: string }[] }[];
       generationConfig?: { maxOutputTokens?: number; temperature?: number; topP?: number };
-      v2?: { courseId?: string; mode?: 'teach' | 'ask'; kind?: 'teach' | 'callouts' | 'check' | 'evaluate' | 'ask' | 'json'; priority?: { kind: 'lesson_state' | 'course_material' | 'memory'; text: string }[] };
+      v2?: { courseId?: string; mode?: 'teach' | 'ask'; kind?: 'teach' | 'callouts' | 'check' | 'evaluate' | 'ask' | 'json'; client?: 'course' | 'career'; priority?: { kind: 'lesson_state' | 'course_material' | 'memory'; text: string }[] };
       json?: boolean;                  // quiz / exam / marking
       followup?: { system?: string };  // callouts, streamed after the teaching, same charge
     };
     if (!body.contents?.length) return errRes('contents array required', 400);
     if (JSON.stringify(body).length > 200_000) return errRes('Payload too large', 413);
+    const requestKind = body.v2?.kind ?? (body.json ? 'json' : 'teach');
+    const requestClient = body.v2?.client ?? 'unknown';
+    console.info('[tutor-v2] request kind=' + requestKind + ' client=' + requestClient);
 
     const last = [...body.contents].reverse().find(c => c.role === 'user')?.parts?.map(p => p.text).join(' ') ?? '';
     // Quiz and exam prompts are built by the app, so only chat messages are gated.
@@ -265,7 +268,6 @@ Deno.serve(async (req) => {
     }
 
     const geminiSystem = composeGeminiSystem(system, priority, suffix);
-    const requestKind = body.v2?.kind ?? (body.json ? 'json' : ask ? 'ask' : 'teach');
     const payload = {
       ...(geminiSystem ? { system_instruction: { parts: [{ text: geminiSystem }] } } : {}),
       contents: body.contents,
@@ -520,7 +522,7 @@ Deno.serve(async (req) => {
                 if (!chunk) return;
                 if (!sentAny) {
                   send({ text: '[RESPONSE_START]\n' });
-                  console.log(`[tutor-v2] ttft=${Date.now() - t0}ms (setup=${dbMs}ms) kind=${requestKind} model=${model} user=${user.id.slice(0, 8)}`);
+                  console.log(`[tutor-v2] ttft=${Date.now() - t0}ms (setup=${dbMs}ms) kind=${requestKind} client=${requestClient} model=${model} user=${user.id.slice(0, 8)}`);
                   sentAny = true;
                 }
                 anyTextEmitted = true;
@@ -575,7 +577,7 @@ Deno.serve(async (req) => {
               // Success: the reserved message stands
               send({ finish });
               send({ usage: { today: rl.today, limit: rl.limit } });
-              console.log(`[tutor-v2] done kind=${requestKind} total=${Date.now() - t0}ms`);
+              console.log(`[tutor-v2] done kind=${requestKind} client=${requestClient} total=${Date.now() - t0}ms`);
               ctrl.close();
               return 'done';
             } catch (e) {

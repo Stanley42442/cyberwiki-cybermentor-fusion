@@ -464,5 +464,8 @@ export function finalizeModelHistory<T extends HistoryTurn>(
       : 'Continue as instructed.';
     return [{ role: 'user', content } as T];
   }
+  if (history[history.length - 1]?.role !== 'user') {
+    return [...history, { role: 'user', content: 'Continue as instructed.' } as T];
+  }
   return history;
 }

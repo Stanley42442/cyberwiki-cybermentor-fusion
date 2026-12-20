@@ -702,3 +702,12 @@ Claude will find which NVIDIA models the account can still call for free and tes
 
 ### Report back (ChatGPT)
 Per task: files changed, tests added, test counts, CI result, and anything you were unsure about.
+
+
+### Report back — Task J client/request hygiene (GPT, 2026-12-20)
+
+- [x] Model history now always ends on a user turn, including histories that previously ended on an assistant/model turn; added regression coverage.
+- [x] Course and Career tutor requests identify their client (course / career); the Edge Function logs request kind/client and includes client in Gemini TTFT and completion logs.
+- [x] Replaced broad content/blocked/filtered/safety substring matching with explicit provider safety-block markers. Other failures fall through to the retryable generic error mapping.
+- [x] Added focused tests for explicit safety markers and false positives.
+- Verification: GitHub Actions pending on this commit. No deployment, migration, or production change was performed.

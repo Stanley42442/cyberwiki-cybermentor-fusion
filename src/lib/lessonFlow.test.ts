@@ -367,10 +367,15 @@ describe('finalizeModelHistory', () => {
       .toEqual([{ role: 'user', content: 'Begin teaching the subtopic "The Abacus" as requested.' }]);
   });
 
-  it('is never empty for any other intent, and leaves a non-empty history untouched', () => {
+  it('always ends on a user turn for every request kind', () => {
     expect(finalizeModelHistory([], { laterTeachingPart: false })).toHaveLength(1);
-    const h = [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }];
-    expect(finalizeModelHistory(h, { laterTeachingPart: false })).toBe(h);
+    const userEnded = [{ role: 'user', content: 'a' }];
+    expect(finalizeModelHistory(userEnded, { laterTeachingPart: false })).toBe(userEnded);
+    const modelEnded = [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }];
+    expect(finalizeModelHistory(modelEnded, { laterTeachingPart: false })).toEqual([
+      ...modelEnded,
+      { role: 'user', content: 'Continue as instructed.' },
+    ]);
   });
 });
 

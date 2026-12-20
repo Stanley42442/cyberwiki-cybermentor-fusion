@@ -83,6 +83,7 @@ export async function callJsonV2(
   history: { role: string; content: string }[],
   token: string,
   onUsage?: (u: { today: number; limit: number }) => void,
+  client: 'course' | 'career' = 'career',
 ): Promise<string> {
   const res = await fetch(TUTOR_V2_URL, {
     method: 'POST',
@@ -92,6 +93,7 @@ export async function callJsonV2(
       Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({
+      v2: { client },
       json: true,
       system_instruction: { parts: [{ text: system }] },
       contents: history.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),

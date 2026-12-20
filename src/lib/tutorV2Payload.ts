@@ -10,6 +10,7 @@ export interface TutorV2RequestMeta {
   courseId: string;
   mode: "teach" | "ask";
   kind: TutorV2RequestKind;
+  client?: "course" | "career";
   priority?: TutorV2PriorityBlock[];
 }
 

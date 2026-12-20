@@ -11,6 +11,7 @@ describe("buildTutorV2RequestPayload", () => {
         courseId: "course-1",
         mode: "teach",
         kind: "teach",
+        client: "course",
         priority: [
           { kind: "lesson_state", text: lessonInstruction },
           { kind: "course_material", text: "Course card material" },
@@ -20,6 +21,7 @@ describe("buildTutorV2RequestPayload", () => {
     );
     expect(payload.system_instruction.parts[0].text).toBe("Core tutor rules only.");
     expect(payload.system_instruction.parts[0].text).not.toContain("Part 2 of 3");
+    expect(payload.v2?.client).toBe("course");
     expect(payload.v2?.priority?.[0].text).toBe(lessonInstruction);
     expect(payload.v2?.priority?.map((block) => block.kind)).toEqual([
       "lesson_state",

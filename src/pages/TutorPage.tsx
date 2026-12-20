@@ -18,6 +18,7 @@ import AIMessageCounter, { type AIUsage } from '@/components/AIMessageCounter';
 import { useUsageEscalation } from '@/hooks/useUsageEscalation';
 import UsageLimitModal from '@/components/UsageLimitModal';
 import { log } from '@/lib/logger';
+import { isActualTutorSafetyBlock } from '@/lib/ai/tutorSafety';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -54,8 +55,8 @@ function friendlyError(raw: string): { title: string; message: string; canRetry:
     return { title: 'AI unavailable', message: "The AI service is overloaded right now. Wait a moment and try again.", canRetry: true };
   if (m.includes('model') || m.includes('not found') || m.includes('404'))
     return { title: 'AI model unavailable', message: "The requested AI model isn't available right now. Try again shortly.", canRetry: true };
-  if (m.includes('content') || m.includes('blocked') || m.includes('filtered') || m.includes('safety'))
-    return { title: 'Message blocked', message: "Your message was flagged by a content filter. Try rephrasing it.", canRetry: false };
+  if (isActualTutorSafetyBlock(raw))
+    return { title: 'Message blocked', message: "Your message was blocked by the AI safety filter. Try rephrasing it.", canRetry: false };
   if (m.includes('empty') || m.includes('no response') || m.includes('stream completed without'))
     return { title: 'No response received', message: "The AI didn't send a response this time. Try again.", canRetry: true };
   if (m.includes('truncat') || m.includes('incomplete'))

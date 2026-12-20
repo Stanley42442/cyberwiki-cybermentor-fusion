@@ -31,6 +31,7 @@ import { TUTOR_V2_URL, fetchCardContext, fetchLessonBlockContext } from '@/lib/t
 import { buildTutorV2RequestPayload } from '@/lib/tutorV2Payload';
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
 import { buildLessonInstruction, buildSupplementaryTeachingCardPrompt } from '@/lib/ai/prompts';
+import { isActualTutorSafetyBlock } from '@/lib/ai/tutorSafety';
 import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
@@ -68,8 +69,8 @@ function friendlyError(raw: string): { title: string; message: string; canRetry:
     return { title: 'AI unavailable', message: "The AI service is overloaded right now. Wait a moment and try again.", canRetry: true };
   if (m.includes('model') || m.includes('not found') || m.includes('404'))
     return { title: 'AI model unavailable', message: "The requested AI model isn't available right now. Try again shortly.", canRetry: true };
-  if (m.includes('content') || m.includes('blocked') || m.includes('filtered') || m.includes('safety'))
-    return { title: 'Message blocked', message: "Your message was flagged by a content filter. Try rephrasing it.", canRetry: false };
+  if (isActualTutorSafetyBlock(raw))
+    return { title: 'Message blocked', message: "Your message was blocked by the AI safety filter. Try rephrasing it.", canRetry: false };
   if (m.includes('empty') || m.includes('no response') || m.includes('stream completed without'))
     return { title: 'No response received', message: "The AI didn't send a response this time. Try again.", canRetry: true };
   if (m.includes('truncat') || m.includes('incomplete'))
@@ -346,6 +347,7 @@ interface V2Extras {
     courseId: string;
     mode: 'teach' | 'ask';
     kind: 'teach' | 'callouts' | 'check' | 'evaluate' | 'ask';
+    client?: 'course' | 'career';
     priority?: { kind: 'lesson_state' | 'course_material' | 'memory'; text: string }[];
   };
   followup?: string;                 // callout prompt; '{{TEACHING}}' is filled in server-side
@@ -2264,6 +2266,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           courseId: activeCourseId,
           mode: requestKind === 'ask' ? 'ask' : 'teach',
           kind: requestKind,
+          client: 'course',
           priority: [
             ...(flowInstruction ? [{ kind: 'lesson_state' as const, text: flowInstruction }] : []),
             { kind: 'course_material' as const, text: ragContext || studyNote.slice(0, 4000) },
