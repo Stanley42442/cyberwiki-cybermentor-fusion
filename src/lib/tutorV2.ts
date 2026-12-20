@@ -1,7 +1,8 @@
 // v2 fast-AI client helpers. Only used when AI_V2 is on (see featureFlags.ts).
 import { supabase } from '@/integrations/supabase/client';
 
-export const TUTOR_V2_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/tutor-v2`;
+const TUTOR_V2_FN = import.meta.env.VITE_TUTOR_V2_FN || 'tutor-v2';
+export const TUTOR_V2_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/${TUTOR_V2_FN}`;
 
 interface CardRow {
   id: string; parent_id: string | null; level: string; title: string;
