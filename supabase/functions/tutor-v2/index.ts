@@ -439,7 +439,11 @@ Deno.serve(async (req) => {
               let groqError: Error | null = null;
               const outcome = await serveWithGroq(
                 () => runGroqProvider(groqKey, system, body.contents, chunk => {
-                  if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
+                  if (!sentAny) {
+                    send({ text: '[RESPONSE_START]\n' });
+                    console.info(`[tutor-v2] ttft=${Date.now() - t0}ms setup_ms=${dbMs} kind=${requestKind} client=${requestClient} provider=groq request_id=${requestId}`);
+                    sentAny = true;
+                  }
                   anyTextEmitted = true;
                   groqFull += chunk;
                   send({ text: redactSecrets(chunk) });
@@ -477,7 +481,11 @@ Deno.serve(async (req) => {
             try {
               let nimFull = '';
               const result = await runNimProvider(nimApiKeys, system, body.contents, chunk => {
-                if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
+                if (!sentAny) {
+                  send({ text: '[RESPONSE_START]\n' });
+                  console.info(`[tutor-v2] ttft=${Date.now() - t0}ms setup_ms=${dbMs} kind=${requestKind} client=${requestClient} provider=nim request_id=${requestId}`);
+                  sentAny = true;
+                }
                 anyTextEmitted = true;
                 nimFull += chunk;
                 send({ text: redactSecrets(chunk) });
@@ -649,7 +657,7 @@ Deno.serve(async (req) => {
                 },
                 onText: chunk => {
                   if (!sentAny) {
-                    send({ text: '[RESPONSE_START]\\n' });
+                    send({ text: '[RESPONSE_START]\n' });
                     console.info(`[tutor-v2] ttft=${Date.now() - t0}ms setup_ms=${dbMs} kind=${requestKind} client=${requestClient} request_id=${requestId}`);
                     sentAny = true;
                   }
@@ -728,7 +736,11 @@ Deno.serve(async (req) => {
             try {
               let nimFull = '';
               const result = await runNimProvider(nimApiKeys, system, body.contents, chunk => {
-                if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
+                if (!sentAny) {
+                  send({ text: '[RESPONSE_START]\n' });
+                  console.info(`[tutor-v2] ttft=${Date.now() - t0}ms setup_ms=${dbMs} kind=${requestKind} client=${requestClient} provider=nim request_id=${requestId}`);
+                  sentAny = true;
+                }
                 anyTextEmitted = true;
                 nimFull += chunk;
                 send({ text: redactSecrets(chunk) });
@@ -764,7 +776,11 @@ Deno.serve(async (req) => {
               let groqError: Error | null = null;
               const outcome = await serveWithGroq(
                 () => runGroqProvider(groqKey, system, body.contents, chunk => {
-                  if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
+                  if (!sentAny) {
+                    send({ text: '[RESPONSE_START]\n' });
+                    console.info(`[tutor-v2] ttft=${Date.now() - t0}ms setup_ms=${dbMs} kind=${requestKind} client=${requestClient} provider=groq request_id=${requestId}`);
+                    sentAny = true;
+                  }
                   anyTextEmitted = true;
                   groqFull += chunk;
                   send({ text: redactSecrets(chunk) });
