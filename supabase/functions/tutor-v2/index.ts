@@ -314,8 +314,22 @@ Deno.serve(async (req) => {
     const dbMs = Date.now() - t0;
 
     const rl = await reserveCall(user.id, resolveLimit(profile?.tier ?? null, profile?.subscription_expires_at ?? null), sb);
-    if (!rl.ok) return errRes(rl.reason, 429);
-    const refund = onceAsync(() => sb.rpc('refund_ai_call', { p_user_id: user.id, p_bucket: rl.bucket }));
+    if (!rl.ok) {
+      console.warn(`[tutor-v2] quota denied request_id=${requestId} kind=${requestKind} client=${requestClient} reason=${rl.reason}`);
+      return errRes(rl.reason, 429);
+    }
+    console.info(`[tutor-v2] quota reserved request_id=${requestId} kind=${requestKind} client=${requestClient} today=${rl.today} limit=${rl.limit}`);
+    const refund = onceAsync(async () => {
+      const refundStartedAt = Date.now();
+      console.warn(`[tutor-v2] quota refund started request_id=${requestId} kind=${requestKind}`);
+      const result = await sb.rpc('refund_ai_call', { p_user_id: user.id, p_bucket: rl.bucket });
+      if (result.error) {
+        console.error(`[tutor-v2] quota refund failed request_id=${requestId} duration_ms=${Date.now() - refundStartedAt} detail=${redactSecrets(result.error.message ?? String(result.error)).slice(0, 180)}`);
+      } else {
+        console.info(`[tutor-v2] quota refund completed request_id=${requestId} duration_ms=${Date.now() - refundStartedAt}`);
+      }
+      return result;
+    });
 
     // ── JSON mode: validate first, charge only if the student gets usable JSON ──
     if (body.json) {
@@ -418,6 +432,7 @@ Deno.serve(async (req) => {
 
         try {
           if (groqKey && primary === 'groq') {
+            console.info(`[tutor-v2] primary provider started request_id=${requestId} kind=${requestKind} provider=groq`);
             try {
               let groqFull = '';
               let groqResult: Awaited<ReturnType<typeof streamGroq>> | undefined;
@@ -435,7 +450,7 @@ Deno.serve(async (req) => {
               );
               if (outcome === 'failed_before_text') throw groqError ?? new Error('Groq failed before visible output');
               const result = groqResult!;
-              console.log(`[tutor-v2] served by Groq ${result.model} finish=${result.finishReason ?? 'unknown'} total=${Date.now() - t0}ms`);
+              console.log(`[tutor-v2] served by Groq request_id=${requestId} kind=${requestKind} client=${requestClient} model=${result.model} finish=${result.finishReason ?? 'unknown'} total_ms=${Date.now() - t0}`);
               if (body.followup?.system) {
                 try {
                   console.log(`[tutor-v2] request kind=callouts parent_kind=${requestKind}`);
@@ -458,6 +473,7 @@ Deno.serve(async (req) => {
               }
             }
           } else if (nimApiKeys.length && primary === 'nim') {
+            console.info(`[tutor-v2] primary provider started request_id=${requestId} kind=${requestKind} provider=nim`);
             try {
               let nimFull = '';
               const result = await runNimProvider(nimApiKeys, system, body.contents, chunk => {
@@ -466,7 +482,7 @@ Deno.serve(async (req) => {
                 nimFull += chunk;
                 send({ text: redactSecrets(chunk) });
               }, false, priority, suffix, requestKind);
-              console.log(`[tutor-v2] served by NIM ${result.model} finish=${result.finishReason} total=${Date.now() - t0}ms`);
+              console.log(`[tutor-v2] served by NIM request_id=${requestId} kind=${requestKind} client=${requestClient} model=${result.model} finish=${result.finishReason} total_ms=${Date.now() - t0}`);
               if (body.followup?.system) {
                 try {
                   await runNimProvider(nimApiKeys, body.followup.system.replace('{{TEACHING}}', nimFull.slice(0, 6000)),
@@ -708,6 +724,7 @@ Deno.serve(async (req) => {
           // NIM is the middle fallback. Only a pre-output failure or a reset truncated
           // response may continue to the next provider.
           if (nimApiKeys.length && shouldTryNimFallback(primary, anyTextEmitted)) {
+            console.info(`[tutor-v2] fallback started request_id=${requestId} kind=${requestKind} provider=nim`);
             try {
               let nimFull = '';
               const result = await runNimProvider(nimApiKeys, system, body.contents, chunk => {
@@ -740,6 +757,7 @@ Deno.serve(async (req) => {
           }
           // Groq is last unless explicitly configured as primary.
           if (groqKey && shouldTryGroqFallback(primary, anyTextEmitted)) {
+            console.info(`[tutor-v2] fallback started request_id=${requestId} kind=${requestKind} provider=groq`);
             try {
               let groqFull = '';
               let groqResult: Awaited<ReturnType<typeof streamGroq>> | undefined;
