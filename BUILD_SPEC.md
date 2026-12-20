@@ -621,6 +621,15 @@ C. Context blocks (already separate): lesson state, card, memory.
 4. Rename `ragContext` and the heading (item 6).
 5. Add `prompts.test.ts` checks: `buildTutorCore().length <= 3500`; contains `[RESPONSE_START]`, "Markdown", "KaTeX", and the fence rule exactly once each; does NOT contain "Logic Check Evaluation" or "SOCRATIC"; `teach` instruction does not contain "VERDICT FIRST"; `evaluate` does.
 
+### Steps 6 to 8 (added 2026-12-20 after the preview test; from the ICM repos RinDig/icm-architect, agentless, Interpretable-Context-Methodology)
+Use these as rules for the prompt work. They are method, not code to copy. Do not add those repos or their skills to this project.
+6. Load only what the step needs. Each call gets its one step instruction, its own context blocks and nothing else. Budget: step instruction plus context blocks under about 8,000 tokens. If a rule belongs to one step, it lives in that step's file and nowhere else (one home per fact; link or reference, never copy).
+7. Constrain versus work-on: rules and style are stable "factory" text; the card, memory and lesson state are the "product" for this call. Keep them in separate blocks so a rule is never buried in card text. Do not hard-code facts for one topic into any shared rule (see item 5).
+8. Fix two quality problems seen in real lessons (CSC 101 "Evolution of Babbage's Machines" and "Early Mechanical Calculation"):
+   a. Logic Check questions in one block must each test a different thing. Check 2 and 3 repeated check 1, and one question quoted the answer ("the mill as the CPU ancestor and the store as the memory ancestor"). Rule for the check instruction: the question must not contain the answer; each check names a different taught fact from the card; if the card has fewer distinct facts than checks, ask fewer checks.
+   b. Verdict labels: the reply showed a "CORRECT" callout and then "Correct." again. Show the verdict once. Check `splitCheckReply`, `stripLeadingVerdictBlock` and the evaluate instruction for the duplicate.
+Add tests: a check prompt for check 2 receives the earlier question texts and is told not to repeat them; an evaluate reply fixture with both "CORRECT" and "Correct." renders one verdict.
+
 ### Acceptance
 Before/after replies on CSC 101 "Early Mechanical Calculation" (teach part 1, continue, check, wrong answer, correct answer): same structure, verdict first on evaluate, no Logic Check during teach, callouts still coloured, math renders. Record lengths in Report back. If any reply gets worse, revert that step only.
 
@@ -655,3 +664,41 @@ No separate Supabase project or working branch is available. We work on the live
 - Deploy new function code under a separate slug (`tutor-v2-next`). Production `tutor-v2` stays on its current version until the new one is verified in logs. It shares the project's secrets and database; quota counts are shared and refunds still apply, so test traffic is real but cheap.
 - Client: replace the constant in `src/lib/tutorV2.ts` with `const TUTOR_V2_FN = import.meta.env.VITE_TUTOR_V2_FN || 'tutor-v2'` and build the URL from it. Set `VITE_TUTOR_V2_FN=tutor-v2-next` only for the Vercel Preview environment (Claude sets it). Production keeps `tutor-v2`.
 - Promotion: when logs are clean, Claude redeploys the same code to `tutor-v2` and removes the preview variable. The previous version's source is in git, so rollback is a redeploy of the older commit.
+
+## 14. Preview test findings, 2026-12-20 (Claude) and Tasks I, J, K
+Tested on the `development` preview with `tutor-v2-next` (v1) and a NIM-first test slug `tutor-v2-nim`. Production `tutor-v2` is still v7. Lesson text quality looked good; callouts and the correct-answer colour work with AI V2 on. Note for everyone: `VITE_AI_V2=true` is now set for `development` previews only. It was only set for `feat/ai-v2*` before, which is why the first preview looked like the old flow.
+
+### Findings
+1. Gemini: `gemini-3.1-flash-lite` usually starts in 0.7 to 2.5s. On some teach calls it gives no first token for 5 to 8s, then `gemini-3.5-flash-lite` answers about a second later, so the student waits 6 to 11s. A shorter limit (now 5s, c51c9fb) only trims the worst case.
+2. NIM: both `openai/gpt-oss-120b` and `openai/gpt-oss-20b` return HTTP 410 in about 0.2s on every call. NVIDIA's model page says the free endpoint is deprecated. NIM currently adds nothing but also costs almost nothing. `reasoning_effort` was never tested because the call is rejected first.
+3. One `check` request ended with a model turn: Gemini 3.1 returned empty, Gemini 3.5 returned 400 "Requests ending with a model turn are not supported", Groq answered. The student saw "Your message was flagged by a content filter" although nothing was flagged. A retry of the same answer worked.
+4. Logs do not say which tutor (Course or Career) made a call.
+
+### Task I (ChatGPT): hedged Gemini start
+In `supabase/functions/tutor-v2/index.ts` streaming path only (not JSON mode). Replace the strict one-model-then-the-next order with an early start:
+- Start `gemini-3.1-flash-lite` as now. If no text has arrived after `GEMINI_HEDGE_MS` (default 2500, env override), start `gemini-3.5-flash-lite` in parallel, using a separate key if two exist.
+- The first attempt to produce visible text wins. Abort the other one at once. Never send text from both. After the winner has emitted, the other must not emit anything.
+- Keep the 5s no-first-token limit per attempt (`FIRST_TOKEN_MS`), the 20s silence limit, MAX_TOKENS continuation, callouts and refunds exactly as now. Refund once, never twice.
+- If both attempts fail before text, continue to NIM then Groq as now.
+- Log one line per request when the hedge fires: `[tutor-v2] hedge started kind=... after=2500ms`, and which model won: `hedge winner=...`.
+- Cost: only the slow minority of calls pay for a second request. Add a counter in the log so Claude can measure it.
+- Tests (Deno, no network): fast first attempt means the second never starts; slow first attempt means the second starts and wins; both fail means falls through to the next provider; only the winner's text is emitted; abort is called on the loser; refund called once on failure.
+
+### Task J (ChatGPT): client and request hygiene
+1. Make the model history always end on a user turn for every call kind (teach, check, evaluate, regenerate-check). Find where a `check` request can end on a model turn and fix it at the source in `finalizeModelHistory` or the caller. Add a test that fails for a history ending on a model turn.
+2. In `CourseTutorPage.tsx` the error mapper turns any message containing "content", "blocked", "filtered" or "safety" into "flagged by a content filter". Match only real safety blocks (the server's refusal text, or Gemini `blockReason`), and show a "something went wrong, try again" message with retry for the rest.
+3. Add `client=course|career` to the request `v2` object and print it in the server `ttft` and `done` log lines. Server change is one field.
+4. In `tutor-v2` log the first line of each request as `request kind=... client=...` so slow calls can be grouped.
+
+### Task K (Claude, then ChatGPT): replace the NIM models
+Claude will find which NVIDIA models the account can still call for free and test them on a parallel slug. Until Claude reports back, do not change `MODELS` in `_shared/nim.ts` and do not promote NIM. After that ChatGPT updates `MODELS` and `reasoning_effort` per the result.
+
+### Questions answered
+- "Should the fast model be first?" It already is (`gemini-3.1-flash-lite`).
+- "Add the repo ideas?" Yes, only as prompt rules in Task G steps 6 to 8.
+
+### Needs deploy (Claude does these; ChatGPT does not)
+`tutor-v2-next` gets Task I and the 5s limit after tests pass; production `tutor-v2` only after clean logs. Nothing is applied to the database.
+
+### Report back (ChatGPT)
+Per task: files changed, tests added, test counts, CI result, and anything you were unsure about.
