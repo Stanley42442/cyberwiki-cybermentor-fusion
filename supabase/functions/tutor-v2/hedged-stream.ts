@@ -21,8 +21,16 @@ export interface HedgeStreamOptions<T> {
   ) => Promise<T>;
   onText: (chunk: string) => void;
   onAttemptStart?: (model: string) => void;
-  onAttemptSettled?: (model: string, outcome: "success" | "error", error?: unknown) => void;
-  onHedgeStarted?: (model: string, afterMs: number, reason: "timer" | "primary_settled") => void;
+  onAttemptSettled?: (
+    model: string,
+    outcome: "success" | "error",
+    error?: unknown,
+  ) => void;
+  onHedgeStarted?: (
+    model: string,
+    afterMs: number,
+    reason: "timer" | "primary_settled",
+  ) => void;
   onWinner?: (model: string, afterMs: number) => void;
   onLoserAbort?: (model: string, winner: string) => void;
 }
@@ -37,7 +45,11 @@ type Attempt<T> = {
 
 type Event<T> =
   | { type: "text"; attempt: Attempt<T>; chunk: string }
-  | { type: "settled"; attempt: Attempt<T>; result: { ok: true; value: T } | { ok: false; error: unknown } };
+  | {
+    type: "settled";
+    attempt: Attempt<T>;
+    result: { ok: true; value: T } | { ok: false; error: unknown };
+  };
 
 /**
  * Starts the first model immediately and starts the second after hedgeMs unless
@@ -47,7 +59,9 @@ type Event<T> =
 export async function runHedgedStream<T>(
   options: HedgeStreamOptions<T>,
 ): Promise<HedgeAttemptResult<T>> {
-  if (!options.models.length) throw new Error("At least one Gemini model is required");
+  if (!options.models.length) {
+    throw new Error("At least one Gemini model is required");
+  }
 
   const startedAt = Date.now();
   const attempts: Attempt<T>[] = [];
@@ -63,7 +77,11 @@ export async function runHedgedStream<T>(
     wake = undefined;
   };
   const nextEvent = async (): Promise<Event<T>> => {
-    while (!events.length) await new Promise<void>((resolve) => { wake = resolve; });
+    while (!events.length) {
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+      });
+    }
     return events.shift()!;
   };
 
@@ -73,18 +91,25 @@ export async function runHedgedStream<T>(
       controller: new AbortController(),
       settled: false,
       sawText: false,
-      promise: Promise.resolve({ ok: false, error: new Error("Attempt not started") }),
+      promise: Promise.resolve({
+        ok: false,
+        error: new Error("Attempt not started"),
+      }),
     };
     attempts.push(attempt);
     options.onAttemptStart?.(model);
     attempt.promise = (async () => {
       try {
-        const value = await options.startAttempt(model, attempt.controller.signal, (chunk) => {
-          if (!chunk || attempt.controller.signal.aborted) return;
-          attempt.sawText = true;
-          if (winner === attempt) options.onText(chunk);
-          else if (!winner) push({ type: "text", attempt, chunk });
-        });
+        const value = await options.startAttempt(
+          model,
+          attempt.controller.signal,
+          (chunk) => {
+            if (!chunk || attempt.controller.signal.aborted) return;
+            attempt.sawText = true;
+            if (winner === attempt) options.onText(chunk);
+            else if (!winner) push({ type: "text", attempt, chunk });
+          },
+        );
         return { ok: true as const, value };
       } catch (error) {
         return { ok: false as const, error };
@@ -114,7 +139,10 @@ export async function runHedgedStream<T>(
 
   launch(options.models[0]);
   if (options.models.length > 1) {
-    hedgeTimer = setTimeout(() => startHedge("timer"), Math.max(0, options.hedgeMs));
+    hedgeTimer = setTimeout(
+      () => startHedge("timer"),
+      Math.max(0, options.hedgeMs),
+    );
   }
 
   const errors: unknown[] = [];
@@ -128,10 +156,12 @@ export async function runHedgedStream<T>(
         options.onWinner?.(winner.model, Date.now() - startedAt);
         for (const loser of attempts) {
           if (loser === winner || loser.settled) continue;
-          loser.controller.abort(new DOMException(
-            `Hedge lost to ${winner.model}`,
-            "AbortError",
-          ));
+          loser.controller.abort(
+            new DOMException(
+              `Hedge lost to ${winner.model}`,
+              "AbortError",
+            ),
+          );
           options.onLoserAbort?.(loser.model, winner.model);
         }
       }
@@ -158,7 +188,9 @@ export async function runHedgedStream<T>(
     if (event.result.ok) {
       // A clean HTTP/SSE close without visible text is still a failed attempt.
       if (!event.attempt.sawText) {
-        errors.push(new Error(`${event.attempt.model} completed without visible text`));
+        errors.push(
+          new Error(`${event.attempt.model} completed without visible text`),
+        );
       }
     } else {
       errors.push(event.result.error);
@@ -168,9 +200,15 @@ export async function runHedgedStream<T>(
       startHedge("primary_settled");
     }
 
-    if (!winner && hedged && attempts.length === 2 && attempts.every((item) => item.settled)) {
+    if (
+      !winner && hedged && attempts.length === 2 &&
+      attempts.every((item) => item.settled)
+    ) {
       if (hedgeTimer) clearTimeout(hedgeTimer);
-      throw new AggregateError(errors, "Both Gemini hedge attempts failed before visible text");
+      throw new AggregateError(
+        errors,
+        "Both Gemini hedge attempts failed before visible text",
+      );
     }
 
     if (!winner && options.models.length === 1 && event.attempt.settled) {

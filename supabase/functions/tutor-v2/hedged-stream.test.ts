@@ -14,10 +14,18 @@ Deno.test("fast first Gemini attempt wins without starting the hedge", async () 
     onText: (chunk) => output.push(chunk),
   });
 
-  if (result.model !== "gemini-fast") throw new Error("Fast model did not win");
-  if (started.join(",") !== "gemini-fast") throw new Error("Hedge started unnecessarily");
-  if (output.join("") !== "fast response") throw new Error("Unexpected emitted output");
-  if (result.hedged) throw new Error("Fast request was incorrectly counted as hedged");
+  if (result.model !== "gemini-fast") {
+    throw new Error("Fast model did not win");
+  }
+  if (started.join(",") !== "gemini-fast") {
+    throw new Error("Hedge started unnecessarily");
+  }
+  if (output.join("") !== "fast response") {
+    throw new Error("Unexpected emitted output");
+  }
+  if (result.hedged) {
+    throw new Error("Fast request was incorrectly counted as hedged");
+  }
 });
 
 Deno.test("slow first attempt starts the hedge and the second model wins", async () => {
@@ -31,21 +39,32 @@ Deno.test("slow first attempt starts the hedge and the second model wins", async
       started.push(model);
       if (model === "gemini-slow") {
         await new Promise<void>((_resolve, reject) => {
-          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          });
         });
       }
       emit("winner");
       return { model };
     },
     onText: () => {},
-    onHedgeStarted: (model, _after, reason) => hedgeEvents.push(model + ":" + reason),
+    onHedgeStarted: (model, _after, reason) =>
+      hedgeEvents.push(model + ":" + reason),
     onLoserAbort: (model) => aborted.push(model),
   });
 
-  if (result.model !== "gemini-fast" || !result.hedged) throw new Error("Hedge did not win");
-  if (started.join(",") !== "gemini-slow,gemini-fast") throw new Error("Unexpected attempt order");
-  if (aborted.join(",") !== "gemini-slow") throw new Error("Loser was not aborted");
-  if (hedgeEvents.join(",") !== "gemini-fast:timer") throw new Error("Hedge start was not recorded");
+  if (result.model !== "gemini-fast" || !result.hedged) {
+    throw new Error("Hedge did not win");
+  }
+  if (started.join(",") !== "gemini-slow,gemini-fast") {
+    throw new Error("Unexpected attempt order");
+  }
+  if (aborted.join(",") !== "gemini-slow") {
+    throw new Error("Loser was not aborted");
+  }
+  if (hedgeEvents.join(",") !== "gemini-fast:timer") {
+    throw new Error("Hedge start was not recorded");
+  }
 });
 
 Deno.test("a fast primary failure starts the second attempt immediately", async () => {
@@ -64,9 +83,15 @@ Deno.test("a fast primary failure starts the second attempt immediately", async 
     onHedgeStarted: (_model, _after, reason) => reasons.push(reason),
   });
 
-  if (result.model !== "gemini-backup") throw new Error("Backup model did not win");
-  if (started.join(",") !== "gemini-unavailable,gemini-backup") throw new Error("Backup did not start immediately");
-  if (reasons.join(",") !== "primary_settled") throw new Error("Early-failure hedge reason missing");
+  if (result.model !== "gemini-backup") {
+    throw new Error("Backup model did not win");
+  }
+  if (started.join(",") !== "gemini-unavailable,gemini-backup") {
+    throw new Error("Backup did not start immediately");
+  }
+  if (reasons.join(",") !== "primary_settled") {
+    throw new Error("Early-failure hedge reason missing");
+  }
 });
 
 Deno.test("both Gemini attempts failing before text rejects for provider fallback", async () => {
@@ -75,15 +100,19 @@ Deno.test("both Gemini attempts failing before text rejects for provider fallbac
     await runHedgedStream({
       models: ["gemini-one", "gemini-two"],
       hedgeMs: 50,
-      startAttempt: async (model) => { throw new Error(model + " unavailable"); },
+      startAttempt: async (model) => {
+        throw new Error(model + " unavailable");
+      },
       onText: () => {},
     });
   } catch (error) {
-    rejected = error instanceof AggregateError
-      && error.errors.length === 2
-      && String(error.message).includes("before visible text");
+    rejected = error instanceof AggregateError &&
+      error.errors.length === 2 &&
+      String(error.message).includes("before visible text");
   }
-  if (!rejected) throw new Error("Expected both pre-output failures to be reported");
+  if (!rejected) {
+    throw new Error("Expected both pre-output failures to be reported");
+  }
 });
 
 Deno.test("only the winning attempt can emit text, including after loser cancellation", async () => {
@@ -109,9 +138,13 @@ Deno.test("only the winning attempt can emit text, including after loser cancell
 
   if (result.model !== "gemini-hedge") throw new Error("Wrong attempt won");
   if (output.join("") !== "winner text more winner text") {
-    throw new Error("Loser text leaked into the client stream: " + output.join(""));
+    throw new Error(
+      "Loser text leaked into the client stream: " + output.join(""),
+    );
   }
-  if (!losingSignal?.aborted) throw new Error("Loser request was not cancelled");
+  if (!losingSignal?.aborted) {
+    throw new Error("Loser request was not cancelled");
+  }
 });
 
 Deno.test("hedge winner and loser abort callbacks expose monitoring lifecycle", async () => {
@@ -130,10 +163,13 @@ Deno.test("hedge winner and loser abort callbacks expose monitoring lifecycle", 
     },
     onText: () => {},
     onWinner: (model) => events.push("winner:" + model),
-    onLoserAbort: (model, winner) => events.push("abort:" + model + "->" + winner),
+    onLoserAbort: (model, winner) =>
+      events.push("abort:" + model + "->" + winner),
   });
   if (events.join(",") !== "winner:secondary,abort:primary->secondary") {
-    throw new Error("Missing winner/abort lifecycle events: " + events.join(","));
+    throw new Error(
+      "Missing winner/abort lifecycle events: " + events.join(","),
+    );
   }
 });
 
