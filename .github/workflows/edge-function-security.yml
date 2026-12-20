@@ -18,9 +18,9 @@ jobs:
         with:
           deno-version: v2.x
       - name: Format authorization and tutor provider files
-        run: deno fmt --check supabase/functions/_shared/contribution-access.ts supabase/functions/_shared/contribution-access.test.ts supabase/functions/tutor-v2/provider-order.ts supabase/functions/tutor-v2/provider-order.test.ts
+        run: deno fmt --check supabase/functions/_shared/contribution-access.ts supabase/functions/_shared/contribution-access.test.ts supabase/functions/tutor-v2/provider-order.ts supabase/functions/tutor-v2/provider-order.test.ts supabase/functions/tutor-v2/hedged-stream.ts supabase/functions/tutor-v2/hedged-stream.test.ts
       - name: Lint authorization and tutor provider files
-        run: deno lint supabase/functions/_shared/contribution-access.ts supabase/functions/_shared/contribution-access.test.ts supabase/functions/_shared/nim.ts supabase/functions/_shared/nim.test.ts supabase/functions/tutor-v2/provider-order.ts supabase/functions/tutor-v2/provider-order.test.ts
+        run: deno lint supabase/functions/_shared/contribution-access.ts supabase/functions/_shared/contribution-access.test.ts supabase/functions/_shared/nim.ts supabase/functions/_shared/nim.test.ts supabase/functions/tutor-v2/provider-order.ts supabase/functions/tutor-v2/provider-order.test.ts supabase/functions/tutor-v2/hedged-stream.ts supabase/functions/tutor-v2/hedged-stream.test.ts
       - name: Test ownership and status rules
         run: deno test supabase/functions/_shared/contribution-access.test.ts
       - name: Test Groq streaming and continuation handling
@@ -29,5 +29,7 @@ jobs:
         run: deno test supabase/functions/_shared/nim.test.ts
       - name: Test tutor provider ordering and fallback safety
         run: deno test supabase/functions/tutor-v2/provider-order.test.ts
+      - name: Test hedged Gemini race, cancellation and exactly-once refunds
+        run: deno test supabase/functions/tutor-v2/hedged-stream.test.ts
       - name: Type-check Edge Functions
         run: deno check supabase/functions/extract-concepts/index.ts supabase/functions/validate-contribution/index.ts supabase/functions/tutor-v2/index.ts

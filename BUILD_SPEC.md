@@ -711,3 +711,14 @@ Per task: files changed, tests added, test counts, CI result, and anything you w
 - [x] Replaced broad content/blocked/filtered/safety substring matching with explicit provider safety-block markers. Other failures fall through to the retryable generic error mapping.
 - [x] Added focused tests for explicit safety markers and false positives.
 - Verification: GitHub Actions pending on this commit. No deployment, migration, or production change was performed.
+
+
+### Report back — Task I hedged Gemini streaming (GPT, 2026-12-20)
+
+- [x] Added a network-independent hedge coordinator. Gemini 3.1 starts immediately; Gemini 3.5 starts after `GEMINI_HEDGE_MS` (default 2,500 ms, bounded to 0–10,000 ms), or immediately if the primary attempt fails before visible text.
+- [x] Uses the first visible-text event as the winner. It immediately aborts the losing request; all later loser chunks are discarded. If both attempts fail before visible text, the existing NIM-then-Groq fallback path remains available.
+- [x] Preserved per-attempt first-token timeout (5 s), mid-stream silence timeout (20 s), and up to two MAX_TOKENS continuations. Callouts still run only after the winning teaching stream completes.
+- [x] Wrapped quota refunds in an exactly-once promise guard.
+- [x] Added request correlation IDs and lifecycle logs for attempt start/failure/completion, first-token latency, hedge start reason and delay, winner, loser cancellation, continuation attempts, truncation/reset, callouts, fallback provider, output chunk/character counts and request completion. Logs exclude prompts, response contents and API keys.
+- [x] Added seven Deno tests: fast primary avoids hedge; slow primary starts hedge and loses; immediate primary failure starts secondary; both fail before text; only winner text is emitted; winner/loser lifecycle monitoring; refund executes once.
+- Verification: GitHub Actions pending on this commit. No Edge Function deployment, migration, secret change, or production change was performed.

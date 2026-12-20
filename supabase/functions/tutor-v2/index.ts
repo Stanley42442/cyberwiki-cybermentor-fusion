@@ -22,6 +22,7 @@ import { streamGroq } from '../_shared/groq.ts';
 import { streamNim } from '../_shared/nim.ts';
 import { forModel, TUTOR_MODELS } from '../_shared/gemini-models.ts';
 import { composeGeminiSystem, sanitizeGeminiErrorText, serveWithGemini, serveWithGroq, shouldTryGroqFallback, shouldTryNimFallback, tutorProviderOrder } from './provider-order.ts';
+import { onceAsync, runHedgedStream } from './hedged-stream.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -186,11 +187,26 @@ type TutorGeminiPayload = Parameters<typeof forModel>[1] & {
   contents: { role: string; parts: { text: string }[] }[];
 };
 
+type GeminiHedgeOutput = {
+  model: string;
+  key: string;
+  full: string;
+  finish: string;
+  truncated: boolean;
+  firstTokenMs: number;
+  chunks: number;
+  chars: number;
+  thoughtParts: number;
+};
+
 // One streamed continuation/follow-up call. Returns the finishReason.
-async function complete(model: string, key: string, payload: TutorGeminiPayload, onText: (t: string) => void): Promise<string> {
+async function complete(model: string, key: string, payload: TutorGeminiPayload, onText: (t: string) => void, parentSignal?: AbortSignal): Promise<string> {
+  const signal = parentSignal
+    ? AbortSignal.any([parentSignal, AbortSignal.timeout(45_000)])
+    : AbortSignal.timeout(45_000);
   const r = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${key}&alt=sse`,
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(forModel(model, payload)), signal: AbortSignal.timeout(45_000) },
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(forModel(model, payload)), signal },
   );
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const reader = r.body!.getReader();
@@ -221,6 +237,7 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return errRes('POST only', 405);
   const t0 = Date.now();
+  const requestId = crypto.randomUUID();
 
   try {
     const auth = req.headers.get('Authorization');
@@ -242,7 +259,7 @@ Deno.serve(async (req) => {
     if (JSON.stringify(body).length > 200_000) return errRes('Payload too large', 413);
     const requestKind = body.v2?.kind ?? (body.json ? 'json' : 'teach');
     const requestClient = body.v2?.client ?? 'unknown';
-    console.info('[tutor-v2] request kind=' + requestKind + ' client=' + requestClient);
+    console.info('[tutor-v2] request kind=' + requestKind + ' client=' + requestClient + ' request_id=' + requestId);
 
     const last = [...body.contents].reverse().find(c => c.role === 'user')?.parts?.map(p => p.text).join(' ') ?? '';
     // Quiz and exam prompts are built by the app, so only chat messages are gated.
@@ -298,7 +315,7 @@ Deno.serve(async (req) => {
 
     const rl = await reserveCall(user.id, resolveLimit(profile?.tier ?? null, profile?.subscription_expires_at ?? null), sb);
     if (!rl.ok) return errRes(rl.reason, 429);
-    const refund = () => sb.rpc('refund_ai_call', { p_user_id: user.id, p_bucket: rl.bucket });
+    const refund = onceAsync(() => sb.rpc('refund_ai_call', { p_user_id: user.id, p_bucket: rl.bucket }));
 
     // ── JSON mode: validate first, charge only if the student gets usable JSON ──
     if (body.json) {
@@ -471,133 +488,225 @@ Deno.serve(async (req) => {
               }
             }
           } else if (!groqKey) console.warn('[tutor-v2] GROQ_API_KEY not set; using Gemini fallback');
-          const failures: Record<string, number> = {};
-          const permanentlyFailed = new Set<string>();
-          const attempts = TUTOR_MODELS.flatMap((model, m) => keys.slice(0, 2).map(key => ({ model, key, allowed: m + 1 })));
-          const geminiOutcome = await serveWithGemini(async () => {
-            for (const { model, key, allowed } of attempts) {
-            if (permanentlyFailed.has(model) || (failures[model] ?? 0) >= allowed) continue;
-            const fail = () => { failures[model] = (failures[model] ?? 0) + 1; };
-            const abort = new AbortController();
-            let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => abort.abort(new Error(`no first token in ${FIRST_TOKEN_MS}ms`)), FIRST_TOKEN_MS);
-            const rearm = (ms: number) => { if (timer) clearTimeout(timer); timer = setTimeout(() => abort.abort(new Error(`silent for ${ms}ms`)), ms); };
+          let geminiResult: {
+            model: string;
+            value: GeminiHedgeOutput;
+            hedged: boolean;
+            elapsedMs: number;
+          } | undefined;
 
+          if (keys.length) {
+            const hedgeMsRaw = Number(Deno.env.get('GEMINI_HEDGE_MS') ?? '2500');
+            const hedgeMs = Number.isFinite(hedgeMsRaw) ? Math.max(0, Math.min(10_000, hedgeMsRaw)) : 2500;
+            const hedgeModels = [TUTOR_MODELS[0], TUTOR_MODELS[1]] as const;
+            let hedgeStarted = false;
             try {
-              const r = await fetch(
-                `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${key}&alt=sse`,
-                {
-                  method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
-                  // A retry skips thinking so it can start sooner.
-                  body: JSON.stringify(forModel(model, Object.keys(failures).length
-                    ? { ...payload, generationConfig: { ...payload.generationConfig, thinkingConfig: { thinkingBudget: 0 } } }
-                    : payload)),
+              geminiResult = await runHedgedStream({
+                models: hedgeModels,
+                hedgeMs,
+                startAttempt: async (model, parentSignal, emit) => {
+                  const modelIndex = hedgeModels.indexOf(model as typeof hedgeModels[number]);
+                  const keyIndex = modelIndex === 0 ? 0 : Math.min(1, keys.length - 1);
+                  const key = keys[keyIndex];
+                  const attemptStartedAt = Date.now();
+                  const timeoutController = new AbortController();
+                  const abortFromParent = () => timeoutController.abort(
+                    parentSignal.reason ?? new DOMException('Hedge attempt cancelled', 'AbortError'),
+                  );
+                  if (parentSignal.aborted) abortFromParent();
+                  else parentSignal.addEventListener('abort', abortFromParent, { once: true });
+
+                  let timeoutPhase: 'first_token' | 'silence' = 'first_token';
+                  let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
+                    timeoutController.abort(new Error(`no first token in ${FIRST_TOKEN_MS}ms`));
+                  }, FIRST_TOKEN_MS);
+                  const rearmSilence = () => {
+                    if (timer) clearTimeout(timer);
+                    timeoutPhase = 'silence';
+                    timer = setTimeout(() => {
+                      timeoutController.abort(new Error(`silent for ${SILENCE_MS}ms`));
+                    }, SILENCE_MS);
+                  };
+
+                  let firstTokenAt = 0;
+                  let chunks = 0;
+                  let chars = 0;
+                  let thoughtParts = 0;
+                  let blockReason = '';
+                  let finish = '';
+                  let full = '';
+                  let truncated = false;
+
+                  console.info(`[tutor-v2] gemini attempt started request_id=${requestId} kind=${requestKind} client=${requestClient} model=${model} key_slot=${keyIndex + 1}`);
+
+                  try {
+                    const r = await fetch(
+                      `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${key}&alt=sse`,
+                      {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        signal: timeoutController.signal,
+                        body: JSON.stringify(forModel(model, payload)),
+                      },
+                    );
+                    if (!r.ok) {
+                      const detail = r.status === 400 || r.status === 404 ? geminiErrorDetail(await r.text()) : '';
+                      throw new Error(`HTTP ${r.status}${detail ? `: ${detail}` : ''}`);
+                    }
+                    if (!r.body) throw new Error('Gemini returned an empty response body');
+
+                    const reader = r.body.getReader();
+                    const dec = new TextDecoder();
+                    let buf = '';
+                    const processGeminiLine = (line: string) => {
+                      const j = parseGeminiSseLine(line);
+                      if (!j) return;
+                      const candidates = j.candidates as Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string; thought?: boolean }> } }> | undefined;
+                      const feedback = j.promptFeedback as { blockReason?: string } | undefined;
+                      blockReason = feedback?.blockReason ?? blockReason;
+                      const parts = candidates?.[0]?.content?.parts ?? [];
+                      thoughtParts += parts.filter(part => part.thought).length;
+                      finish = candidates?.[0]?.finishReason ?? finish;
+                      const chunk = parts.filter(part => part.text && !part.thought).map(part => part.text).join('');
+                      if (!chunk) return;
+                      if (!firstTokenAt) firstTokenAt = Date.now();
+                      chunks++;
+                      chars += chunk.length;
+                      full += chunk;
+                      rearmSilence();
+                      emit(chunk);
+                    };
+
+                    while (true) {
+                      const { done, value } = await reader.read();
+                      if (done) break;
+                      buf += dec.decode(value, { stream: true });
+                      const lines = buf.split('\\n');
+                      buf = lines.pop() ?? '';
+                      for (const line of lines) processGeminiLine(line.endsWith('\\r') ? line.slice(0, -1) : line);
+                    }
+                    buf += dec.decode();
+                    if (buf) processGeminiLine(buf.endsWith('\\r') ? buf.slice(0, -1) : buf);
+                    if (!firstTokenAt) {
+                      throw new Error(`empty stream finish=${finish || 'none'} blockReason=${blockReason || 'none'} thoughtParts=${thoughtParts}`);
+                    }
+
+                    for (let continuation = 0; continuation < 2 && finish === 'MAX_TOKENS'; continuation++) {
+                      const continuationStartedAt = Date.now();
+                      finish = await complete(model, key, {
+                        ...payload,
+                        contents: [...payload.contents,
+                          { role: 'model', parts: [{ text: full }] },
+                          { role: 'user', parts: [{ text: 'Continue exactly where you stopped. Do not repeat anything or add a preamble.' }] }],
+                      }, chunk => {
+                        if (!chunk) return;
+                        if (!firstTokenAt) firstTokenAt = Date.now();
+                        chunks++;
+                        chars += chunk.length;
+                        full += chunk;
+                        rearmSilence();
+                        emit(chunk);
+                      }, timeoutController.signal);
+                      console.info(`[tutor-v2] gemini continuation request_id=${requestId} kind=${requestKind} model=${model} attempt=${continuation + 1} duration_ms=${Date.now() - continuationStartedAt} finish=${finish || 'unknown'} chunks=${chunks} chars=${chars}`);
+                    }
+
+                    if (finish === 'MAX_TOKENS') {
+                      truncated = true;
+                      console.warn(`[tutor-v2] gemini continuation exhausted request_id=${requestId} kind=${requestKind} model=${model} continuation_limit=2 chars=${chars}`);
+                    }
+
+                    console.info(`[tutor-v2] gemini attempt completed request_id=${requestId} kind=${requestKind} model=${model} first_token_ms=${firstTokenAt - attemptStartedAt} duration_ms=${Date.now() - attemptStartedAt} chunks=${chunks} chars=${chars} thought_parts=${thoughtParts} finish=${finish || 'unknown'} truncated=${truncated}`);
+                    return {
+                      model, key, full, finish, truncated,
+                      firstTokenMs: firstTokenAt - attemptStartedAt,
+                      chunks, chars, thoughtParts,
+                    };
+                  } catch (error) {
+                    const message = redactSecrets(error instanceof Error ? error.message : String(error)).slice(0, 180);
+                    const status = message.match(/HTTP (\\d{3})/)?.[1] ?? (timeoutController.signal.aborted ? 'aborted' : 'network');
+                    console.warn(`[tutor-v2] gemini attempt failed request_id=${requestId} kind=${requestKind} client=${requestClient} model=${model} key_slot=${keyIndex + 1} status=${status} phase=${timeoutPhase} first_token_ms=${firstTokenAt ? firstTokenAt - attemptStartedAt : 'none'} duration_ms=${Date.now() - attemptStartedAt} chunks=${chunks} chars=${chars} detail=${message}`);
+                    throw error;
+                  } finally {
+                    if (timer) clearTimeout(timer);
+                    parentSignal.removeEventListener('abort', abortFromParent);
+                  }
                 },
-              );
-              if (!r.ok) {
-                const detail = r.status === 400 || r.status === 404 ? geminiErrorDetail(await r.text()) : '';
-                errs.push(`${model} …${key.slice(-4)} HTTP ${r.status}${detail ? `: ${detail}` : ''}`);
-                console.warn(`[tutor-v2] gemini attempt failed kind=${requestKind} model=${model} key=…${key.slice(-4)} status=${r.status}${detail ? ` detail=${detail}` : ''}`);
-                if (r.status === 400 || r.status === 404) permanentlyFailed.add(model);
-                else if (r.status >= 500) fail();
-                if (timer) clearTimeout(timer);
-                continue;
-              }
-              const reader = r.body!.getReader();
-              const dec = new TextDecoder();
-              let buf = '';
-              let full = '';
-              let finish = '';
-              let blockReason = '';
-              let thoughtParts = 0;
-              const processGeminiLine = (line: string) => {
-                const j = parseGeminiSseLine(line);
-                if (!j) return;
-                const candidates = j.candidates as Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string; thought?: boolean }> } }> | undefined;
-                const feedback = j.promptFeedback as { blockReason?: string } | undefined;
-                blockReason = feedback?.blockReason ?? blockReason;
-                const parts = candidates?.[0]?.content?.parts ?? [];
-                thoughtParts += parts.filter(p => p.thought).length;
-                finish = candidates?.[0]?.finishReason ?? finish;
-                const chunk = parts.filter(p => p.text && !p.thought).map(p => p.text).join('');
-                if (!chunk) return;
-                if (!sentAny) {
-                  send({ text: '[RESPONSE_START]\n' });
-                  console.log(`[tutor-v2] ttft=${Date.now() - t0}ms (setup=${dbMs}ms) kind=${requestKind} client=${requestClient} model=${model} user=${user.id.slice(0, 8)}`);
-                  sentAny = true;
-                }
-                anyTextEmitted = true;
-                rearm(SILENCE_MS);
-                full += chunk;
-                send({ text: redactSecrets(chunk) });
-              };
-              while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                buf += dec.decode(value, { stream: true });
-                const lines = buf.split('\n');
-                buf = lines.pop() ?? '';
-                for (const line of lines) processGeminiLine(line.endsWith('\r') ? line.slice(0, -1) : line);
-              }
-              buf += dec.decode();
-              if (buf) processGeminiLine(buf.endsWith('\r') ? buf.slice(0, -1) : buf);
-              if (timer) clearTimeout(timer);
-              if (!sentAny) { errs.push(`…${key.slice(-4)} empty stream`); console.warn(`[tutor-v2] gemini attempt failed kind=${requestKind} model=${model} key=…${key.slice(-4)} status=empty finish=${finish || 'none'} blockReason=${blockReason || 'none'} thoughtParts=${thoughtParts}`); continue; }
-
-              // Cut off at the output ceiling: continue where it stopped (max 2 more calls)
-              for (let n = 0; n < 2 && finish === 'MAX_TOKENS'; n++) {
-                const more = await complete(model, key, {
-                  ...payload,
-                  contents: [...payload.contents,
-                    { role: 'model', parts: [{ text: full }] },
-                    { role: 'user', parts: [{ text: 'Continue exactly where you stopped. Do not repeat anything or add a preamble.' }] }],
-                }, chunk => { anyTextEmitted = true; full += chunk; send({ text: redactSecrets(chunk) }); });
-                finish = more;
-              }
-
-              if (finish === 'MAX_TOKENS') {
-                errs.push(`${model} remained truncated after two continuation attempts`);
-                if (sentAny) { send({ reset: true }); sentAny = false; }
-                anyTextEmitted = false;
-                fail();
-                continue;
-              }
-
-              // Callouts: a second call with its own output budget. A failure here is not fatal;
-              // the client then generates them the old way.
-              if (body.followup?.system) {
-                try {
-                  await complete(model, key, {
-                    system_instruction: { parts: [{ text: body.followup.system.replace('{{TEACHING}}', () => full.slice(0, 6000)) }] },
-                    contents: [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
-                    generationConfig: { ...payload.generationConfig, maxOutputTokens: 4096, thinkingConfig: { thinkingBudget: 512 } },
-                  }, chunk => send({ callout: redactSecrets(chunk) }));
-                } catch (e) { console.warn('[tutor-v2] callouts failed:', (e as Error).message); }
-              }
-
-              // Success: the reserved message stands
-              send({ finish });
-              send({ usage: { today: rl.today, limit: rl.limit } });
-              console.log(`[tutor-v2] done kind=${requestKind} client=${requestClient} total=${Date.now() - t0}ms`);
-              ctrl.close();
-              return 'done';
-            } catch (e) {
-              if (timer) clearTimeout(timer);
-              errs.push(`${model} …${key.slice(-4)} ${(e as Error).message}`);
-              console.warn(`[tutor-v2] gemini attempt failed kind=${requestKind} model=${model} key=…${key.slice(-4)} status=network detail=${redactSecrets((e as Error).message).slice(0, 160)}`);
-              fail();
-              if (sentAny) {
-                // Mid-stream failure: do not mix two models' text; let the client fall back and reset.
+                onText: chunk => {
+                  if (!sentAny) {
+                    send({ text: '[RESPONSE_START]\\n' });
+                    console.info(`[tutor-v2] ttft=${Date.now() - t0}ms setup_ms=${dbMs} kind=${requestKind} client=${requestClient} request_id=${requestId}`);
+                    sentAny = true;
+                  }
+                  anyTextEmitted = true;
+                  send({ text: redactSecrets(chunk) });
+                },
+                onAttemptStart: model => {
+                  console.info(`[tutor-v2] hedge attempt registered request_id=${requestId} kind=${requestKind} model=${model}`);
+                },
+                onHedgeStarted: (model, afterMs, reason) => {
+                  hedgeStarted = true;
+                  console.info(`[tutor-v2] hedge started kind=${requestKind} client=${requestClient} request_id=${requestId} model=${model} after=${afterMs}ms reason=${reason} hedge_count=1`);
+                },
+                onWinner: (model, afterMs) => {
+                  console.info(`[tutor-v2] hedge winner=${model} kind=${requestKind} client=${requestClient} request_id=${requestId} after=${afterMs}ms hedged=${hedgeStarted}`);
+                },
+                onLoserAbort: (model, winnerModel) => {
+                  console.info(`[tutor-v2] hedge loser aborted request_id=${requestId} loser=${model} winner=${winnerModel}`);
+                },
+              });
+            } catch (error) {
+              const detail = redactSecrets(error instanceof Error ? error.message : String(error)).slice(0, 500);
+              errs.push(`Gemini hedge: ${detail}`);
+              console.warn(`[tutor-v2] gemini hedge exhausted request_id=${requestId} kind=${requestKind} client=${requestClient} duration_ms=${Date.now() - t0} attempts=2 visible_text=${anyTextEmitted} next_provider=${nimApiKeys.length ? 'nim' : groqKey ? 'groq' : 'none'} detail=${detail}`);
+              if (anyTextEmitted) {
                 await refund();
-                send({ error: `stream interrupted: ${(e as Error).message}` });
+                send({ error: 'Gemini stream interrupted after the winning model started; retry the request.' });
                 ctrl.close();
                 return 'done';
               }
             }
+          } else {
+            console.warn(`[tutor-v2] Gemini skipped request_id=${requestId} kind=${requestKind} reason=no_GEMINI_API_KEYS`);
+          }
+
+          if (geminiResult) {
+            const result = geminiResult.value;
+            console.info(`[tutor-v2] gemini selected request_id=${requestId} kind=${requestKind} client=${requestClient} model=${result.model} hedge_used=${geminiResult.hedged} first_token_ms=${result.firstTokenMs} duration_ms=${geminiResult.elapsedMs} chunks=${result.chunks} chars=${result.chars} finish=${result.finish || 'unknown'}`);
+            if (result.truncated) {
+              send({ reset: true });
+              sentAny = false;
+              anyTextEmitted = false;
+              console.warn(`[tutor-v2] gemini output reset request_id=${requestId} model=${result.model} reason=max_tokens_after_two_continuations next_provider=${nimApiKeys.length ? 'nim' : groqKey ? 'groq' : 'none'}`);
+            } else {
+              if (body.followup?.system) {
+                const calloutStartedAt = Date.now();
+                let calloutChunks = 0;
+                let calloutChars = 0;
+                console.info(`[tutor-v2] callouts started request_id=${requestId} kind=${requestKind} model=${result.model}`);
+                try {
+                  await complete(result.model, result.key, {
+                    system_instruction: { parts: [{ text: body.followup.system.replace('{{TEACHING}}', result.full.slice(0, 6000)) }] },
+                    contents: [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
+                    generationConfig: { ...payload.generationConfig, maxOutputTokens: 4096, thinkingConfig: { thinkingBudget: 512 } },
+                  }, chunk => {
+                    calloutChunks++;
+                    calloutChars += chunk.length;
+                    send({ callout: redactSecrets(chunk) });
+                  });
+                  console.info(`[tutor-v2] callouts completed request_id=${requestId} model=${result.model} duration_ms=${Date.now() - calloutStartedAt} chunks=${calloutChunks} chars=${calloutChars}`);
+                } catch (error) {
+                  console.warn(`[tutor-v2] callouts failed request_id=${requestId} model=${result.model} duration_ms=${Date.now() - calloutStartedAt} detail=${redactSecrets((error as Error).message).slice(0, 180)}`);
+                }
+              }
+              send({ finish: result.finish });
+              send({ usage: { today: rl.today, limit: rl.limit } });
+              console.info(`[tutor-v2] done kind=${requestKind} client=${requestClient} request_id=${requestId} model=${result.model} hedge_used=${geminiResult.hedged} total_ms=${Date.now() - t0} chars=${result.chars}`);
+              ctrl.close();
+              return 'done';
             }
-            return 'failed_before_text';
-          });
-          if (geminiOutcome === 'done') return;
-          // NIM is the middle fallback. Only a pre-output failure may continue.
+          }
+          // NIM is the middle fallback. Only a pre-output failure or a reset truncated
+          // response may continue to the next provider.
           if (nimApiKeys.length && shouldTryNimFallback(primary, anyTextEmitted)) {
             try {
               let nimFull = '';
@@ -607,7 +716,7 @@ Deno.serve(async (req) => {
                 nimFull += chunk;
                 send({ text: redactSecrets(chunk) });
               }, false, priority, suffix, requestKind);
-              console.log(`[tutor-v2] served by NIM fallback ${result.model} finish=${result.finishReason} total=${Date.now() - t0}ms`);
+              console.log(`[tutor-v2] served by NIM fallback request_id=${requestId} kind=${requestKind} client=${requestClient} model=${result.model} finish=${result.finishReason} total_ms=${Date.now() - t0}`);
               if (body.followup?.system) {
                 try {
                   await runNimProvider(nimApiKeys, body.followup.system.replace('{{TEACHING}}', nimFull.slice(0, 6000)),
@@ -648,7 +757,7 @@ Deno.serve(async (req) => {
               );
               if (outcome === 'failed_before_text') throw groqError ?? new Error('Groq fallback failed before visible output');
               const result = groqResult!;
-              console.log(`[tutor-v2] served by Groq fallback ${result.model} finish=${result.finishReason ?? 'unknown'} total=${Date.now() - t0}ms`);
+              console.log(`[tutor-v2] served by Groq fallback request_id=${requestId} kind=${requestKind} client=${requestClient} model=${result.model} finish=${result.finishReason ?? 'unknown'} total_ms=${Date.now() - t0}`);
               if (body.followup?.system) {
                 try {
                   console.log(`[tutor-v2] request kind=callouts parent_kind=${requestKind}`);
@@ -671,7 +780,7 @@ Deno.serve(async (req) => {
               }
             }
           }
-          console.warn(`[tutor-v2] Groq and Gemini providers failed after ${Date.now() - t0}ms: ${errs.join(' | ').slice(0, 900)}`);
+          console.warn(`[tutor-v2] all providers failed request_id=${requestId} kind=${requestKind} client=${requestClient} total_ms=${Date.now() - t0} next=none errors=${errs.join(' | ').slice(0, 900)}`);
           await refund();
           send({ error: `tutor-v2 unavailable: ${errs.slice(-2).join(' | ')}` });
         } catch (unexpected) {
@@ -684,7 +793,7 @@ Deno.serve(async (req) => {
 
     return new Response(stream, { headers: { ...cors, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } });
   } catch (e) {
-    console.error('[tutor-v2] fatal:', e);
+    console.error('[tutor-v2] fatal request_id=' + requestId + ':', e);
     return errRes((e as Error).message, 500);
   }
 });
