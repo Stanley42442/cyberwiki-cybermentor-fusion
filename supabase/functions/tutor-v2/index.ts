@@ -605,12 +605,12 @@ Deno.serve(async (req) => {
                       const { done, value } = await reader.read();
                       if (done) break;
                       buf += dec.decode(value, { stream: true });
-                      const lines = buf.split('\\n');
+                      const lines = buf.split('\n');
                       buf = lines.pop() ?? '';
-                      for (const line of lines) processGeminiLine(line.endsWith('\\r') ? line.slice(0, -1) : line);
+                      for (const line of lines) processGeminiLine(line.endsWith('\r') ? line.slice(0, -1) : line);
                     }
                     buf += dec.decode();
-                    if (buf) processGeminiLine(buf.endsWith('\\r') ? buf.slice(0, -1) : buf);
+                    if (buf) processGeminiLine(buf.endsWith('\r') ? buf.slice(0, -1) : buf);
                     if (!firstTokenAt) {
                       throw new Error(`empty stream finish=${finish || 'none'} blockReason=${blockReason || 'none'} thoughtParts=${thoughtParts}`);
                     }
@@ -647,7 +647,7 @@ Deno.serve(async (req) => {
                     };
                   } catch (error) {
                     const message = redactSecrets(error instanceof Error ? error.message : String(error)).slice(0, 180);
-                    const status = message.match(/HTTP (\\d{3})/)?.[1] ?? (timeoutController.signal.aborted ? 'aborted' : 'network');
+                    const status = message.match(/HTTP (\d{3})/)?.[1] ?? (timeoutController.signal.aborted ? 'aborted' : 'network');
                     console.warn(`[tutor-v2] gemini attempt failed request_id=${requestId} kind=${requestKind} client=${requestClient} model=${model} key_slot=${keyIndex + 1} status=${status} phase=${timeoutPhase} first_token_ms=${firstTokenAt ? firstTokenAt - attemptStartedAt : 'none'} duration_ms=${Date.now() - attemptStartedAt} chunks=${chunks} chars=${chars} detail=${message}`);
                     throw error;
                   } finally {

@@ -723,3 +723,7 @@ Per task: files changed, tests added, test counts, CI result, and anything you w
 - [x] Added quota observability for reservations, denials, refund start, refund success and refund failure. Refund execution remains guarded by a cached promise so concurrent failure paths cannot refund twice. Logs exclude prompts, response contents and API keys.
 - [x] Added seven Deno tests: fast primary avoids hedge; slow primary starts hedge and loses; immediate primary failure starts secondary; both fail before text; only winner text is emitted; winner/loser lifecycle monitoring; refund executes once.
 - Verification: all three workflows passed on `d11c4a4`: Edge Function security (41 Deno tests across five suites, including all 7 hedge tests), AI V2 safety/type checks, and client lesson flow (Vitest, type regression guard, builds with AI V2 enabled and disabled). No Edge Function deployment, migration, secret change, or production change was performed.
+
+### Claude review of Tasks I/J (index.ts)
+- Found and fixed: the hedge stream parser in `index.ts` had double-escaped literals (`split('\\n')`, `'\\r'`, `/HTTP (\\d{3})/`), so SSE lines were never split and Gemini would always fail with "empty stream". Now `'\n'`, `'\r'`, `\d`. This is the same class of bug as f8e286c.
+- Please add a Deno test that feeds a multi-line SSE body through the Gemini parse path (extract the line parser into a helper) so this cannot regress.
