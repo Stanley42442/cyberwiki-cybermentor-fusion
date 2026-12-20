@@ -220,7 +220,9 @@ export async function runHedgedStream<T>(
 }
 
 /** Cache the first refund promise so concurrent failure paths can never refund twice. */
-export function onceAsync<T>(operation: () => Promise<T>): () => Promise<T> {
+export function onceAsync<T>(
+  operation: () => T | PromiseLike<T>,
+): () => Promise<T> {
   let pending: Promise<T> | undefined;
   return () => {
     if (!pending) pending = Promise.resolve().then(operation);
