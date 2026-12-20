@@ -442,7 +442,7 @@ Deno.serve(async (req) => {
             try {
               let nimFull = '';
               const result = await runNimProvider(nimApiKeys, system, body.contents, chunk => {
-                if (!sentAny) { send({ text: '[RESPONSE_START]\\n' }); sentAny = true; }
+                if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
                 anyTextEmitted = true;
                 nimFull += chunk;
                 send({ text: redactSecrets(chunk) });
@@ -600,7 +600,7 @@ Deno.serve(async (req) => {
             try {
               let nimFull = '';
               const result = await runNimProvider(nimApiKeys, system, body.contents, chunk => {
-                if (!sentAny) { send({ text: '[RESPONSE_START]\\n' }); sentAny = true; }
+                if (!sentAny) { send({ text: '[RESPONSE_START]\n' }); sentAny = true; }
                 anyTextEmitted = true;
                 nimFull += chunk;
                 send({ text: redactSecrets(chunk) });
