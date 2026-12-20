@@ -29,7 +29,7 @@ const cors = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-const FIRST_TOKEN_MS = 8_000;   // per key
+const FIRST_TOKEN_MS = 5_000;   // per key (typical ttft is under 2.5s)
 const SILENCE_MS = 20_000;      // mid-stream inactivity
 // Thinking is off, so the old 8,192 'thinking eats the budget' ceiling should not bind. Override with the
 // TUTOR_V2_MAX_OUTPUT secret if a test (finishReason / output tokens) shows a different real limit.
