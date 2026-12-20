@@ -593,7 +593,7 @@ Claude will deploy after this push and read live logs. Production stays on v7 un
 - [x] Increased NIM history to 12,000 characters by default, configurable with `NIM_HISTORY_CHARS`.
 - [x] Tagged NIM follow-up callout requests with `kind='callouts'` and corrected JSON-mode fallback indentation.
 - [x] Added the three requested regression tests: budget exhaustion yields to Groq; HTTP 400 does not retry another key/model; reasoning-only events keep the stream alive and are never forwarded.
-- Verification: pending GitHub Actions on this commit. No deployment, migration, or production change was performed.
+- Verification: all three GitHub Actions workflows passed on current `development` head `d11c4a4` (AI V2 safety, Edge Function security and client lesson flow). No deployment, migration, or production change was performed.
 
 ## 12. Task G: shrink and de-duplicate the tutor prompt (Claude, 2026-12-19; owner approved)
 Do AFTER 11.1 is pushed and verified. Prompt text changes behaviour, so go in small steps and compare outputs. Do not deploy.
@@ -710,7 +710,7 @@ Per task: files changed, tests added, test counts, CI result, and anything you w
 - [x] Course and Career tutor requests identify their client (course / career); the Edge Function logs request kind/client and includes client in Gemini TTFT and completion logs.
 - [x] Replaced broad content/blocked/filtered/safety substring matching with explicit provider safety-block markers. Other failures fall through to the retryable generic error mapping.
 - [x] Added focused tests for explicit safety markers and false positives.
-- Verification: GitHub Actions pending on this commit. No deployment, migration, or production change was performed.
+- Verification: all three GitHub Actions workflows passed on the current `development` tree `d11c4a4`, including the client lesson-flow tests and both AI V2 build modes. No deployment, migration, or production change was performed.
 
 
 ### Report back — Task I hedged Gemini streaming (GPT, 2026-12-20)
@@ -722,4 +722,4 @@ Per task: files changed, tests added, test counts, CI result, and anything you w
 - [x] Added request correlation IDs and lifecycle logs for attempt start/failure/completion, first-token latency, hedge start reason and delay, winner, loser cancellation, continuation attempts, truncation/reset, callouts, primary/fallback provider starts, output chunk/character counts and request completion.
 - [x] Added quota observability for reservations, denials, refund start, refund success and refund failure. Refund execution remains guarded by a cached promise so concurrent failure paths cannot refund twice. Logs exclude prompts, response contents and API keys.
 - [x] Added seven Deno tests: fast primary avoids hedge; slow primary starts hedge and loses; immediate primary failure starts secondary; both fail before text; only winner text is emitted; winner/loser lifecycle monitoring; refund executes once.
-- Verification: GitHub Actions pending on this commit. No Edge Function deployment, migration, secret change, or production change was performed.
+- Verification: all three workflows passed on `d11c4a4`: Edge Function security (41 Deno tests across five suites, including all 7 hedge tests), AI V2 safety/type checks, and client lesson flow (Vitest, type regression guard, builds with AI V2 enabled and disabled). No Edge Function deployment, migration, secret change, or production change was performed.
