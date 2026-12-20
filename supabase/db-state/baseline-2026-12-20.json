@@ -1,0 +1,3422 @@
+{
+ "columns": [
+  {
+   "c": "id",
+   "def": "'main'::text",
+   "null": "NO",
+   "t": "about_page_content",
+   "type": "text"
+  },
+  {
+   "c": "founder_name",
+   "def": "'Your Name Here'::text",
+   "null": "NO",
+   "t": "about_page_content",
+   "type": "text"
+  },
+  {
+   "c": "founder_title",
+   "def": "'Cybersecurity Student, UNIPORT \u2022 Sole Builder'::text",
+   "null": "NO",
+   "t": "about_page_content",
+   "type": "text"
+  },
+  {
+   "c": "founder_photo_url",
+   "def": null,
+   "null": "YES",
+   "t": "about_page_content",
+   "type": "text"
+  },
+  {
+   "c": "founder_story",
+   "def": "'Write your story here.'::text",
+   "null": "NO",
+   "t": "about_page_content",
+   "type": "text"
+  },
+  {
+   "c": "updated_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "about_page_content",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "updated_by",
+   "def": null,
+   "null": "YES",
+   "t": "about_page_content",
+   "type": "uuid"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "academic_events",
+   "type": "uuid"
+  },
+  {
+   "c": "title",
+   "def": null,
+   "null": "NO",
+   "t": "academic_events",
+   "type": "text"
+  },
+  {
+   "c": "description",
+   "def": null,
+   "null": "YES",
+   "t": "academic_events",
+   "type": "text"
+  },
+  {
+   "c": "event_type",
+   "def": null,
+   "null": "NO",
+   "t": "academic_events",
+   "type": "text"
+  },
+  {
+   "c": "start_date",
+   "def": null,
+   "null": "NO",
+   "t": "academic_events",
+   "type": "date"
+  },
+  {
+   "c": "end_date",
+   "def": null,
+   "null": "YES",
+   "t": "academic_events",
+   "type": "date"
+  },
+  {
+   "c": "year_levels",
+   "def": null,
+   "null": "YES",
+   "t": "academic_events",
+   "type": "ARRAY"
+  },
+  {
+   "c": "created_by",
+   "def": null,
+   "null": "YES",
+   "t": "academic_events",
+   "type": "uuid"
+  },
+  {
+   "c": "created_at",
+   "def": "now()",
+   "null": "YES",
+   "t": "academic_events",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "admin_audit_log",
+   "type": "uuid"
+  },
+  {
+   "c": "admin_id",
+   "def": null,
+   "null": "NO",
+   "t": "admin_audit_log",
+   "type": "uuid"
+  },
+  {
+   "c": "admin_name",
+   "def": null,
+   "null": "NO",
+   "t": "admin_audit_log",
+   "type": "text"
+  },
+  {
+   "c": "action",
+   "def": null,
+   "null": "NO",
+   "t": "admin_audit_log",
+   "type": "text"
+  },
+  {
+   "c": "target_type",
+   "def": null,
+   "null": "NO",
+   "t": "admin_audit_log",
+   "type": "text"
+  },
+  {
+   "c": "target_id",
+   "def": null,
+   "null": "NO",
+   "t": "admin_audit_log",
+   "type": "text"
+  },
+  {
+   "c": "details",
+   "def": null,
+   "null": "YES",
+   "t": "admin_audit_log",
+   "type": "jsonb"
+  },
+  {
+   "c": "created_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "admin_audit_log",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "ai_literacy_topics",
+   "type": "uuid"
+  },
+  {
+   "c": "career_id",
+   "def": null,
+   "null": "NO",
+   "t": "ai_literacy_topics",
+   "type": "text"
+  },
+  {
+   "c": "slug",
+   "def": null,
+   "null": "NO",
+   "t": "ai_literacy_topics",
+   "type": "text"
+  },
+  {
+   "c": "title",
+   "def": null,
+   "null": "NO",
+   "t": "ai_literacy_topics",
+   "type": "text"
+  },
+  {
+   "c": "description",
+   "def": null,
+   "null": "YES",
+   "t": "ai_literacy_topics",
+   "type": "text"
+  },
+  {
+   "c": "topic_order",
+   "def": "0",
+   "null": "NO",
+   "t": "ai_literacy_topics",
+   "type": "integer"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "NO",
+   "t": "ai_rate_limits",
+   "type": "uuid"
+  },
+  {
+   "c": "minute_bucket",
+   "def": null,
+   "null": "NO",
+   "t": "ai_rate_limits",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "call_count",
+   "def": "0",
+   "null": "NO",
+   "t": "ai_rate_limits",
+   "type": "integer"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "NO",
+   "t": "chat_memory",
+   "type": "uuid"
+  },
+  {
+   "c": "chat_key",
+   "def": null,
+   "null": "NO",
+   "t": "chat_memory",
+   "type": "text"
+  },
+  {
+   "c": "summary",
+   "def": "''::text",
+   "null": "NO",
+   "t": "chat_memory",
+   "type": "text"
+  },
+  {
+   "c": "facts",
+   "def": "'[]'::jsonb",
+   "null": "NO",
+   "t": "chat_memory",
+   "type": "jsonb"
+  },
+  {
+   "c": "covered",
+   "def": "0",
+   "null": "NO",
+   "t": "chat_memory",
+   "type": "integer"
+  },
+  {
+   "c": "updated_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "chat_memory",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "chat_threads",
+   "type": "uuid"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "NO",
+   "t": "chat_threads",
+   "type": "uuid"
+  },
+  {
+   "c": "course_id",
+   "def": null,
+   "null": "NO",
+   "t": "chat_threads",
+   "type": "text"
+  },
+  {
+   "c": "topic_id",
+   "def": null,
+   "null": "NO",
+   "t": "chat_threads",
+   "type": "uuid"
+  },
+  {
+   "c": "title",
+   "def": null,
+   "null": "NO",
+   "t": "chat_threads",
+   "type": "text"
+  },
+  {
+   "c": "created_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "chat_threads",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "concept_edges",
+   "type": "uuid"
+  },
+  {
+   "c": "course_id",
+   "def": null,
+   "null": "NO",
+   "t": "concept_edges",
+   "type": "text"
+  },
+  {
+   "c": "from_id",
+   "def": null,
+   "null": "NO",
+   "t": "concept_edges",
+   "type": "uuid"
+  },
+  {
+   "c": "to_id",
+   "def": null,
+   "null": "NO",
+   "t": "concept_edges",
+   "type": "uuid"
+  },
+  {
+   "c": "relation",
+   "def": "'related'::text",
+   "null": "NO",
+   "t": "concept_edges",
+   "type": "text"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "concept_nodes",
+   "type": "uuid"
+  },
+  {
+   "c": "course_id",
+   "def": null,
+   "null": "NO",
+   "t": "concept_nodes",
+   "type": "text"
+  },
+  {
+   "c": "card_id",
+   "def": null,
+   "null": "YES",
+   "t": "concept_nodes",
+   "type": "uuid"
+  },
+  {
+   "c": "label",
+   "def": null,
+   "null": "NO",
+   "t": "concept_nodes",
+   "type": "text"
+  },
+  {
+   "c": "summary",
+   "def": "''::text",
+   "null": "NO",
+   "t": "concept_nodes",
+   "type": "text"
+  },
+  {
+   "c": "created_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "concept_nodes",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "(gen_random_uuid())::text",
+   "null": "NO",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "course_id",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "content_type",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "title",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "content",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "author_id",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "uuid"
+  },
+  {
+   "c": "author_mat_number",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "author_mat",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "author_name",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "status",
+   "def": "'under_review'::text",
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "submitted_at",
+   "def": "now()",
+   "null": "YES",
+   "t": "contributions",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "updated_at",
+   "def": "now()",
+   "null": "YES",
+   "t": "contributions",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "reviewed_at",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "reviewed_by",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "review_outcome",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "ai_rejection_reason",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "accuracy_score",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "numeric"
+  },
+  {
+   "c": "is_fast_track",
+   "def": "false",
+   "null": "YES",
+   "t": "contributions",
+   "type": "boolean"
+  },
+  {
+   "c": "is_edited",
+   "def": "false",
+   "null": "YES",
+   "t": "contributions",
+   "type": "boolean"
+  },
+  {
+   "c": "pdf_url",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "video_url",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "what_it_adds",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "raw_extractions",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "extraction_status",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "contribution_type",
+   "def": "'class_notes'::text",
+   "null": "NO",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "extraction_failure_reason",
+   "def": null,
+   "null": "YES",
+   "t": "contributions",
+   "type": "text"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "conversations",
+   "type": "uuid"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "NO",
+   "t": "conversations",
+   "type": "uuid"
+  },
+  {
+   "c": "topic_id",
+   "def": null,
+   "null": "NO",
+   "t": "conversations",
+   "type": "text"
+  },
+  {
+   "c": "mode",
+   "def": null,
+   "null": "NO",
+   "t": "conversations",
+   "type": "text"
+  },
+  {
+   "c": "messages",
+   "def": "'[]'::jsonb",
+   "null": "YES",
+   "t": "conversations",
+   "type": "jsonb"
+  },
+  {
+   "c": "updated_at",
+   "def": "now()",
+   "null": "YES",
+   "t": "conversations",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "course_topics",
+   "type": "uuid"
+  },
+  {
+   "c": "course_id",
+   "def": null,
+   "null": "NO",
+   "t": "course_topics",
+   "type": "text"
+  },
+  {
+   "c": "name",
+   "def": null,
+   "null": "NO",
+   "t": "course_topics",
+   "type": "text"
+  },
+  {
+   "c": "slug",
+   "def": null,
+   "null": "NO",
+   "t": "course_topics",
+   "type": "text"
+  },
+  {
+   "c": "description",
+   "def": null,
+   "null": "YES",
+   "t": "course_topics",
+   "type": "text"
+  },
+  {
+   "c": "topic_order",
+   "def": "0",
+   "null": "NO",
+   "t": "course_topics",
+   "type": "integer"
+  },
+  {
+   "c": "source_section",
+   "def": null,
+   "null": "YES",
+   "t": "course_topics",
+   "type": "text"
+  },
+  {
+   "c": "extracted_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "course_topics",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": null,
+   "null": "NO",
+   "t": "courses",
+   "type": "text"
+  },
+  {
+   "c": "code",
+   "def": null,
+   "null": "NO",
+   "t": "courses",
+   "type": "text"
+  },
+  {
+   "c": "title",
+   "def": null,
+   "null": "NO",
+   "t": "courses",
+   "type": "text"
+  },
+  {
+   "c": "description",
+   "def": "''::text",
+   "null": "NO",
+   "t": "courses",
+   "type": "text"
+  },
+  {
+   "c": "year_level",
+   "def": "1",
+   "null": "NO",
+   "t": "courses",
+   "type": "integer"
+  },
+  {
+   "c": "semester",
+   "def": "1",
+   "null": "NO",
+   "t": "courses",
+   "type": "integer"
+  },
+  {
+   "c": "department",
+   "def": "'cybersecurity'::text",
+   "null": "NO",
+   "t": "courses",
+   "type": "text"
+  },
+  {
+   "c": "prerequisites",
+   "def": "'{}'::text[]",
+   "null": "NO",
+   "t": "courses",
+   "type": "ARRAY"
+  },
+  {
+   "c": "leads_to",
+   "def": "'{}'::text[]",
+   "null": "NO",
+   "t": "courses",
+   "type": "ARRAY"
+  },
+  {
+   "c": "visible",
+   "def": "true",
+   "null": "NO",
+   "t": "courses",
+   "type": "boolean"
+  },
+  {
+   "c": "active",
+   "def": "true",
+   "null": "NO",
+   "t": "courses",
+   "type": "boolean"
+  },
+  {
+   "c": "created_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "courses",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "updated_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "courses",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "exam_dates",
+   "type": "uuid"
+  },
+  {
+   "c": "course_id",
+   "def": null,
+   "null": "NO",
+   "t": "exam_dates",
+   "type": "text"
+  },
+  {
+   "c": "exam_date",
+   "def": null,
+   "null": "NO",
+   "t": "exam_dates",
+   "type": "date"
+  },
+  {
+   "c": "exam_type",
+   "def": "'main'::text",
+   "null": "NO",
+   "t": "exam_dates",
+   "type": "text"
+  },
+  {
+   "c": "label",
+   "def": null,
+   "null": "YES",
+   "t": "exam_dates",
+   "type": "text"
+  },
+  {
+   "c": "created_by",
+   "def": null,
+   "null": "YES",
+   "t": "exam_dates",
+   "type": "uuid"
+  },
+  {
+   "c": "created_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "exam_dates",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "exam_results",
+   "type": "uuid"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "NO",
+   "t": "exam_results",
+   "type": "uuid"
+  },
+  {
+   "c": "topic_id",
+   "def": null,
+   "null": "NO",
+   "t": "exam_results",
+   "type": "text"
+  },
+  {
+   "c": "score",
+   "def": null,
+   "null": "NO",
+   "t": "exam_results",
+   "type": "integer"
+  },
+  {
+   "c": "total",
+   "def": "45",
+   "null": "NO",
+   "t": "exam_results",
+   "type": "integer"
+  },
+  {
+   "c": "grade",
+   "def": null,
+   "null": "NO",
+   "t": "exam_results",
+   "type": "text"
+  },
+  {
+   "c": "feedback_json",
+   "def": "'[]'::jsonb",
+   "null": "YES",
+   "t": "exam_results",
+   "type": "jsonb"
+  },
+  {
+   "c": "taken_at",
+   "def": "now()",
+   "null": "YES",
+   "t": "exam_results",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "feedback",
+   "type": "uuid"
+  },
+  {
+   "c": "category",
+   "def": "'other'::text",
+   "null": "NO",
+   "t": "feedback",
+   "type": "text"
+  },
+  {
+   "c": "title",
+   "def": null,
+   "null": "NO",
+   "t": "feedback",
+   "type": "text"
+  },
+  {
+   "c": "description",
+   "def": null,
+   "null": "NO",
+   "t": "feedback",
+   "type": "text"
+  },
+  {
+   "c": "contact_email",
+   "def": null,
+   "null": "YES",
+   "t": "feedback",
+   "type": "text"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "YES",
+   "t": "feedback",
+   "type": "uuid"
+  },
+  {
+   "c": "status",
+   "def": "'open'::text",
+   "null": "NO",
+   "t": "feedback",
+   "type": "text"
+  },
+  {
+   "c": "group_key",
+   "def": null,
+   "null": "YES",
+   "t": "feedback",
+   "type": "text"
+  },
+  {
+   "c": "upvotes",
+   "def": "1",
+   "null": "YES",
+   "t": "feedback",
+   "type": "integer"
+  },
+  {
+   "c": "page_url",
+   "def": null,
+   "null": "YES",
+   "t": "feedback",
+   "type": "text"
+  },
+  {
+   "c": "created_at",
+   "def": "now()",
+   "null": "YES",
+   "t": "feedback",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "resolved_at",
+   "def": null,
+   "null": "YES",
+   "t": "feedback",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": null,
+   "null": "NO",
+   "t": "keep_alive_log",
+   "type": "integer"
+  },
+  {
+   "c": "last_ping",
+   "def": "now()",
+   "null": "NO",
+   "t": "keep_alive_log",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "knowledge_bases",
+   "type": "uuid"
+  },
+  {
+   "c": "type",
+   "def": null,
+   "null": "NO",
+   "t": "knowledge_bases",
+   "type": "text"
+  },
+  {
+   "c": "entity_id",
+   "def": null,
+   "null": "NO",
+   "t": "knowledge_bases",
+   "type": "text"
+  },
+  {
+   "c": "title",
+   "def": null,
+   "null": "NO",
+   "t": "knowledge_bases",
+   "type": "text"
+  },
+  {
+   "c": "content",
+   "def": "''::text",
+   "null": "NO",
+   "t": "knowledge_bases",
+   "type": "text"
+  },
+  {
+   "c": "word_count",
+   "def": null,
+   "null": "YES",
+   "t": "knowledge_bases",
+   "type": "integer"
+  },
+  {
+   "c": "quality_score",
+   "def": "0",
+   "null": "YES",
+   "t": "knowledge_bases",
+   "type": "integer"
+  },
+  {
+   "c": "is_ready",
+   "def": "false",
+   "null": "NO",
+   "t": "knowledge_bases",
+   "type": "boolean"
+  },
+  {
+   "c": "generated_by",
+   "def": "'ai'::text",
+   "null": "NO",
+   "t": "knowledge_bases",
+   "type": "text"
+  },
+  {
+   "c": "last_generated_at",
+   "def": null,
+   "null": "YES",
+   "t": "knowledge_bases",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "created_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "knowledge_bases",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "updated_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "knowledge_bases",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "knowledge_cache",
+   "type": "uuid"
+  },
+  {
+   "c": "topic_id",
+   "def": null,
+   "null": "NO",
+   "t": "knowledge_cache",
+   "type": "text"
+  },
+  {
+   "c": "question_text",
+   "def": null,
+   "null": "NO",
+   "t": "knowledge_cache",
+   "type": "text"
+  },
+  {
+   "c": "answer_text",
+   "def": null,
+   "null": "NO",
+   "t": "knowledge_cache",
+   "type": "text"
+  },
+  {
+   "c": "keywords",
+   "def": "'[]'::jsonb",
+   "null": "YES",
+   "t": "knowledge_cache",
+   "type": "jsonb"
+  },
+  {
+   "c": "hit_count",
+   "def": "0",
+   "null": "YES",
+   "t": "knowledge_cache",
+   "type": "integer"
+  },
+  {
+   "c": "created_at",
+   "def": "now()",
+   "null": "YES",
+   "t": "knowledge_cache",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "learner_profiles",
+   "type": "uuid"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "NO",
+   "t": "learner_profiles",
+   "type": "uuid"
+  },
+  {
+   "c": "profile_text",
+   "def": "''::text",
+   "null": "NO",
+   "t": "learner_profiles",
+   "type": "text"
+  },
+  {
+   "c": "session_count",
+   "def": "0",
+   "null": "NO",
+   "t": "learner_profiles",
+   "type": "integer"
+  },
+  {
+   "c": "last_updated",
+   "def": "now()",
+   "null": "NO",
+   "t": "learner_profiles",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "lesson_cards",
+   "type": "uuid"
+  },
+  {
+   "c": "course_id",
+   "def": null,
+   "null": "NO",
+   "t": "lesson_cards",
+   "type": "text"
+  },
+  {
+   "c": "topic_id",
+   "def": null,
+   "null": "YES",
+   "t": "lesson_cards",
+   "type": "uuid"
+  },
+  {
+   "c": "parent_id",
+   "def": null,
+   "null": "YES",
+   "t": "lesson_cards",
+   "type": "uuid"
+  },
+  {
+   "c": "level",
+   "def": "'subtopic'::text",
+   "null": "NO",
+   "t": "lesson_cards",
+   "type": "text"
+  },
+  {
+   "c": "title",
+   "def": null,
+   "null": "NO",
+   "t": "lesson_cards",
+   "type": "text"
+  },
+  {
+   "c": "position",
+   "def": "0",
+   "null": "NO",
+   "t": "lesson_cards",
+   "type": "integer"
+  },
+  {
+   "c": "content",
+   "def": "''::text",
+   "null": "NO",
+   "t": "lesson_cards",
+   "type": "text"
+  },
+  {
+   "c": "key_points",
+   "def": "'[]'::jsonb",
+   "null": "NO",
+   "t": "lesson_cards",
+   "type": "jsonb"
+  },
+  {
+   "c": "source_refs",
+   "def": "'[]'::jsonb",
+   "null": "NO",
+   "t": "lesson_cards",
+   "type": "jsonb"
+  },
+  {
+   "c": "status",
+   "def": "'draft'::text",
+   "null": "NO",
+   "t": "lesson_cards",
+   "type": "text"
+  },
+  {
+   "c": "created_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "lesson_cards",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "updated_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "lesson_cards",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "notifications",
+   "type": "uuid"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "NO",
+   "t": "notifications",
+   "type": "text"
+  },
+  {
+   "c": "type",
+   "def": null,
+   "null": "NO",
+   "t": "notifications",
+   "type": "text"
+  },
+  {
+   "c": "message",
+   "def": null,
+   "null": "NO",
+   "t": "notifications",
+   "type": "text"
+  },
+  {
+   "c": "contribution_id",
+   "def": null,
+   "null": "YES",
+   "t": "notifications",
+   "type": "text"
+  },
+  {
+   "c": "read",
+   "def": "false",
+   "null": "NO",
+   "t": "notifications",
+   "type": "boolean"
+  },
+  {
+   "c": "created_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "notifications",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "question_id",
+   "def": null,
+   "null": "NO",
+   "t": "past_question_answers",
+   "type": "uuid"
+  },
+  {
+   "c": "answer",
+   "def": null,
+   "null": "NO",
+   "t": "past_question_answers",
+   "type": "text"
+  },
+  {
+   "c": "status",
+   "def": "'draft'::text",
+   "null": "NO",
+   "t": "past_question_answers",
+   "type": "text"
+  },
+  {
+   "c": "model",
+   "def": null,
+   "null": "YES",
+   "t": "past_question_answers",
+   "type": "text"
+  },
+  {
+   "c": "updated_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "past_question_answers",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "past_questions",
+   "type": "uuid"
+  },
+  {
+   "c": "course_id",
+   "def": null,
+   "null": "NO",
+   "t": "past_questions",
+   "type": "text"
+  },
+  {
+   "c": "year",
+   "def": null,
+   "null": "NO",
+   "t": "past_questions",
+   "type": "integer"
+  },
+  {
+   "c": "semester",
+   "def": "1",
+   "null": "NO",
+   "t": "past_questions",
+   "type": "integer"
+  },
+  {
+   "c": "exam_type",
+   "def": "'main'::text",
+   "null": "NO",
+   "t": "past_questions",
+   "type": "text"
+  },
+  {
+   "c": "question_text",
+   "def": null,
+   "null": "NO",
+   "t": "past_questions",
+   "type": "text"
+  },
+  {
+   "c": "answer_hint",
+   "def": null,
+   "null": "YES",
+   "t": "past_questions",
+   "type": "text"
+  },
+  {
+   "c": "marks",
+   "def": null,
+   "null": "YES",
+   "t": "past_questions",
+   "type": "integer"
+  },
+  {
+   "c": "section",
+   "def": null,
+   "null": "YES",
+   "t": "past_questions",
+   "type": "text"
+  },
+  {
+   "c": "uploaded_by",
+   "def": null,
+   "null": "YES",
+   "t": "past_questions",
+   "type": "uuid"
+  },
+  {
+   "c": "uploader_name",
+   "def": null,
+   "null": "YES",
+   "t": "past_questions",
+   "type": "text"
+  },
+  {
+   "c": "created_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "past_questions",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": null,
+   "null": "NO",
+   "t": "profiles",
+   "type": "uuid"
+  },
+  {
+   "c": "career_path",
+   "def": null,
+   "null": "YES",
+   "t": "profiles",
+   "type": "text"
+  },
+  {
+   "c": "level",
+   "def": "1",
+   "null": "YES",
+   "t": "profiles",
+   "type": "integer"
+  },
+  {
+   "c": "weak_areas",
+   "def": "'{}'::text[]",
+   "null": "YES",
+   "t": "profiles",
+   "type": "ARRAY"
+  },
+  {
+   "c": "cache_hits",
+   "def": "0",
+   "null": "YES",
+   "t": "profiles",
+   "type": "integer"
+  },
+  {
+   "c": "api_calls",
+   "def": "0",
+   "null": "YES",
+   "t": "profiles",
+   "type": "integer"
+  },
+  {
+   "c": "created_at",
+   "def": "now()",
+   "null": "YES",
+   "t": "profiles",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "updated_at",
+   "def": "now()",
+   "null": "YES",
+   "t": "profiles",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "tier",
+   "def": "'verified_student'::text",
+   "null": "YES",
+   "t": "profiles",
+   "type": "text"
+  },
+  {
+   "c": "status",
+   "def": "'verified'::text",
+   "null": "YES",
+   "t": "profiles",
+   "type": "text"
+  },
+  {
+   "c": "tutor_level",
+   "def": "1",
+   "null": "YES",
+   "t": "profiles",
+   "type": "integer"
+  },
+  {
+   "c": "mat_number",
+   "def": null,
+   "null": "YES",
+   "t": "profiles",
+   "type": "text"
+  },
+  {
+   "c": "display_name",
+   "def": null,
+   "null": "YES",
+   "t": "profiles",
+   "type": "text"
+  },
+  {
+   "c": "email",
+   "def": null,
+   "null": "YES",
+   "t": "profiles",
+   "type": "text"
+  },
+  {
+   "c": "year_level",
+   "def": "1",
+   "null": "YES",
+   "t": "profiles",
+   "type": "integer"
+  },
+  {
+   "c": "accuracy_score",
+   "def": "0",
+   "null": "YES",
+   "t": "profiles",
+   "type": "numeric"
+  },
+  {
+   "c": "reviewed_contributions",
+   "def": "0",
+   "null": "YES",
+   "t": "profiles",
+   "type": "integer"
+  },
+  {
+   "c": "total_contributions",
+   "def": "0",
+   "null": "YES",
+   "t": "profiles",
+   "type": "integer"
+  },
+  {
+   "c": "rejection_note",
+   "def": null,
+   "null": "YES",
+   "t": "profiles",
+   "type": "text"
+  },
+  {
+   "c": "department",
+   "def": "'cybersecurity'::text",
+   "null": "YES",
+   "t": "profiles",
+   "type": "text"
+  },
+  {
+   "c": "avatar_url",
+   "def": null,
+   "null": "YES",
+   "t": "profiles",
+   "type": "text"
+  },
+  {
+   "c": "subscription_expires_at",
+   "def": null,
+   "null": "YES",
+   "t": "profiles",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "plan_type",
+   "def": null,
+   "null": "YES",
+   "t": "profiles",
+   "type": "text"
+  },
+  {
+   "c": "terms_accepted_at",
+   "def": null,
+   "null": "YES",
+   "t": "profiles",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "progress",
+   "type": "uuid"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "NO",
+   "t": "progress",
+   "type": "uuid"
+  },
+  {
+   "c": "topic_id",
+   "def": null,
+   "null": "NO",
+   "t": "progress",
+   "type": "text"
+  },
+  {
+   "c": "status",
+   "def": "'in_progress'::text",
+   "null": "YES",
+   "t": "progress",
+   "type": "text"
+  },
+  {
+   "c": "completed_at",
+   "def": null,
+   "null": "YES",
+   "t": "progress",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "quiz_results",
+   "type": "uuid"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "NO",
+   "t": "quiz_results",
+   "type": "uuid"
+  },
+  {
+   "c": "topic_id",
+   "def": null,
+   "null": "NO",
+   "t": "quiz_results",
+   "type": "text"
+  },
+  {
+   "c": "score",
+   "def": null,
+   "null": "NO",
+   "t": "quiz_results",
+   "type": "integer"
+  },
+  {
+   "c": "total",
+   "def": "10",
+   "null": "NO",
+   "t": "quiz_results",
+   "type": "integer"
+  },
+  {
+   "c": "weak_areas",
+   "def": "'{}'::text[]",
+   "null": "YES",
+   "t": "quiz_results",
+   "type": "ARRAY"
+  },
+  {
+   "c": "answers_json",
+   "def": "'[]'::jsonb",
+   "null": "YES",
+   "t": "quiz_results",
+   "type": "jsonb"
+  },
+  {
+   "c": "taken_at",
+   "def": "now()",
+   "null": "YES",
+   "t": "quiz_results",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "scenario_results",
+   "type": "uuid"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "NO",
+   "t": "scenario_results",
+   "type": "uuid"
+  },
+  {
+   "c": "topic_id",
+   "def": null,
+   "null": "NO",
+   "t": "scenario_results",
+   "type": "text"
+  },
+  {
+   "c": "score",
+   "def": null,
+   "null": "NO",
+   "t": "scenario_results",
+   "type": "integer"
+  },
+  {
+   "c": "radar_json",
+   "def": "'{}'::jsonb",
+   "null": "YES",
+   "t": "scenario_results",
+   "type": "jsonb"
+  },
+  {
+   "c": "strengths",
+   "def": "'{}'::text[]",
+   "null": "YES",
+   "t": "scenario_results",
+   "type": "ARRAY"
+  },
+  {
+   "c": "gaps",
+   "def": "'{}'::text[]",
+   "null": "YES",
+   "t": "scenario_results",
+   "type": "ARRAY"
+  },
+  {
+   "c": "taken_at",
+   "def": "now()",
+   "null": "YES",
+   "t": "scenario_results",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "session_states",
+   "type": "uuid"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "NO",
+   "t": "session_states",
+   "type": "uuid"
+  },
+  {
+   "c": "session_key",
+   "def": null,
+   "null": "NO",
+   "t": "session_states",
+   "type": "text"
+  },
+  {
+   "c": "state",
+   "def": "'{}'::jsonb",
+   "null": "NO",
+   "t": "session_states",
+   "type": "jsonb"
+  },
+  {
+   "c": "updated_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "session_states",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "NO",
+   "t": "student_concept_state",
+   "type": "uuid"
+  },
+  {
+   "c": "node_id",
+   "def": null,
+   "null": "NO",
+   "t": "student_concept_state",
+   "type": "uuid"
+  },
+  {
+   "c": "mastery",
+   "def": "0",
+   "null": "NO",
+   "t": "student_concept_state",
+   "type": "smallint"
+  },
+  {
+   "c": "note",
+   "def": null,
+   "null": "YES",
+   "t": "student_concept_state",
+   "type": "text"
+  },
+  {
+   "c": "last_seen",
+   "def": "now()",
+   "null": "NO",
+   "t": "student_concept_state",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "NO",
+   "t": "student_learning_prefs",
+   "type": "uuid"
+  },
+  {
+   "c": "monitoring",
+   "def": "false",
+   "null": "NO",
+   "t": "student_learning_prefs",
+   "type": "boolean"
+  },
+  {
+   "c": "placement_status",
+   "def": "'skipped'::text",
+   "null": "NO",
+   "t": "student_learning_prefs",
+   "type": "text"
+  },
+  {
+   "c": "updated_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "student_learning_prefs",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "depth",
+   "def": "'standard'::text",
+   "null": "NO",
+   "t": "student_learning_prefs",
+   "type": "text"
+  },
+  {
+   "c": "tone",
+   "def": "'lecturer'::text",
+   "null": "NO",
+   "t": "student_learning_prefs",
+   "type": "text"
+  },
+  {
+   "c": "example_style",
+   "def": "'nigerian'::text",
+   "null": "NO",
+   "t": "student_learning_prefs",
+   "type": "text"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "study_note_chunks",
+   "type": "uuid"
+  },
+  {
+   "c": "course_id",
+   "def": null,
+   "null": "NO",
+   "t": "study_note_chunks",
+   "type": "text"
+  },
+  {
+   "c": "chunk_index",
+   "def": null,
+   "null": "NO",
+   "t": "study_note_chunks",
+   "type": "integer"
+  },
+  {
+   "c": "heading",
+   "def": "''::text",
+   "null": "NO",
+   "t": "study_note_chunks",
+   "type": "text"
+  },
+  {
+   "c": "content",
+   "def": null,
+   "null": "NO",
+   "t": "study_note_chunks",
+   "type": "text"
+  },
+  {
+   "c": "embedding",
+   "def": null,
+   "null": "YES",
+   "t": "study_note_chunks",
+   "type": "USER-DEFINED"
+  },
+  {
+   "c": "token_est",
+   "def": "0",
+   "null": "NO",
+   "t": "study_note_chunks",
+   "type": "integer"
+  },
+  {
+   "c": "created_at",
+   "def": "now()",
+   "null": "YES",
+   "t": "study_note_chunks",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "study_notes",
+   "type": "uuid"
+  },
+  {
+   "c": "course_id",
+   "def": null,
+   "null": "NO",
+   "t": "study_notes",
+   "type": "text"
+  },
+  {
+   "c": "content",
+   "def": null,
+   "null": "NO",
+   "t": "study_notes",
+   "type": "text"
+  },
+  {
+   "c": "source_count",
+   "def": "0",
+   "null": "YES",
+   "t": "study_notes",
+   "type": "integer"
+  },
+  {
+   "c": "sync_meta",
+   "def": "'{}'::jsonb",
+   "null": "YES",
+   "t": "study_notes",
+   "type": "jsonb"
+  },
+  {
+   "c": "generated_at",
+   "def": "now()",
+   "null": "YES",
+   "t": "study_notes",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "raw_extractions",
+   "def": null,
+   "null": "YES",
+   "t": "study_notes",
+   "type": "text"
+  },
+  {
+   "c": "included_contribution_ids",
+   "def": "'{}'::uuid[]",
+   "null": "YES",
+   "t": "study_notes",
+   "type": "ARRAY"
+  },
+  {
+   "c": "embedding_status",
+   "def": "'pending'::text",
+   "null": "NO",
+   "t": "study_notes",
+   "type": "text"
+  },
+  {
+   "c": "embedding_error",
+   "def": null,
+   "null": "YES",
+   "t": "study_notes",
+   "type": "text"
+  },
+  {
+   "c": "embedding_chunk_count",
+   "def": null,
+   "null": "YES",
+   "t": "study_notes",
+   "type": "integer"
+  },
+  {
+   "c": "embedding_updated_at",
+   "def": null,
+   "null": "YES",
+   "t": "study_notes",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "subscription_events",
+   "type": "uuid"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "NO",
+   "t": "subscription_events",
+   "type": "uuid"
+  },
+  {
+   "c": "event_type",
+   "def": null,
+   "null": "NO",
+   "t": "subscription_events",
+   "type": "text"
+  },
+  {
+   "c": "paystack_ref",
+   "def": null,
+   "null": "YES",
+   "t": "subscription_events",
+   "type": "text"
+  },
+  {
+   "c": "amount_kobo",
+   "def": null,
+   "null": "YES",
+   "t": "subscription_events",
+   "type": "integer"
+  },
+  {
+   "c": "expires_at",
+   "def": null,
+   "null": "YES",
+   "t": "subscription_events",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "created_at",
+   "def": "now()",
+   "null": "YES",
+   "t": "subscription_events",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "plan_type",
+   "def": null,
+   "null": "YES",
+   "t": "subscription_events",
+   "type": "text"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "system_logs",
+   "type": "uuid"
+  },
+  {
+   "c": "ts",
+   "def": null,
+   "null": "NO",
+   "t": "system_logs",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "level",
+   "def": null,
+   "null": "NO",
+   "t": "system_logs",
+   "type": "text"
+  },
+  {
+   "c": "module",
+   "def": null,
+   "null": "NO",
+   "t": "system_logs",
+   "type": "text"
+  },
+  {
+   "c": "msg",
+   "def": null,
+   "null": "NO",
+   "t": "system_logs",
+   "type": "text"
+  },
+  {
+   "c": "data",
+   "def": null,
+   "null": "YES",
+   "t": "system_logs",
+   "type": "jsonb"
+  },
+  {
+   "c": "correlation_id",
+   "def": null,
+   "null": "YES",
+   "t": "system_logs",
+   "type": "text"
+  },
+  {
+   "c": "session_id",
+   "def": null,
+   "null": "YES",
+   "t": "system_logs",
+   "type": "text"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "YES",
+   "t": "system_logs",
+   "type": "uuid"
+  },
+  {
+   "c": "url",
+   "def": null,
+   "null": "YES",
+   "t": "system_logs",
+   "type": "text"
+  },
+  {
+   "c": "user_agent",
+   "def": null,
+   "null": "YES",
+   "t": "system_logs",
+   "type": "text"
+  },
+  {
+   "c": "duration",
+   "def": null,
+   "null": "YES",
+   "t": "system_logs",
+   "type": "integer"
+  },
+  {
+   "c": "created_at",
+   "def": "now()",
+   "null": "YES",
+   "t": "system_logs",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "topic_flags",
+   "type": "uuid"
+  },
+  {
+   "c": "course_id",
+   "def": null,
+   "null": "NO",
+   "t": "topic_flags",
+   "type": "text"
+  },
+  {
+   "c": "topic_name",
+   "def": null,
+   "null": "NO",
+   "t": "topic_flags",
+   "type": "text"
+  },
+  {
+   "c": "flagged_at",
+   "def": "now()",
+   "null": "NO",
+   "t": "topic_flags",
+   "type": "timestamp with time zone"
+  },
+  {
+   "c": "id",
+   "def": "gen_random_uuid()",
+   "null": "NO",
+   "t": "topic_progress",
+   "type": "uuid"
+  },
+  {
+   "c": "user_id",
+   "def": null,
+   "null": "NO",
+   "t": "topic_progress",
+   "type": "uuid"
+  },
+  {
+   "c": "topic_id",
+   "def": null,
+   "null": "NO",
+   "t": "topic_progress",
+   "type": "text"
+  },
+  {
+   "c": "status",
+   "def": "'in_progress'::text",
+   "null": "YES",
+   "t": "topic_progress",
+   "type": "text"
+  },
+  {
+   "c": "completed_at",
+   "def": null,
+   "null": "YES",
+   "t": "topic_progress",
+   "type": "timestamp with time zone"
+  }
+ ],
+ "extensions": [
+  "pg_stat_statements",
+  "pgcrypto",
+  "plpgsql",
+  "supabase_vault",
+  "uuid-ossp",
+  "vector"
+ ],
+ "functions": [
+  {
+   "args": "",
+   "md5": "5d7952b5901d966b6a3f99c250995457",
+   "name": "cleanup_ai_rate_limits",
+   "secdef": true
+  },
+  {
+   "args": "",
+   "md5": "45181b49f4e807d9834cef5b7654fdb8",
+   "name": "delete_expired_exam_dates",
+   "secdef": true
+  },
+  {
+   "args": "target_user_id uuid",
+   "md5": "80e05bb12894fa49f893b01dd48deff9",
+   "name": "delete_user_data",
+   "secdef": true
+  },
+  {
+   "args": "",
+   "md5": "62944b1739a9784e06c7918d0cfe8555",
+   "name": "get_topic_flag_counts",
+   "secdef": true
+  },
+  {
+   "args": "",
+   "md5": "5d0e47f4745ab902fba8068843d3eea5",
+   "name": "handle_new_user",
+   "secdef": true
+  },
+  {
+   "args": "",
+   "md5": "763365aadcf2fe067781bdb73c61a30f",
+   "name": "handle_updated_at",
+   "secdef": true
+  },
+  {
+   "args": "p_user_id uuid, p_bucket timestamp with time zone",
+   "md5": "b0886eb10fce455ccd27c94fe28b5bdb",
+   "name": "increment_ai_call_count",
+   "secdef": true
+  },
+  {
+   "args": "",
+   "md5": "4dab4ceaa7263f7a86b0888c7ebdc932",
+   "name": "is_admin",
+   "secdef": true
+  },
+  {
+   "args": "_user_id uuid",
+   "md5": "6978a9b9c08f100beed100f27ee67373",
+   "name": "is_admin",
+   "secdef": true
+  },
+  {
+   "args": "",
+   "md5": "7366927293e633e318f72c3a9552ce59",
+   "name": "is_admin_or_trusted",
+   "secdef": true
+  },
+  {
+   "args": "",
+   "md5": "0a6d6813028f6d43ea32ef097765dd53",
+   "name": "ping",
+   "secdef": true
+  },
+  {
+   "args": "",
+   "md5": "c262fa664fce923edd1f993ab8ddbe8b",
+   "name": "protect_profile_tier",
+   "secdef": true
+  },
+  {
+   "args": "p_user_id uuid, p_bucket timestamp with time zone",
+   "md5": "0b83b7fbc6185876abadd79394249f6b",
+   "name": "refund_ai_call",
+   "secdef": true
+  },
+  {
+   "args": "p_user_id uuid, p_day_limit integer, p_minute_limit integer",
+   "md5": "e5c4b75dc33281662296d9bdf490b8ea",
+   "name": "reserve_ai_call",
+   "secdef": true
+  },
+  {
+   "args": "",
+   "md5": "6998ea6b4c2480f5d2e34b5dcf3f8d36",
+   "name": "rls_auto_enable",
+   "secdef": true
+  },
+  {
+   "args": "p_course_id text, p_embedding vector, p_limit integer",
+   "md5": "8c30e4fbb3b7817af182bcda4be98fc2",
+   "name": "search_note_chunks",
+   "secdef": true
+  },
+  {
+   "args": "",
+   "md5": "692ae1c20276ec29f1ce96fb52215989",
+   "name": "validate_mat_number",
+   "secdef": false
+  }
+ ],
+ "indexes": [
+  "CREATE UNIQUE INDEX about_page_content_pkey ON public.about_page_content USING btree (id)",
+  "CREATE UNIQUE INDEX academic_events_pkey ON public.academic_events USING btree (id)",
+  "CREATE UNIQUE INDEX admin_audit_log_pkey ON public.admin_audit_log USING btree (id)",
+  "CREATE UNIQUE INDEX ai_literacy_topics_career_slug_key ON public.ai_literacy_topics USING btree (career_id, slug)",
+  "CREATE UNIQUE INDEX ai_literacy_topics_pkey ON public.ai_literacy_topics USING btree (id)",
+  "CREATE UNIQUE INDEX ai_rate_limits_pkey ON public.ai_rate_limits USING btree (user_id, minute_bucket)",
+  "CREATE UNIQUE INDEX chat_memory_pkey ON public.chat_memory USING btree (user_id, chat_key)",
+  "CREATE UNIQUE INDEX chat_threads_pkey ON public.chat_threads USING btree (id)",
+  "CREATE UNIQUE INDEX concept_edges_from_id_to_id_relation_key ON public.concept_edges USING btree (from_id, to_id, relation)",
+  "CREATE UNIQUE INDEX concept_edges_pkey ON public.concept_edges USING btree (id)",
+  "CREATE UNIQUE INDEX concept_nodes_course_id_label_key ON public.concept_nodes USING btree (course_id, label)",
+  "CREATE UNIQUE INDEX concept_nodes_pkey ON public.concept_nodes USING btree (id)",
+  "CREATE UNIQUE INDEX contributions_pkey ON public.contributions USING btree (id)",
+  "CREATE UNIQUE INDEX contributions_unique_pdf ON public.contributions USING btree (course_id, author_mat_number, pdf_url) WHERE ((status <> 'admin_rejected'::text) AND (pdf_url IS NOT NULL))",
+  "CREATE UNIQUE INDEX contributions_unique_title ON public.contributions USING btree (course_id, author_mat_number, lower(TRIM(BOTH FROM title))) WHERE (status <> 'admin_rejected'::text)",
+  "CREATE UNIQUE INDEX conversations_pkey ON public.conversations USING btree (id)",
+  "CREATE UNIQUE INDEX conversations_unique ON public.conversations USING btree (user_id, topic_id, mode)",
+  "CREATE UNIQUE INDEX course_topics_course_id_slug_key ON public.course_topics USING btree (course_id, slug)",
+  "CREATE UNIQUE INDEX course_topics_course_slug_key ON public.course_topics USING btree (course_id, slug)",
+  "CREATE UNIQUE INDEX course_topics_pkey ON public.course_topics USING btree (id)",
+  "CREATE UNIQUE INDEX courses_pkey ON public.courses USING btree (id)",
+  "CREATE UNIQUE INDEX exam_dates_course_type_key ON public.exam_dates USING btree (course_id, exam_type)",
+  "CREATE UNIQUE INDEX exam_dates_pkey ON public.exam_dates USING btree (id)",
+  "CREATE UNIQUE INDEX exam_results_pkey ON public.exam_results USING btree (id)",
+  "CREATE UNIQUE INDEX feedback_pkey ON public.feedback USING btree (id)",
+  "CREATE INDEX idx_ai_rate_limits_bucket ON public.ai_rate_limits USING btree (minute_bucket)",
+  "CREATE INDEX idx_ai_rate_limits_user_day ON public.ai_rate_limits USING btree (user_id, minute_bucket DESC)",
+  "CREATE INDEX idx_chat_threads_user_course ON public.chat_threads USING btree (user_id, course_id)",
+  "CREATE INDEX idx_concept_edges_from ON public.concept_edges USING btree (from_id)",
+  "CREATE INDEX idx_concept_edges_to ON public.concept_edges USING btree (to_id)",
+  "CREATE INDEX idx_concept_nodes_course ON public.concept_nodes USING btree (course_id)",
+  "CREATE INDEX idx_contributions_course_id ON public.contributions USING btree (course_id)",
+  "CREATE INDEX idx_contributions_course_status ON public.contributions USING btree (course_id, status)",
+  "CREATE INDEX idx_contributions_status ON public.contributions USING btree (status)",
+  "CREATE INDEX idx_contributions_submitted ON public.contributions USING btree (submitted_at DESC)",
+  "CREATE INDEX idx_conversations_user_topic_mode ON public.conversations USING btree (user_id, topic_id, mode)",
+  "CREATE INDEX idx_conversations_user_updated ON public.conversations USING btree (user_id, updated_at DESC)",
+  "CREATE INDEX idx_course_topics_course_id ON public.course_topics USING btree (course_id, topic_order)",
+  "CREATE INDEX idx_feedback_category ON public.feedback USING btree (category)",
+  "CREATE INDEX idx_feedback_created_at ON public.feedback USING btree (created_at DESC)",
+  "CREATE INDEX idx_feedback_group_key ON public.feedback USING btree (group_key)",
+  "CREATE INDEX idx_feedback_status ON public.feedback USING btree (status)",
+  "CREATE INDEX idx_kb_ready ON public.knowledge_bases USING btree (type, is_ready)",
+  "CREATE INDEX idx_kb_type_entity ON public.knowledge_bases USING btree (type, entity_id)",
+  "CREATE INDEX idx_learner_profiles_user ON public.learner_profiles USING btree (user_id)",
+  "CREATE INDEX idx_lesson_cards_course_order ON public.lesson_cards USING btree (course_id, parent_id, \"position\")",
+  "CREATE INDEX idx_lesson_cards_topic ON public.lesson_cards USING btree (topic_id)",
+  "CREATE INDEX idx_notifications_created_at ON public.notifications USING btree (created_at DESC)",
+  "CREATE INDEX idx_notifications_user_id ON public.notifications USING btree (user_id)",
+  "CREATE INDEX idx_past_questions_course ON public.past_questions USING btree (course_id, year DESC)",
+  "CREATE INDEX idx_profiles_id ON public.profiles USING btree (id)",
+  "CREATE INDEX idx_profiles_id_lookup ON public.profiles USING btree (id)",
+  "CREATE INDEX idx_profiles_status ON public.profiles USING btree (status)",
+  "CREATE INDEX idx_profiles_tier ON public.profiles USING btree (tier)",
+  "CREATE INDEX idx_profiles_weak_areas ON public.profiles USING gin (weak_areas)",
+  "CREATE INDEX idx_quiz_results_user ON public.quiz_results USING btree (user_id, topic_id)",
+  "CREATE INDEX idx_study_notes_course ON public.study_notes USING btree (course_id)",
+  "CREATE INDEX idx_study_notes_included_ids ON public.study_notes USING gin (included_contribution_ids)",
+  "CREATE INDEX idx_system_logs_level ON public.system_logs USING btree (level)",
+  "CREATE INDEX idx_system_logs_module ON public.system_logs USING btree (module)",
+  "CREATE INDEX idx_system_logs_session ON public.system_logs USING btree (session_id)",
+  "CREATE INDEX idx_system_logs_ts ON public.system_logs USING btree (ts DESC)",
+  "CREATE INDEX idx_topic_flags_course ON public.topic_flags USING btree (course_id, topic_name)",
+  "CREATE UNIQUE INDEX keep_alive_log_pkey ON public.keep_alive_log USING btree (id)",
+  "CREATE UNIQUE INDEX knowledge_bases_pkey ON public.knowledge_bases USING btree (id)",
+  "CREATE UNIQUE INDEX knowledge_bases_type_entity_unique ON public.knowledge_bases USING btree (type, entity_id)",
+  "CREATE UNIQUE INDEX knowledge_cache_pkey ON public.knowledge_cache USING btree (id)",
+  "CREATE UNIQUE INDEX learner_profiles_pkey ON public.learner_profiles USING btree (id)",
+  "CREATE UNIQUE INDEX learner_profiles_user_id_key ON public.learner_profiles USING btree (user_id)",
+  "CREATE UNIQUE INDEX lesson_cards_pkey ON public.lesson_cards USING btree (id)",
+  "CREATE UNIQUE INDEX notifications_pkey ON public.notifications USING btree (id)",
+  "CREATE UNIQUE INDEX past_question_answers_pkey ON public.past_question_answers USING btree (question_id)",
+  "CREATE UNIQUE INDEX past_questions_pkey ON public.past_questions USING btree (id)",
+  "CREATE UNIQUE INDEX profiles_pkey ON public.profiles USING btree (id)",
+  "CREATE UNIQUE INDEX progress_pkey ON public.progress USING btree (id)",
+  "CREATE UNIQUE INDEX progress_unique ON public.progress USING btree (user_id, topic_id)",
+  "CREATE UNIQUE INDEX quiz_results_pkey ON public.quiz_results USING btree (id)",
+  "CREATE UNIQUE INDEX scenario_results_pkey ON public.scenario_results USING btree (id)",
+  "CREATE UNIQUE INDEX session_states_pkey ON public.session_states USING btree (id)",
+  "CREATE UNIQUE INDEX session_states_user_session_key ON public.session_states USING btree (user_id, session_key)",
+  "CREATE UNIQUE INDEX student_concept_state_pkey ON public.student_concept_state USING btree (user_id, node_id)",
+  "CREATE UNIQUE INDEX student_learning_prefs_pkey ON public.student_learning_prefs USING btree (user_id)",
+  "CREATE UNIQUE INDEX study_note_chunks_course_id_chunk_index_key ON public.study_note_chunks USING btree (course_id, chunk_index)",
+  "CREATE INDEX study_note_chunks_course_idx ON public.study_note_chunks USING btree (course_id)",
+  "CREATE INDEX study_note_chunks_embedding_idx ON public.study_note_chunks USING hnsw (embedding vector_cosine_ops) WITH (m='16', ef_construction='64')",
+  "CREATE UNIQUE INDEX study_note_chunks_pkey ON public.study_note_chunks USING btree (id)",
+  "CREATE UNIQUE INDEX study_notes_course_id_key ON public.study_notes USING btree (course_id)",
+  "CREATE UNIQUE INDEX study_notes_pkey ON public.study_notes USING btree (id)",
+  "CREATE UNIQUE INDEX subscription_events_pkey ON public.subscription_events USING btree (id)",
+  "CREATE UNIQUE INDEX system_logs_pkey ON public.system_logs USING btree (id)",
+  "CREATE UNIQUE INDEX topic_flags_pkey ON public.topic_flags USING btree (id)",
+  "CREATE UNIQUE INDEX topic_progress_pkey ON public.topic_progress USING btree (id)",
+  "CREATE UNIQUE INDEX topic_progress_unique ON public.topic_progress USING btree (user_id, topic_id)",
+  "CREATE UNIQUE INDEX unique_course_topic_slug ON public.course_topics USING btree (course_id, slug)"
+ ],
+ "migrations": [
+  "20260407000210",
+  "20260412220003",
+  "20260421000000",
+  "20260506000000",
+  "20260506000001",
+  "20260513000000",
+  "20260515000000",
+  "20260515010000",
+  "20260516000000",
+  "20260516010000",
+  "20260517000000",
+  "20260609000000",
+  "20260616000000",
+  "20260617000000",
+  "20260617000001",
+  "20260617000002",
+  "20260627000000",
+  "20261003000000",
+  "20261204000000",
+  "20261207225018",
+  "20261207225027",
+  "20261207232405",
+  "20261215134001"
+ ],
+ "policies": [
+  {
+   "check": "(EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = auth.uid()) AND (profiles.tier = 'admin'::text))))",
+   "cmd": "ALL",
+   "name": "admins_manage_about_page",
+   "roles": [
+    "public"
+   ],
+   "t": "about_page_content",
+   "using": "(EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = auth.uid()) AND (profiles.tier = 'admin'::text))))"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "anyone_reads_about_page",
+   "roles": [
+    "public"
+   ],
+   "t": "about_page_content",
+   "using": "true"
+  },
+  {
+   "check": "(EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = auth.uid()) AND (profiles.tier = 'admin'::text))))",
+   "cmd": "ALL",
+   "name": "admins_manage_academic_events",
+   "roles": [
+    "public"
+   ],
+   "t": "academic_events",
+   "using": "(EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = auth.uid()) AND (profiles.tier = 'admin'::text))))"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "students_read_academic_events",
+   "roles": [
+    "public"
+   ],
+   "t": "academic_events",
+   "using": "(auth.uid() IS NOT NULL)"
+  },
+  {
+   "check": "false",
+   "cmd": "INSERT",
+   "name": "aal_insert",
+   "roles": [
+    "public"
+   ],
+   "t": "admin_audit_log",
+   "using": null
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "aal_read",
+   "roles": [
+    "public"
+   ],
+   "t": "admin_audit_log",
+   "using": "is_admin()"
+  },
+  {
+   "check": null,
+   "cmd": "ALL",
+   "name": "alt_all",
+   "roles": [
+    "public"
+   ],
+   "t": "ai_literacy_topics",
+   "using": "is_admin()"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "alt_read",
+   "roles": [
+    "public"
+   ],
+   "t": "ai_literacy_topics",
+   "using": "(auth.uid() IS NOT NULL)"
+  },
+  {
+   "check": null,
+   "cmd": "ALL",
+   "name": "Admins manage rate limits",
+   "roles": [
+    "public"
+   ],
+   "t": "ai_rate_limits",
+   "using": "is_admin(auth.uid())"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "Users can view own rate limits",
+   "roles": [
+    "public"
+   ],
+   "t": "ai_rate_limits",
+   "using": "(auth.uid() = user_id)"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "Users read own rate limits",
+   "roles": [
+    "public"
+   ],
+   "t": "ai_rate_limits",
+   "using": "(auth.uid() = user_id)"
+  },
+  {
+   "check": "is_admin(auth.uid())",
+   "cmd": "ALL",
+   "name": "arl_admin_manage",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "ai_rate_limits",
+   "using": "is_admin(auth.uid())"
+  },
+  {
+   "check": null,
+   "cmd": "ALL",
+   "name": "arl_none",
+   "roles": [
+    "public"
+   ],
+   "t": "ai_rate_limits",
+   "using": "false"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "arl_own_read",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "ai_rate_limits",
+   "using": "(auth.uid() = user_id)"
+  },
+  {
+   "check": "(auth.uid() = user_id)",
+   "cmd": "ALL",
+   "name": "chat_memory_own",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "chat_memory",
+   "using": "(auth.uid() = user_id)"
+  },
+  {
+   "check": "(auth.uid() = user_id)",
+   "cmd": "ALL",
+   "name": "chat_threads_own",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "chat_threads",
+   "using": "(auth.uid() = user_id)"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "Read concept edges",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "concept_edges",
+   "using": "true"
+  },
+  {
+   "check": "true",
+   "cmd": "ALL",
+   "name": "Service role manages concept edges",
+   "roles": [
+    "service_role"
+   ],
+   "t": "concept_edges",
+   "using": "true"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "Read concept nodes",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "concept_nodes",
+   "using": "true"
+  },
+  {
+   "check": "true",
+   "cmd": "ALL",
+   "name": "Service role manages concept nodes",
+   "roles": [
+    "service_role"
+   ],
+   "t": "concept_nodes",
+   "using": "true"
+  },
+  {
+   "check": null,
+   "cmd": "UPDATE",
+   "name": "Admins can update contributions",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "contributions",
+   "using": "(EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = auth.uid()) AND (profiles.tier = 'admin'::text))))"
+  },
+  {
+   "check": "true",
+   "cmd": "INSERT",
+   "name": "Anyone can insert contributions",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "contributions",
+   "using": null
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "Anyone can read contributions",
+   "roles": [
+    "public"
+   ],
+   "t": "contributions",
+   "using": "((status = ANY (ARRAY['admin_approved'::text, 'ai_accepted'::text])) OR (author_mat_number = ( SELECT profiles.mat_number\n   FROM profiles\n  WHERE (profiles.id = auth.uid()))) OR (( SELECT profiles.tier\n   FROM profiles\n  WHERE (profiles.id = auth.uid())) = 'admin'::text))"
+  },
+  {
+   "check": "true",
+   "cmd": "INSERT",
+   "name": "Authenticated users can insert contributions",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "contributions",
+   "using": null
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "Enable read access for authors and admins",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "contributions",
+   "using": "((author_mat_number = ( SELECT profiles.mat_number\n   FROM profiles\n  WHERE (profiles.id = auth.uid()))) OR (( SELECT profiles.tier\n   FROM profiles\n  WHERE (profiles.id = auth.uid())) = 'admin'::text))"
+  },
+  {
+   "check": "true",
+   "cmd": "UPDATE",
+   "name": "Enable update for authors and admins",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "contributions",
+   "using": "((author_mat_number = ( SELECT profiles.mat_number\n   FROM profiles\n  WHERE (profiles.id = auth.uid()))) OR (( SELECT profiles.tier\n   FROM profiles\n  WHERE (profiles.id = auth.uid())) = 'admin'::text))"
+  },
+  {
+   "check": null,
+   "cmd": "ALL",
+   "name": "convos_all",
+   "roles": [
+    "public"
+   ],
+   "t": "conversations",
+   "using": "(auth.uid() = user_id)"
+  },
+  {
+   "check": "(EXISTS ( SELECT 1\n   FROM profiles p\n  WHERE ((p.id = auth.uid()) AND (p.tier = 'admin'::text))))",
+   "cmd": "INSERT",
+   "name": "Admins can insert course topics",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "course_topics",
+   "using": null
+  },
+  {
+   "check": "(EXISTS ( SELECT 1\n   FROM profiles p\n  WHERE ((p.id = auth.uid()) AND (p.tier = 'admin'::text))))",
+   "cmd": "UPDATE",
+   "name": "Admins can update course topics",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "course_topics",
+   "using": "(EXISTS ( SELECT 1\n   FROM profiles p\n  WHERE ((p.id = auth.uid()) AND (p.tier = 'admin'::text))))"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "Anyone can read course topics",
+   "roles": [
+    "public"
+   ],
+   "t": "course_topics",
+   "using": "true"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "Authenticated users can read course topics",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "course_topics",
+   "using": "true"
+  },
+  {
+   "check": "true",
+   "cmd": "ALL",
+   "name": "Service role can manage course topics",
+   "roles": [
+    "service_role"
+   ],
+   "t": "course_topics",
+   "using": "true"
+  },
+  {
+   "check": "false",
+   "cmd": "INSERT",
+   "name": "ct_insert",
+   "roles": [
+    "public"
+   ],
+   "t": "course_topics",
+   "using": null
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "ct_read",
+   "roles": [
+    "public"
+   ],
+   "t": "course_topics",
+   "using": "(auth.uid() IS NOT NULL)"
+  },
+  {
+   "check": null,
+   "cmd": "UPDATE",
+   "name": "ct_update",
+   "roles": [
+    "public"
+   ],
+   "t": "course_topics",
+   "using": "false"
+  },
+  {
+   "check": null,
+   "cmd": "DELETE",
+   "name": "courses_delete",
+   "roles": [
+    "public"
+   ],
+   "t": "courses",
+   "using": "false"
+  },
+  {
+   "check": "false",
+   "cmd": "INSERT",
+   "name": "courses_insert",
+   "roles": [
+    "public"
+   ],
+   "t": "courses",
+   "using": null
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "courses_read",
+   "roles": [
+    "public"
+   ],
+   "t": "courses",
+   "using": "true"
+  },
+  {
+   "check": null,
+   "cmd": "UPDATE",
+   "name": "courses_update",
+   "roles": [
+    "public"
+   ],
+   "t": "courses",
+   "using": "false"
+  },
+  {
+   "check": null,
+   "cmd": "ALL",
+   "name": "ed_all",
+   "roles": [
+    "public"
+   ],
+   "t": "exam_dates",
+   "using": "is_admin()"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "ed_read",
+   "roles": [
+    "public"
+   ],
+   "t": "exam_dates",
+   "using": "true"
+  },
+  {
+   "check": null,
+   "cmd": "DELETE",
+   "name": "Admins can delete feedback",
+   "roles": [
+    "public"
+   ],
+   "t": "feedback",
+   "using": "is_admin(auth.uid())"
+  },
+  {
+   "check": null,
+   "cmd": "UPDATE",
+   "name": "Admins can update feedback",
+   "roles": [
+    "public"
+   ],
+   "t": "feedback",
+   "using": "is_admin(auth.uid())"
+  },
+  {
+   "check": "true",
+   "cmd": "INSERT",
+   "name": "Anyone can insert feedback",
+   "roles": [
+    "public"
+   ],
+   "t": "feedback",
+   "using": null
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "Anyone can read feedback",
+   "roles": [
+    "public"
+   ],
+   "t": "feedback",
+   "using": "true"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "anon_select",
+   "roles": [
+    "anon"
+   ],
+   "t": "keep_alive_log",
+   "using": "true"
+  },
+  {
+   "check": "true",
+   "cmd": "ALL",
+   "name": "authenticated_upsert",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "keep_alive_log",
+   "using": "true"
+  },
+  {
+   "check": null,
+   "cmd": "ALL",
+   "name": "kb_all",
+   "roles": [
+    "public"
+   ],
+   "t": "knowledge_bases",
+   "using": "is_admin()"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "kb_read",
+   "roles": [
+    "public"
+   ],
+   "t": "knowledge_bases",
+   "using": "((is_ready = true) OR (auth.uid() IS NOT NULL))"
+  },
+  {
+   "check": null,
+   "cmd": "ALL",
+   "name": "lp_all",
+   "roles": [
+    "public"
+   ],
+   "t": "learner_profiles",
+   "using": "(auth.uid() = user_id)"
+  },
+  {
+   "check": "is_admin(auth.uid())",
+   "cmd": "ALL",
+   "name": "Admins manage lesson cards",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "lesson_cards",
+   "using": "is_admin(auth.uid())"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "Read approved lesson cards",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "lesson_cards",
+   "using": "((status = 'approved'::text) OR is_admin(auth.uid()))"
+  },
+  {
+   "check": "true",
+   "cmd": "ALL",
+   "name": "Service role manages lesson cards",
+   "roles": [
+    "service_role"
+   ],
+   "t": "lesson_cards",
+   "using": "true"
+  },
+  {
+   "check": "(auth.role() = 'authenticated'::text)",
+   "cmd": "INSERT",
+   "name": "Authenticated users can insert notifications",
+   "roles": [
+    "public"
+   ],
+   "t": "notifications",
+   "using": null
+  },
+  {
+   "check": null,
+   "cmd": "UPDATE",
+   "name": "Users can update own notifications",
+   "roles": [
+    "public"
+   ],
+   "t": "notifications",
+   "using": "((user_id = (auth.uid())::text) OR (user_id = ( SELECT profiles.mat_number\n   FROM profiles\n  WHERE (profiles.id = auth.uid()))))"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "Users can view own notifications",
+   "roles": [
+    "public"
+   ],
+   "t": "notifications",
+   "using": "((user_id = (auth.uid())::text) OR (user_id = ( SELECT profiles.mat_number\n   FROM profiles\n  WHERE (profiles.id = auth.uid()))))"
+  },
+  {
+   "check": "is_admin(auth.uid())",
+   "cmd": "ALL",
+   "name": "pqa_admin",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "past_question_answers",
+   "using": "is_admin(auth.uid())"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "pqa_read",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "past_question_answers",
+   "using": "((status = 'approved'::text) OR is_admin(auth.uid()))"
+  },
+  {
+   "check": null,
+   "cmd": "DELETE",
+   "name": "pq_delete",
+   "roles": [
+    "public"
+   ],
+   "t": "past_questions",
+   "using": "is_admin()"
+  },
+  {
+   "check": "is_admin_or_trusted()",
+   "cmd": "INSERT",
+   "name": "pq_insert",
+   "roles": [
+    "public"
+   ],
+   "t": "past_questions",
+   "using": null
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "pq_read",
+   "roles": [
+    "public"
+   ],
+   "t": "past_questions",
+   "using": "true"
+  },
+  {
+   "check": "(auth.uid() = id)",
+   "cmd": "INSERT",
+   "name": "profiles_insert",
+   "roles": [
+    "public"
+   ],
+   "t": "profiles",
+   "using": null
+  },
+  {
+   "check": null,
+   "cmd": "UPDATE",
+   "name": "profiles_update",
+   "roles": [
+    "public"
+   ],
+   "t": "profiles",
+   "using": "(auth.uid() = id)"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "temporary_allow_all",
+   "roles": [
+    "public"
+   ],
+   "t": "profiles",
+   "using": "true"
+  },
+  {
+   "check": null,
+   "cmd": "ALL",
+   "name": "ss_all",
+   "roles": [
+    "public"
+   ],
+   "t": "session_states",
+   "using": "(auth.uid() = user_id)"
+  },
+  {
+   "check": "true",
+   "cmd": "ALL",
+   "name": "Service role manages concept state",
+   "roles": [
+    "service_role"
+   ],
+   "t": "student_concept_state",
+   "using": "true"
+  },
+  {
+   "check": "(auth.uid() = user_id)",
+   "cmd": "ALL",
+   "name": "Users manage own concept state",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "student_concept_state",
+   "using": "(auth.uid() = user_id)"
+  },
+  {
+   "check": "(auth.uid() = user_id)",
+   "cmd": "ALL",
+   "name": "Users manage own learning prefs",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "student_learning_prefs",
+   "using": "(auth.uid() = user_id)"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "Authenticated can read chunks",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "study_note_chunks",
+   "using": "true"
+  },
+  {
+   "check": "true",
+   "cmd": "ALL",
+   "name": "Service role manages chunks",
+   "roles": [
+    "service_role"
+   ],
+   "t": "study_note_chunks",
+   "using": "true"
+  },
+  {
+   "check": "(EXISTS ( SELECT 1\n   FROM profiles p\n  WHERE ((p.id = auth.uid()) AND (p.tier = 'admin'::text))))",
+   "cmd": "INSERT",
+   "name": "Admins can insert study notes",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "study_notes",
+   "using": null
+  },
+  {
+   "check": "(EXISTS ( SELECT 1\n   FROM profiles p\n  WHERE ((p.id = auth.uid()) AND (p.tier = 'admin'::text))))",
+   "cmd": "UPDATE",
+   "name": "Admins can update study notes",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "study_notes",
+   "using": "(EXISTS ( SELECT 1\n   FROM profiles p\n  WHERE ((p.id = auth.uid()) AND (p.tier = 'admin'::text))))"
+  },
+  {
+   "check": "false",
+   "cmd": "INSERT",
+   "name": "notes_insert",
+   "roles": [
+    "public"
+   ],
+   "t": "study_notes",
+   "using": null
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "notes_read",
+   "roles": [
+    "public"
+   ],
+   "t": "study_notes",
+   "using": "true"
+  },
+  {
+   "check": null,
+   "cmd": "UPDATE",
+   "name": "notes_update",
+   "roles": [
+    "public"
+   ],
+   "t": "study_notes",
+   "using": "false"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "Admins can view all subscription events",
+   "roles": [
+    "public"
+   ],
+   "t": "subscription_events",
+   "using": "is_admin(auth.uid())"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "Users can view own subscription events",
+   "roles": [
+    "public"
+   ],
+   "t": "subscription_events",
+   "using": "(auth.uid() = user_id)"
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "Admins can view system logs",
+   "roles": [
+    "authenticated"
+   ],
+   "t": "system_logs",
+   "using": "(EXISTS ( SELECT 1\n   FROM profiles\n  WHERE ((profiles.id = auth.uid()) AND (profiles.tier = 'admin'::text))))"
+  },
+  {
+   "check": "true",
+   "cmd": "INSERT",
+   "name": "tf_insert",
+   "roles": [
+    "public"
+   ],
+   "t": "topic_flags",
+   "using": null
+  },
+  {
+   "check": null,
+   "cmd": "SELECT",
+   "name": "tf_read",
+   "roles": [
+    "public"
+   ],
+   "t": "topic_flags",
+   "using": "true"
+  }
+ ],
+ "tables": [
+  {
+   "rls": true,
+   "rows": 1,
+   "table": "about_page_content"
+  },
+  {
+   "rls": true,
+   "rows": 0,
+   "table": "academic_events"
+  },
+  {
+   "rls": true,
+   "rows": 17,
+   "table": "admin_audit_log"
+  },
+  {
+   "rls": true,
+   "rows": 42,
+   "table": "ai_literacy_topics"
+  },
+  {
+   "rls": true,
+   "rows": 370,
+   "table": "ai_rate_limits"
+  },
+  {
+   "rls": true,
+   "rows": 0,
+   "table": "chat_memory"
+  },
+  {
+   "rls": true,
+   "rows": 1,
+   "table": "chat_threads"
+  },
+  {
+   "rls": true,
+   "rows": 21,
+   "table": "concept_edges"
+  },
+  {
+   "rls": true,
+   "rows": 26,
+   "table": "concept_nodes"
+  },
+  {
+   "rls": true,
+   "rows": 6,
+   "table": "contributions"
+  },
+  {
+   "rls": true,
+   "rows": 35,
+   "table": "conversations"
+  },
+  {
+   "rls": true,
+   "rows": 45,
+   "table": "course_topics"
+  },
+  {
+   "rls": true,
+   "rows": 32,
+   "table": "courses"
+  },
+  {
+   "rls": true,
+   "rows": 0,
+   "table": "exam_dates"
+  },
+  {
+   "rls": true,
+   "rows": 0,
+   "table": "exam_results"
+  },
+  {
+   "rls": true,
+   "rows": 2,
+   "table": "feedback"
+  },
+  {
+   "rls": true,
+   "rows": 1,
+   "table": "keep_alive_log"
+  },
+  {
+   "rls": true,
+   "rows": 0,
+   "table": "knowledge_bases"
+  },
+  {
+   "rls": true,
+   "rows": 9,
+   "table": "knowledge_cache"
+  },
+  {
+   "rls": true,
+   "rows": 1,
+   "table": "learner_profiles"
+  },
+  {
+   "rls": true,
+   "rows": 11,
+   "table": "lesson_cards"
+  },
+  {
+   "rls": true,
+   "rows": 2,
+   "table": "notifications"
+  },
+  {
+   "rls": true,
+   "rows": 0,
+   "table": "past_question_answers"
+  },
+  {
+   "rls": true,
+   "rows": 0,
+   "table": "past_questions"
+  },
+  {
+   "rls": true,
+   "rows": 13,
+   "table": "profiles"
+  },
+  {
+   "rls": true,
+   "rows": 0,
+   "table": "progress"
+  },
+  {
+   "rls": true,
+   "rows": 0,
+   "table": "quiz_results"
+  },
+  {
+   "rls": true,
+   "rows": 0,
+   "table": "scenario_results"
+  },
+  {
+   "rls": true,
+   "rows": 6,
+   "table": "session_states"
+  },
+  {
+   "rls": true,
+   "rows": 10,
+   "table": "student_concept_state"
+  },
+  {
+   "rls": true,
+   "rows": 1,
+   "table": "student_learning_prefs"
+  },
+  {
+   "rls": true,
+   "rows": 203,
+   "table": "study_note_chunks"
+  },
+  {
+   "rls": true,
+   "rows": 6,
+   "table": "study_notes"
+  },
+  {
+   "rls": true,
+   "rows": 0,
+   "table": "subscription_events"
+  },
+  {
+   "rls": true,
+   "rows": 72655,
+   "table": "system_logs"
+  },
+  {
+   "rls": true,
+   "rows": 1,
+   "table": "topic_flags"
+  },
+  {
+   "rls": true,
+   "rows": 0,
+   "table": "topic_progress"
+  }
+ ],
+ "taken_at": "2026-12-20T02:29:58.259107+00:00",
+ "triggers": [
+  {
+   "name": "ensure_profile_tier_protection",
+   "t": "profiles"
+  },
+  {
+   "name": "set_profiles_updated_at",
+   "t": "profiles"
+  },
+  {
+   "name": "tr_check_filters",
+   "t": "realtime.subscription"
+  },
+  {
+   "name": "validate_mat_number_trigger",
+   "t": "profiles"
+  }
+ ]
+}

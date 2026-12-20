@@ -623,3 +623,35 @@ C. Context blocks (already separate): lesson state, card, memory.
 
 ### Acceptance
 Before/after replies on CSC 101 "Early Mechanical Calculation" (teach part 1, continue, check, wrong answer, correct answer): same structure, verdict first on evaluate, no Logic Check during teach, callouts still coloured, math renders. Record lengths in Report back. If any reply gets worse, revert that step only.
+
+## 13. Working on the live Supabase project: migration and function protocol (Claude, 2026-12-20; owner decision)
+No separate Supabase project or working branch is available. We work on the live project `edksbqtouccmbvlrtnsw` under these rules. Live today: 13 profiles, 37 public tables, all with RLS on. Baseline snapshot: `supabase/db-state/baseline-2026-12-20.json` (tables, row counts, columns, indexes, policies, function hashes, triggers, applied migrations).
+
+### What Claude found (do not "fix" these yourself)
+- The Supabase "branch" in the connector is the main project itself, status MIGRATIONS_FAILED. Cause: repo migration versions differ from the live history.
+- Live history: `20261207225018 ai_rate_limits`, `20261207225027 v2_learning_prefs_quota_style_theory` (one migration), `20261207232405 v2_chats_and_memory`, `20261215134001 restrict_notes_topics_writes_to_admin`. Repo on `development` has the same V2 content under other versions (`20261205000000`, `20261205010000`, `20261208000000`, `20261208010000`) and `20261207000000_profile_tier_protection`, which is live as a trigger but not in the live history.
+- `restrict_notes_topics_writes_to_admin` is live and on `main` (`20261215000000_...`), but NOT on `development`. Replaying `development` alone would drop that protection. Live policies are currently correct (writes admin-only).
+
+### Task H (ChatGPT, repo side only)
+1. Copy `supabase/migrations/20261215000000_restrict_notes_topics_writes_to_admin.sql` from `main` into `development`, unchanged.
+2. Do NOT rename or delete other migration files yet. Write `supabase/db-state/MIGRATION_MAP.md`: a table mapping each repo file to the live version (or "applied outside history"). Claude fills in the live column.
+3. Never run `supabase db push`, `supabase migration repair`, or `supabase db reset`.
+
+### Rules for every future migration
+1. ChatGPT writes, in `supabase/migrations/<timestamp>_<name>.sql`: the migration; `supabase/migrations/down/<timestamp>_<name>.down.sql` (undo); `supabase/db-state/changes/<timestamp>_<name>.md` with sections Purpose, Objects created/changed/dropped, Tables touched, Data touched (rows), RLS impact, Rollback, Acceptance SQL. Claude is the only one who applies migrations.
+2. Additive only (expand/contract). New tables and columns with defaults; new policies. No DROP, RENAME or type change, and no data deletion, in the same release as code that depends on it. A destructive step needs the owner's explicit OK in this file.
+3. Idempotent (`if not exists`, `create or replace`, `drop ... if exists` only for objects the migration itself created). Start with `set local lock_timeout = '3s'; set local statement_timeout = '30s';`.
+4. Every new table: `enable row level security` plus explicit policies in the same file. Every new function: `set search_path = public` and explicit `revoke`/`grant`.
+5. Acceptance SQL must include an RLS test run inside a transaction that ends in `rollback`, using `set local role authenticated` and a `request.jwt.claims` setting, for at least one allowed and one denied user.
+
+### What Claude does for each migration
+1. Re-read the live state (`list_migrations`, `list_tables`) and run the snapshot query; save as before.
+2. If it alters or deletes existing rows or columns: copy affected tables into schema `bak` (`create table bak.<table>_<version> as select * from public.<table>`).
+3. `apply_migration` (single transaction). Run acceptance SQL. Run `get_advisors` (security).
+4. Snapshot again, diff against before, write the diff into the `changes/<version>.md`, commit. Rollback = the `.down.sql`, applied by Claude.
+5. If acceptance fails: apply the down file, report. Nothing is left half-applied.
+
+### Edge Functions: test in parallel, never on the live slug
+- Deploy new function code under a separate slug (`tutor-v2-next`). Production `tutor-v2` stays on its current version until the new one is verified in logs. It shares the project's secrets and database; quota counts are shared and refunds still apply, so test traffic is real but cheap.
+- Client: replace the constant in `src/lib/tutorV2.ts` with `const TUTOR_V2_FN = import.meta.env.VITE_TUTOR_V2_FN || 'tutor-v2'` and build the URL from it. Set `VITE_TUTOR_V2_FN=tutor-v2-next` only for the Vercel Preview environment (Claude sets it). Production keeps `tutor-v2`.
+- Promotion: when logs are clean, Claude redeploys the same code to `tutor-v2` and removes the preview variable. The previous version's source is in git, so rollback is a redeploy of the older commit.
