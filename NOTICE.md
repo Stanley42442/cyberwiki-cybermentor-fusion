@@ -5,7 +5,7 @@ Copyright © 2026 Benjamin McLee Gillespie (@Stanley42442).
 This repository is an original project maintained by Benjamin McLee Gillespie.
 Please preserve the copyright and licence notices when copying or redistributing
 this project or substantial portions of its source code, as required by the MIT
-License.
+License with Anthropic/Claude Exclusion.
 
 When presenting, publishing, or describing a project or substantial derivative
 based on this work, credit the original project and link back to:
