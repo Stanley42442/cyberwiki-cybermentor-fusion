@@ -28,5 +28,5 @@ Include a concise summary, motivation, testing performed, and any known
 limitations. Keep unrelated formatting or generated-file changes out of the PR.
 
 By submitting a contribution, you agree that it may be distributed under the
-project's MIT License. You retain copyright in your contributions unless you
+project's MIT License with Anthropic/Claude Exclusion. You retain copyright in your contributions unless you
 agree otherwise.
