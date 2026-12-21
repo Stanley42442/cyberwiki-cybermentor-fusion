@@ -187,7 +187,12 @@ function renderInline(text: string): React.ReactNode {
 // ── CalloutCard ───────────────────────────────────────────────────────────────
 function CalloutCard({ type, body }: { type: string; body: string }) {
   const style = CALLOUT_STYLES[type] ?? CALLOUT_STYLES['professional-expression'];
-  const paragraphs = body.split(/\n\n+/).map(p => p.trim()).filter(Boolean);
+  // Some models collapse vocabulary bullets into one paragraph. Split inline
+  // "- **Term** — definition" entries so each term remains independently readable.
+  const normalizedBody = type === 'professional-vocabulary'
+    ? body.replace(/\s+-\s+(?=\*\*)/g, '\n- ')
+    : body;
+  const paragraphs = normalizedBody.split(/\n\n+/).map(p => p.trim()).filter(Boolean);
   return (
     <div className={`my-4 rounded-r-lg border-l-4 ${style.border} ${style.bg} px-4 py-3`}>
       <span className={`text-[10px] font-mono font-bold tracking-widest ${style.labelColor} block mb-2`}>
@@ -230,8 +235,9 @@ type PatternEntry = { pattern: RegExp; type: string };
 
 const CALLOUT_PATTERNS: PatternEntry[] = [
   // ── Course tutor ─────────────────────────────────────────────────────────
-  { pattern: /^🔍?\s*Logic\s*Check\s*:/i,                                                         type: 'logic-check'            },
-  { pattern: /^Logic\s*Check\s*:/i,                                                               type: 'logic-check'            },
+  // Accept headings, bold labels and an emoji. A colon is optional only when the label ends its line,
+  // so a sentence that merely starts with "Logic checks..." is not styled as a callout.
+  { pattern: /^(?:#{1,6}\s*)?(?:🔍\s*)?(?:\*\*|__)?Logic\s*Check(?:\s*:|(?=(?:\*\*|__)?[ \t]*(?:\r?\n|$)))(?:\*\*|__)?\s*/i, type: 'logic-check' },
   { pattern: /^⚠️?\s*Common\s*Mistake\s*:/i,                                                      type: 'common-mistake'         },
   { pattern: /^Common\s*Mistake\s*:/i,                                                            type: 'common-mistake'         },
   { pattern: /^📝\s*Exam\s*Tip\s*:/i,                                                             type: 'exam-tip'               },
@@ -674,10 +680,11 @@ const mdComponents: Components = {
 };
 
 // ── Export ────────────────────────────────────────────────────────────────────
-interface Props { content: string; className?: string }
+interface Props { content: string; className?: string; forceCalloutType?: string }
 
-export default function SafeMarkdown({ content, className = '' }: Props) {
+export default function SafeMarkdown({ content, className = '', forceCalloutType }: Props) {
   if (content.startsWith('[SESSION SUMMARY')) return null;
+  if (forceCalloutType) return <div className={`prose-sm max-w-none ${className}`}><CalloutCard type={forceCalloutType} body={content} /></div>;
 
   const segments = segmentContent(content);
 

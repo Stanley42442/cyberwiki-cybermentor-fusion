@@ -7,6 +7,8 @@ import { useCourses } from '@/lib/courses-context';
 import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
+import TheoryAnswer from '@/components/TheoryAnswer';
+import { AI_V2 } from '@/lib/featureFlags';
 
 interface PastQuestion {
   id: string;
@@ -213,6 +215,9 @@ const PastQuestionsPage = () => {
                             </div>
                           </div>
                         </div>
+                        {AI_V2 && expandedId === q.id && (
+                          <TheoryAnswer questionId={q.id} isAdmin={user?.tier === 'admin'} />
+                        )}
                         {expandedId === q.id && q.answer_hint && (
                           <div className="mt-3 ml-7 p-3 rounded-lg bg-primary/5 border border-primary/15">
                             <p className="text-xs text-muted-foreground mb-1 font-semibold uppercase tracking-wide">Answer hint</p>

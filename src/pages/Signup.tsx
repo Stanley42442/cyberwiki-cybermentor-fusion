@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import Layout from "@/components/Layout";
 import { useAuth } from "@/lib/auth-context";
 import { toast } from "sonner";
+import ResendVerification from "@/components/ResendVerification";
 
 const Signup = () => {
   const [name,     setName]     = useState("");
@@ -88,10 +89,21 @@ const Signup = () => {
             >
               Go to Sign In
             </Link>
+            <ResendVerification email={pendingEmail} />
 
-            <p className="text-xs text-muted-foreground mt-4">
-              Can't find it? Check your spam folder.
-            </p>
+            <div className="mt-5 rounded-xl border border-border bg-background/60 p-4 text-left">
+              <p className="text-xs font-semibold text-foreground mb-2">Can't find the email?</p>
+              <ul className="text-xs text-muted-foreground leading-relaxed space-y-1.5 list-disc pl-4">
+                <li>Check your <strong>Spam</strong> or <strong>Junk</strong> folder. Verification emails often land there.</li>
+                <li>On Gmail, also look in the <strong>Promotions</strong>, <strong>Updates</strong> and <strong>All Mail</strong> tabs.</li>
+                <li>Search your mailbox for "verify" or "confirm".</li>
+                <li>Wait a few minutes. Delivery can be slow on some networks.</li>
+                <li>Double-check that <span className="font-mono text-primary break-all">{pendingEmail}</span> is spelled correctly.</li>
+              </ul>
+              <p className="text-xs text-muted-foreground mt-2">
+                If it was in spam, mark it as "Not spam" so future emails reach your inbox.
+              </p>
+            </div>
           </div>
         </div>
       </Layout>
@@ -153,7 +165,7 @@ const Signup = () => {
                 className="w-full px-4 py-3 rounded-xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors"
               />
               <p className="text-[11px] text-muted-foreground mt-1">
-                A verification link will be sent here.
+                A verification link will be sent here. If it doesn't show up in your inbox, check your spam or junk folder.
               </p>
             </div>
 

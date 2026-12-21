@@ -107,4 +107,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately as desc
 
 ## Licence
 
-Released under the [MIT License](LICENSE). See [NOTICE.md](NOTICE.md) for attribution and disclaimers.
+Released under the [MIT License with Anthropic/Claude Exclusion](LICENSE). See [NOTICE.md](NOTICE.md) for attribution and disclaimers.

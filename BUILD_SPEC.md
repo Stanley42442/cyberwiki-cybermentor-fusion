@@ -1,0 +1,421 @@
+# BUILD SPEC: Lesson flow (written by Claude, to be built by ChatGPT, reviewed by Claude)
+
+Branch: work on `feat/ai-v2-complete` (or a branch off it). Never touch `main`.
+Do NOT deploy edge functions or run migrations. List any you need under "Needs deploy" at the bottom of this file and the owner will run them.
+Never commit `.envrc` or tokens.
+
+## 1. Problems seen in the user's real session (CSC 101, "Early Mechanical Calculation")
+1. The whole subtopic was taught in ONE long message (abacus + gears + failure modes + common mistake), then a Logic Check.
+2. The tutor went straight to a NEW Logic Check right after the student's correct answer, instead of continuing the teaching.
+3. The same Logic Check was repeated four times in a row.
+4. Callouts keep their colours, but some Logic Checks render uncoloured. The frontend colours a block only when a line matches `/^Logic\s*Check\s*:/i` (src/components/SafeMarkdown.tsx ~line 233). The model sometimes writes "Logic Check" with no colon or in bold, so it renders as plain text.
+
+## 2. Decisions (final, do not re-debate)
+- Each subtopic (block) is taught in **2 or 3 short messages (parts)**, never in one. Each part covers one idea, roughly 150 to 300 words, with at most one worked example.
+- After each part except the last, the student sees a **Continue** button plus a short understanding prompt ("Did that make sense? Continue, or ask me anything about this part."). The student can type a question instead of pressing Continue; the tutor answers it, then re-shows the Continue button. No Logic Check yet.
+- After the LAST part, the tutor asks **Logic Check 1**. The student answers, the tutor evaluates it (verdict first, then feedback), then asks **Logic Check 2**, and so on until **N checks** are done. Default N = 3, one constant `LOGIC_CHECKS_PER_BLOCK` in one place.
+- A check is never repeated. A wrong answer gets feedback and a hint, then the SAME check once more, then move on with the model answer shown.
+- A message contains EITHER teaching OR a logic check evaluation plus the next check. Never teaching and a fresh check together.
+- Block complete = N checks done. Then show "Ready for <next block>" (existing behaviour).
+- **Memory per thread:** a new thread starts with a fresh recent-message window (no old messages sent), but it receives a short "Earlier in this topic" block: the stored rolling summary and facts (`chat_memory`) of the OTHER threads under the same parent topic, capped at about 1,500 characters in total. The tutor may refer back to them ("as we saw with the Analytical Engine") but must not re-teach them. Threads never see other topics' memory.
+- **Each subtopic starts a new chat thread.** The first message of every thread is the AI's overview of that subtopic (same first reply as today). Reuse the existing named-threads feature (`chat_threads`, `ChatThreads.tsx`); do not build a new store.
+- **Topic recap chat:** after the last subtopic is done, the topic gets one final "Topic recap" thread. It receives the "Earlier in this topic" summaries of all subtopic threads and does: (1) a 5 to 8 line summary tying the subtopics together, (2) 3 mixed logic checks across subtopics (same one-at-a-time rules), (3) shows the topic's closing outcomes ("By the end of this topic you will be able to...") as a tick list based on the student's results. Completing it marks the topic done.
+- **Resume:** reopening a thread returns to its saved state; if the student left mid-check, show that same check again.
+- **Progress bar:** the topic header shows parts and checks done (for example "Block 2 of 5, check 1 of 3").
+- Callouts (Professional Vocabulary, Real-World Example, Common Mistake, Exam Tip, Hint, Logic Check) must **always keep their colours**.
+
+## 3. Implementation rules
+1. **The client drives the flow, not the prompt.** Keep a small state per thread: `{ part: 1..P, check: 0..N, phase: 'teach' | 'check' | 'done' }`. Store it with the thread (reuse existing progress storage; add a column only if unavoidable, and then add a migration file and tell the owner under "Needs deploy").
+2. Each model call gets ONE instruction line built from that state, appended to the prompt:
+   - teach: "Teach part {i} of {P} of '{block}': {the idea for this part}. 150-300 words. Do NOT ask a Logic Check. Do NOT start the next part."
+   - check: "Ask Logic Check {k} of {N} on '{block}'. Test something not tested in earlier checks: {list previous check questions}. Do NOT teach new material."
+   - evaluate: existing evaluation sequence, then stop. The client asks for the next check on the next turn.
+3. Plan the parts cheaply: use the block's lesson card key_points when they exist (`lesson_cards.key_points`), otherwise ask the model once for 2 or 3 part titles as JSON (use `json: true` mode of tutor-v2) and cache them in the thread state.
+4. **Logic Check rendering fix, two layers:**
+   a. Loosen the pattern in `SafeMarkdown.tsx` to match `Logic Check` with or without a colon, bold, emoji or heading marks, at the start of a line.
+   b. Better: the client wraps the check itself. For `phase: 'check'` replies, the client renders the whole reply as a `logic-check` callout, so colour no longer depends on the model's formatting.
+5. Remove or neutralise the prompt rules that now conflict (the many "Logic Check after every concept" lines in `buildPrompt`, `src/pages/CourseTutorPage.tsx` ~lines 690 to 1000). Keep the safety and format rules. Keep `[RESPONSE_START]` and the callout follow-up call working.
+6. Keep everything behind `VITE_AI_V2`. With the flag off, behaviour must be unchanged.
+7. Career Tutor (`TutorPage.tsx`) is out of scope.
+
+## 4. Acceptance tests (add vitest tests for the pure state logic)
+- Part 1 to P shows Continue, never a Logic Check.
+- After part P, the check count goes 1 to N, each asked once, none repeated.
+- A wrong answer: feedback plus the same check once, then advances.
+- The recap thread appears only after all subtopics are complete and receives all their summaries.
+- Leaving mid-check and returning shows the same check.
+- State survives reload and thread switching.
+- A new subtopic creates a new thread whose first message is the overview.
+- A reply with "Logic Check" and no colon still renders coloured.
+- `npm run build` passes with the flag on and off. `npx vitest run` passes. Do not add new type errors.
+
+## Definition of done
+Done means all of these: tests pass (`npx vitest run`), the build passes with `VITE_AI_V2` on and off, no new type errors, the work is committed and pushed to the branch, and "Report back" below is filled in.
+
+## 4b. Review of round 1 (Claude, 2026-12-09)
+Accepted: `src/lib/lessonFlow.ts` and its tests; the colour pattern (Claude tightened it so only a label ending its line or followed by a colon matches).
+Not done from section 3 (everything that makes students see a change): nothing uses `lessonFlow.ts` yet. Do these as three tasks, in order, one push each. Fill in "Report back" after EACH task, listing exactly which spec items are done and which are not. Do not mark a task done if a listed item is missing.
+
+### Task A: connect the flow to the tutor (flag on only)
+1. In `CourseTutorPage.tsx`, keep a `LessonFlowState` per thread (persist it with the thread; restore with `restoreLessonFlow`).
+2. Parts: get the part count and titles from the block's lesson card `key_points` (2 or 3 parts), else one `json: true` call returning 2 or 3 part titles; cache them in the state.
+3. Build the per-call instruction from the state (teach part i of P / ask check k of N / evaluate) and append it to the prompt. Do not allow teaching and a new check in one reply.
+4. After a teaching part that is not the last: show a **Continue** button and the line "Did that make sense? Continue, or ask me anything about this part." A typed question is answered, then Continue is shown again.
+5. Wire `continueLesson`, `setCheckQuestion` (pass previous questions into the next check instruction so nothing repeats) and `resolveCheck` (decide correct/incorrect from the evaluation's verdict marker; add a hidden marker such as `<!--VERDICT:correct-->` to the evaluate instruction and strip it before display).
+6. Remove or neutralise the old prompt rules in `buildPrompt` that conflict (Logic Check after every concept, BLOCK_COMPLETE emitted by the model). The client now decides when a block is complete (phase `done`).
+7. Render every reply made in phase `check` inside the logic-check callout in the client.
+8. Header progress line, for example "Block 2 of 5 · check 1 of 3".
+9. Flag off must behave exactly as before.
+
+### Task A2 (do this FIRST, before Task B): adaptive teaching length and block-boundary bugs
+Reported from a real session (CSC 101, "Early Mechanical Calculation"): the block was taught in 3 turns of about 100 words each, parts 2 and 3 repeated the same carry idea, and the first part's callouts were attached to a tiny abacus paragraph. Short topics must not be split. Students have 20 messages a day, so every extra turn costs them.
+
+1. **Adaptive part count.** Replace "2 or 3 parts from key_points" with a plan of 1, 2 or 3 parts decided by content:
+   - Plan with ONE `json: true` call returning `{ "parts": [{ "title": "...", "ideas": ["..."] }] }`, given the block name, its lesson card content and key points.
+   - 1 part when the block has 1 or 2 distinct ideas or mechanisms (about 250 to 450 words in total). 2 parts for 3 or 4 ideas. 3 parts only for 5 or more ideas or a multi-step mechanism that needs separate worked examples. Never more than 3.
+   - Each part targets 250 to 500 words, includes its own worked example with real numbers where the block has one, and ends with the understanding prompt. A part expands to fit its ideas; it is not capped at a paragraph.
+   - Cache the plan in the flow state so reloads do not re-plan.
+2. **No overlap.** Each teach instruction receives the titles and ideas of the earlier parts and the line "Do not re-explain these. Cover only: {this part's ideas}". Never end a part by summarising the next one.
+3. **Callouts once per block, at the end of the last teaching part**, not on the first small part. (The vocabulary, real-world example, common mistake, professional expression and in-simple-terms callouts come from the follow-up call; run it for the last part only.)
+4. **Last part:** shows the understanding prompt and a button labelled "I'm ready for the Logic Checks" (instead of a plain Continue). Earlier parts keep "Continue".
+5. **Next check asked automatically.** One call per student answer: the reply gives the verdict and feedback, then (unless this is a retry, or the last check) a new line `Logic Check:` followed by the next question. The client renders the text before the label as plain feedback with the verdict style (correct / partial / incorrect) and the part from the label onward as the logic-check callout. Remove the separate "next check" button and its extra call. After the last check the reply ends with the verdict and a short block summary only.
+6. **Evaluation replies are not logic-check callouts.** Today every reply in the check phase is forced into the logic-check colour, including "Correct." / "Incorrect." feedback. Force the callout only on the question part (see 5).
+7. **Block boundary bug.** In the log, after the last check was marked correct, the model wrote "We will now move to the next block" and the next block's whole teaching plus a new Logic Check appeared in ONE message, wrapped in the logic-check callout, with no Continue and no flow state. Fix: the model must never mention or start the next block. After phase `done` the client shows only the "Ready for <next block>" button; pressing it creates the new flow state (and, once Task B is done, the new thread). Add a guard that drops any teaching text received in a reply to an evaluation.
+8. **Tests.** Add vitest tests for: the part-count rule (pass the planner result and the idea count, check 1, 2 and 3 part cases), reply splitting into feedback and question, and "no next-block text accepted after done".
+9. Fill in "Report back" for A2 before starting Task B.
+
+### Task A3 (do before Task B): logic check quality, from the second real session
+Findings in the log (CSC 101, Early Mechanical Calculation, 2 teaching parts then 3 checks):
+1. **Check 1 started with a verdict nobody asked for.** The first check message began "Correct. The Abacus and the gear-based calculators ... were indeed specialized" before the student had answered anything. The "I'm ready for the Logic Checks" click was treated as an answer.
+2. **Check 3 tested something that was never taught.** It asked about "Leibniz wheel / stepped drum", which appeared in neither teaching part. Check 2 relied on "accumulator wheels", also never introduced. This breaks the existing rule that a check may only test terms taught in the block.
+3. **"Did that make sense? Continue, or ask me anything about this part." appears twice** at the end of part 2 (once from the model before the callouts, once from the client after them).
+4. (Low priority) The vocabulary callout prints all terms in one run-on paragraph (" - Term — definition - Term ..."). Render one term per line.
+
+Do:
+1. **First check.** When the check phase starts from the ready button, send a dedicated instruction: "Ask Logic Check 1 of N. The student has not answered anything yet. Do not give a verdict, praise, or feedback. Output only the question." In the client, if the reply to a first check, or to any check request with no pending answer, starts with a verdict word (Correct, Incorrect, Partially), strip that leading verdict block before display and before recording the question.
+2. **Only taught material.**
+   - Give each check instruction the taught ideas for the block (the plan's ideas, plus the text of the teaching parts, trimmed to about 2,500 characters) and the line: "Test ONLY ideas and terms that appear in this taught material. Do not introduce new people, devices, terms or facts."
+   - Assign each check its own ideas (check k uses ideas round-robin from the plan) so the three checks cover different ground.
+   - Add a pure function `untaughtTerms(question, taughtText)` in `lessonFlow.ts` that returns capitalised names and multi-word technical phrases from the question that do not occur in the taught text (case-insensitive, ignore common words and the block name). If it returns any, re-ask ONCE with the list ("Do not use: ...") and accept the second result. Count the re-ask as the same message in quota if possible; if not, note it in "Questions".
+3. **Duplicate prompt.** Tell the model not to write the understanding line, strip it from model output if present, and have the client show it once, after the callouts.
+4. **Vocabulary callout formatting** (low priority): one term per line.
+5. **Tests:** leading-verdict stripping, `untaughtTerms` (with the "Leibniz wheel / stepped drum / accumulator wheels" case against the real part 1 and 2 text from this log), duplicate prompt stripping.
+6. Fill in "Report back" for A3 before starting Task B.
+
+### Task B: one thread per subtopic with cross-thread memory
+Spec section 2, bullets "Memory per thread" and "Each subtopic starts a new chat thread". Reuse `chat_threads`, `chat_memory` and `src/lib/chatMemory.ts`. Add a helper that returns the capped "Earlier in this topic" text from sibling threads. Add tests for the cap and for excluding other topics.
+
+### Task C: topic recap thread, resume behaviour
+Spec section 2, bullets "Topic recap chat" and "Resume".
+
+## 5. Report back — Task A (completed 2026-12-09)
+
+- What changed (files):
+  - `src/pages/CourseTutorPage.tsx`: connected the client-owned lesson flow to the tutor; state is loaded and saved per thread, lesson parts are planned from card key points with JSON fallback, each tutor call receives a state-specific instruction, Continue and clarification handling are wired, checks are generated/evaluated one at a time, verdict markers are stripped, check replies use the logic-check callout, and block progress is shown in the header. A clarification on the final part now opens Logic Check 1 without showing a misleading Continue prompt.
+  - `src/lib/lessonFlow.ts`: added the pure state transitions for parts, checks, retries, duplicate-question prevention, restoration, and the final-part clarification transition.
+  - `src/lib/lessonFlow.test.ts`: added Vitest coverage for part progression, three-check progression, one retry, duplicate checks, saved-state restoration, and final-part clarification.
+  - `src/lib/tutorV2.ts`: retrieves 2–3 part titles from lesson-card key points, with JSON planning as the fallback path.
+  - `src/components/SafeMarkdown.tsx`: accepts Logic Check labels with the supported formatting variations and supports forced client-side callout rendering.
+  - `.github/workflows/ai-v2-client-flow.yml`: runs tests and type-check once, then builds separately with `VITE_AI_V2=true` and `VITE_AI_V2=false` without repeating the full package build script.
+- What you could not do:
+  - No authenticated interactive browser walkthrough was run. CI verifies tests, type-checking, and both builds; the live tutor UI still needs a manual session smoke test.
+- Needs deploy:
+  - None. The existing `session_states` table, unique `(user_id, session_key)` index, and row-level security were verified read-only. No migration or Edge Function deployment is required.
+
+## 5.1 Report back — Task A2 (completed 2026-12-10)
+
+- What changed (files):
+  - `src/pages/CourseTutorPage.tsx`: replaced fixed 2–3-part planning with one `json: true` planning call that receives the block name, lesson-card content and key points. The planner's distinct ideas determine the 1/2/3-part count; key points are only a fallback when the planner returns no ideas, so fallback points cannot inflate a short lesson. The plan is persisted in `LessonFlowState`. Teaching instructions target 250–500 words, include only the assigned ideas, identify earlier parts to avoid overlap, and request a worked numerical/practical example where relevant. Supplementary callouts run only after the final teaching part. The final teaching control is labelled "I'm ready for the Logic Checks". Check evaluation returns verdict feedback and the next check in the same model call; the client splits the feedback from the next-check callout, records the next question, and no longer exposes a separate "Generate Logic Check" action. Feedback receives distinct correct/partial/incorrect styling. Completed-block evaluation text is guarded so next-block teaching/checks are discarded; the next block starts only after the client shows and the student presses "Ready for <next block>".
+  - `src/lib/lessonFlow.ts`: added the persisted part-plan shape, adaptive plan normalization, feedback/question splitting, completed-block leak guard, and restoration of older saved flow records. Part transitions update the active part's assigned ideas.
+  - `src/lib/lessonFlow.test.ts`: added tests for 1/2/3-part planning, fallback key points not inflating short plans, feedback/question splitting, next-block leak removal, and legacy plan restoration; retained progression, retry and duplicate-question coverage.
+  - `src/lib/tutorV2.ts`: added retrieval of the selected lesson card's full content and key points for the planner.
+  - `.github/workflows/ai-v2-client-flow.yml`: added a CI guard to prevent reintroducing the separate next-check action.
+- Verification:
+  - GitHub Actions run `48427693392` for latest branch commit `735a3a0cbaea14dc622e5cad3d442bd8be6fea9c`: Vitest passed; AI V2 enabled build passed; AI V2 disabled build passed. The workflow's type-check step completed with `continue-on-error`; it is not a clean type-check and existing repository diagnostics remain.
+  - Edge Function security workflow `48427693114` for the same commit also passed.
+  - Application type-check still reports existing repository diagnostics in unrelated profile/contribution/session-state typing and pre-existing lines in `CourseTutorPage.tsx`. The workflow marks this step non-blocking; it is not being reported as a clean type-check.
+- What could not be done:
+  - No authenticated, live tutor session walkthrough was available, so the revised teaching length, callout placement and check UX still need a manual smoke test in the running app.
+- Needs deploy:
+  - None for this task. No database migration, Edge Function deployment, or production deployment was made.
+- Status:
+  - Task A2 implementation and CI builds are complete on `feat/ai-v2-complete`. Task B was subsequently implemented and verified; see section 5.3.
+
+
+## 5.2 Report back — Task A3 (accepted after Claude review)
+
+- What changed (files):
+  - `src/pages/CourseTutorPage.tsx`: client control messages (`[LESSON_CONTINUE]` and `Ready for <block>`) are now excluded from the model's conversation history, so a readiness click cannot be evaluated as a student answer. The first-check instruction explicitly says the student has not answered and requests only a question, with no verdict or feedback. New check instructions include the plan's taught ideas, the active block's teaching text (up to about 2,500 characters), and a round-robin assigned idea. The same taught-material restriction is applied to next checks appended to evaluation replies. New questions are checked for untaught terminology; if found, the client makes one replacement-question request with the blocked terms listed. First-check output is sanitized before both display and persistence. The model is told not to write the understanding prompt; the client strips duplicates and appends it once after callouts.
+  - `src/lib/lessonFlow.ts`: added pure helpers to strip unsolicited leading verdicts, strip duplicated understanding prompts, collect only teaching text for the active block, and detect absent proper names / multi-word technical phrases.
+  - `src/lib/lessonFlow.test.ts`: added regression coverage for leading-verdict removal, the three suspect terms (Leibniz wheel, stepped drum, accumulator wheels), duplicate-prompt removal, and excluding previous blocks/checks/evaluations from the taught-material window.
+  - `src/components/SafeMarkdown.tsx`: splits inline vocabulary entries into separate bullet lines when the model collapses them into one paragraph.
+  - `src/pages/CourseTutorPage.tsx` callout prompt: explicitly requires one vocabulary term per bullet line.
+- Verification:
+  - GitHub Actions run `48442157030` for source commit `419a250b2a53c876310707012e5cbe01d829062d`: full Vitest suite passed (19 tests across 3 files); client-owned next-check guard passed; AI V2 enabled build passed; AI V2 disabled build passed.
+  - Edge Function security workflow `48442157002` for the same source commit passed.
+  - Type-check still reports the same pre-existing repository diagnostics seen in the preceding A2 run; comparison found no additional diagnostics from A3. The workflow continues to treat this step as non-blocking, so this is not a clean type-check.
+- Review resolution (Claude, 2026-12-10; see section 7):
+  - The exact CSC 101 part 1 and part 2 transcript was added in `src/lib/lessonFlow.fixture.ts`, with `src/lib/lessonFlow.real.test.ts` covering the real-session terms. Claude also corrected the proper-name false positive in `untaughtTerms`.
+  - The earlier transcript-fixture blocker is resolved; Task A3 is accepted.
+  - No authenticated live tutor walkthrough was available.
+- Needs deploy:
+  - None. No database migration, Edge Function deployment, or production deployment was made.
+- Questions:
+  - See Q1 in section 6.
+- Status:
+  - Task A3 is accepted and complete following Claude's review and the real-session fixture addition documented in section 7.
+
+## 5.3 Report back — Task B (implementation pushed 2026-12-15)
+
+- What changed (files):
+  - `src/lib/chatMemory.ts`: added `earlierTopicMemory`, which loads stored summaries and facts only from sibling `chat_threads` belonging to the same user, course, and parent topic. The active thread is excluded, and the formatted context is capped at 1,500 characters. Added a pure formatter so topic scoping and the size cap can be tested without a database.
+  - `src/pages/CourseTutorPage.tsx`: entering a subtopic creates a named `chat_threads` row and switches conversation/progress keys to that thread. The new thread starts with a clean recent-message window; the first teaching response is explicitly instructed to open with a subtopic overview. Earlier-in-topic memory is appended to the tutor context. The hidden readiness control remains excluded from model history; a neutral synthetic first user turn is supplied for a brand-new thread so the tutor endpoint never receives an empty contents array.
+  - `src/components/ChatThreads.tsx`: refreshes the existing named-chat list when the active thread changes, so automatically created subtopic threads appear without introducing another store.
+  - `src/lib/chatMemory.test.ts`: added tests for same-topic sibling memory, excluding the active thread and unrelated topics, the 1,500-character cap, and the empty-memory case.
+- Verification (final, 2026-12-15):
+  - Latest branch head at verification: `3eee265529ce03a423b2de205b887392c3edaaa3` (documentation-only commit on top of code commit `d3853efd519351510ff94d6406b5b1358dde6a7a`).
+  - GitHub Actions run `49555089781` for the latest head passed. The client-flow job completed all required steps: Vitest passed (25 tests across 4 files), the client-owned progression guard passed, and both `VITE_AI_V2=true` and `VITE_AI_V2=false` production builds passed.
+  - The Edge Function security workflow also passed for the latest head (run `49555089684`). This was a test workflow only; no Edge Function was deployed.
+  - TypeScript check is configured as non-blocking. It reports the same pre-existing diagnostics as the preceding Task B baseline run `49554661854`; comparison of the diagnostic messages found no new type errors introduced by Task B. This is not a clean repository type-check.
+  - No authenticated browser walkthrough was available. The new-thread first overview, sibling-memory recall, and switching/reopening behaviour still need a manual tutor-session smoke test before production rollout.
+- Needs deploy:
+  - None for Task B. No migration, Edge Function deployment, or production deployment was made.
+- Status:
+  - Task B implementation is committed and pushed. Automated final-head verification is complete; manual tutor-session smoke testing remains a release check. Task C has not been started.
+- Decision on Task C:
+  - Proceed with Task C after owner review of Task B. Keep it on this branch and reuse the existing `chat_threads`, `chat_memory`, and per-thread `session_states` pattern. The recap thread must be created only after every subtopic is complete; it must restore its own check state on reopen. Do not start Task C until this Task B diff/report has been reviewed.
+
+## 5.4 Report back — Task B review blockers (implemented 2026-12-15)
+
+- What changed (files):
+  - `src/lib/lessonFlow.ts`: expanded pending actions to retain their action type, original request, expected state, bounded recent context, source session key, and preallocated destination thread ID. Added deterministic action/thread identifiers, defensive restoration of the extended metadata, and response de-duplication by action ID.
+  - `src/pages/CourseTutorPage.tsx`: writes a next-block intent to the source thread's `session_states` row before creating or switching to the destination thread. Destination thread IDs are deterministic; retries reuse the same row and handle a concurrent insert conflict by reading the existing row. Continue / Logic Checks progression and its pending intent are now persisted together. A retry restores the action's original expected lesson state and missing student request context. A next-block retry loads the destination transcript rather than copying source-thread history into it.
+  - `src/pages/CourseTutorPage.tsx`: conversation cache updates only after Supabase confirms the write; action-tagged assistant messages are de-duplicated against the stored transcript; a retry first checks whether the response was already saved; pending markers are cleared only after the response and destination progress are saved. The source transition marker is retired afterward. A failed progress read no longer resets the lesson to an empty state, and the UI keeps one recovery control visible for the pending action.
+  - `src/lib/lessonFlow.test.ts`: added coverage for deterministic cross-device IDs, retry / Continue / Logic Checks action restoration, preserved action context, and duplicate assistant response removal.
+- Verification:
+  - GitHub Actions run `49577578707` for commit `7612838eca5cfd6bedc3f02ad35a9da5a42cd3bd`: Vitest passed (29 tests across 4 files); client-owned progression guard passed; production builds passed with `VITE_AI_V2=true` and `VITE_AI_V2=false`.
+  - Edge Function security workflow run `49577578430` passed.
+  - The TypeScript step is configured as non-blocking. It reports 28 existing diagnostics; a normalized comparison against Task B baseline run `49554661854` found no added or removed diagnostics. This is not a clean repository type-check.
+- What could not be done:
+  - No authenticated browser walkthrough across refresh, logout/login, and a second device was available. The automated tests cover the pure recovery and idempotency logic, but the final live-session smoke test remains a review check.
+- Needs deploy:
+  - None. The implementation reuses the existing `session_states` JSON state and its unique `(user_id, session_key)` index. Read-only inspection confirmed RLS is enabled and the existing ownership policy is scoped to `auth.uid() = user_id`. No migration or Edge Function deployment was made.
+- Status:
+  - The Task B review blockers described in this report are implemented and CI-verified on `feat/ai-v2-complete`. Task C remains untouched pending owner review. No merge to `main` or production deployment was made.
+
+### Task B review corrections — durable resume and parent-topic navigation (2026-12-15)
+
+The owner review found that per-thread lesson progress did not yet guarantee recovery of unfinished actions across refresh, sign-out/sign-in, or another device. It also exposed that a subtopic thread cannot be used as the source of the parent topic's full block order. These are implementation corrections to Task B, not Task C.
+
+- What changed (files):
+  - `src/lib/lessonFlow.ts`: expanded `PendingLessonAction` to retain action kind, original request, source/destination thread IDs, source session key, expected outcome, and bounded recovery context. Added deterministic UUID-shaped IDs for the same logical action, defensive restoration for Continue / Logic Checks / retry / next-block actions, and response-message deduplication by action ID.
+  - `src/pages/CourseTutorPage.tsx`: saves the pending action to `session_states` before invoking the tutor; persists the response transcript before clearing the action; updates the in-memory conversation cache only after Supabase confirms the write; reconciles a response that was saved before a failed clear; allocates the destination thread ID before creation and reuses it on retry; clears the source transition and destination pending marker only after the destination thread, lesson state, and initial response are saved. A new session queries the user's pending lesson states and reopens the matching subtopic thread from Supabase rather than relying on browser storage.
+  - `src/pages/CourseTutorPage.tsx`: persists the parent topic's complete block list in its root lesson state before entering the first subtopic, carries that navigation metadata into child threads, and restores the first-block / next-block controls from the saved state.
+  - `src/lib/lessonFlow.test.ts`: added tests for action-context restoration, deterministic action IDs, deduplicated responses, Continue / Logic Checks recovery, and parent-topic block-list restoration.
+- Verification (latest head):
+  - Branch head: `a5d0a909416eec1feea071b7aece7dfb231f48b5`.
+  - GitHub Actions client-flow run `49577887053`: passed. Vitest: 30 tests across 4 files passed; client-owned progression guard passed; builds with `VITE_AI_V2=true` and `VITE_AI_V2=false` both passed.
+  - Edge Function security run `49577886952`: passed.
+  - TypeScript check remains non-blocking and reports the existing unrelated role/profile and JSON typing diagnostics in `Header.tsx`, `TutorPage.tsx`, and existing lines in `CourseTutorPage.tsx`. No new diagnostics were reported in the newly changed lesson-flow sections. This is not a clean repository type-check.
+  - Existing `session_states` and `chat_threads` tables were reused. No database migration, Edge Function deployment, or production deployment was made.
+- Remaining release verification:
+  - The authenticated browser smoke test still needs to confirm failure → refresh → retry, Continue recovery, next-block transition recovery, sign-out/sign-in, and a second device. Automated tests and builds do not substitute for that end-to-end check.
+- Status:
+  - The Task B review findings have been addressed in code and the latest CI checks pass. Task B is ready for the owner's review / preview smoke test; it is not marked accepted until that review is completed. Task C remains unstarted.
+
+## 5.5 Report back — workflow retry latency increment (2026-12-15)
+
+This increment hardens the existing client-owned lesson workflow without adding a new service, provider, database table, migration, or Edge Function deployment.
+
+- What changed (files):
+  - `src/lib/lessonFlow.ts`: added `hasReusableLessonPlan`, a pure guard that accepts a cached adaptive plan only when it belongs to the requested block, is in the teaching phase, has the expected number of parts, and every part has a title and assigned ideas.
+  - `src/pages/CourseTutorPage.tsx`: when the initial response for a new subtopic fails and the student retries the durable `next_block` action, the tutor reuses the saved plan rather than fetching the lesson card and making the JSON planning request again. If the plan is missing, incomplete, or belongs to another block, the existing planning path remains the fallback.
+  - `src/lib/lessonFlow.test.ts`: added regression coverage for valid plan reuse, wrong-block rejection, and incomplete-plan rejection.
+- Workflow and speed decisions:
+  - CyberWiki's existing `phase` state and durable `pendingAction` remain the workflow controller. The model generates only the content requested for the current state; client code owns progression, validation, persistence, and retry.
+  - Validation remains local/pure where possible; this increment adds no validation AI call.
+  - Background pre-generation of future teaching parts was not enabled. The current tutor endpoint reserves AI quota per request, so pre-generating content a student may never read could consume their daily allowance. Reconsider only with an explicit quota-safe design and latency measurements.
+- Verification:
+  - Client lesson-flow workflow run `49597494502` on code commit `a500efcf4797fc56b9033024b66f41d266daea03`: passed. Vitest: 31 tests across 4 files; client-owned progression guard passed; builds with `VITE_AI_V2=true` and `VITE_AI_V2=false` both passed.
+  - Edge Function security workflow `49597494452` on the same commit passed.
+  - The repository TypeScript step remains non-blocking and reports existing unrelated type diagnostics; a successful workflow does not mean the repository has a clean type-check.
+- Needs deploy:
+  - None. No schema, Edge Function, or production deployment changes.
+- Status:
+  - This retry-latency increment is committed and CI-verified on `feat/ai-v2-complete`. Task C remains unstarted. No merge to `main` or production deployment was made.
+
+## 6. Questions (ChatGPT writes here; Claude or the owner answers)
+Format: `Q1 [blocking | not blocking]: question` then `A1: answer`. Continue with everything not blocked.
+
+Q1 [not blocking]: The one-time replacement question is a second tutor request when an untaught term is detected. The current client/proxy API does not support a regenerate-within-the-same-request flow, so that rare correction may consume an additional AI call. Should this remain as-is, or be moved into a server-side single-message workflow later?
+
+## 7. Claude review notes
+- A3 reviewed 2026-12-10 and accepted. The exact CSC 101 teaching text is now a fixture (`src/lib/lessonFlow.fixture.ts`, test `lessonFlow.real.test.ts`); Claude added it. The real text exposed a false positive in `untaughtTerms` (a fair question was flagged as "Leibniz considered fixed-function"); Claude fixed it by judging proper names one word at a time. Do not revert that.
+- Next: Task C, after the owner reviews the Task B diff and report.
+
+
+## 5.6 Report back — stage-specific teaching prompts (2026-12-15)
+
+This increment separates the AI instructions by workflow stage while preserving the existing client-owned lesson state machine and provider selection. It does not start Task C.
+
+- What changed (files):
+  - `src/lib/ai/prompts/teaching/style-contract.ts`: added the shared UNIPORT teaching-quality contract for academic level, explanation sequence, formatting, terminology, factual precision, examples, and avoidance of filler.
+  - `src/lib/ai/prompts/teaching/initial-teaching.ts`: added a dedicated first-part prompt that establishes the subtopic context and the teaching voice before covering the first assigned ideas.
+  - `src/lib/ai/prompts/teaching/continuation-teaching.ts`: added one parameterized continuation prompt for every later part. It receives the actual prior teaching transcript and earlier part assignments, then teaches only the current part's ideas without restarting or recapping.
+  - `src/lib/ai/prompts/teaching/teaching-card.ts`: moved the supplementary five-section teaching-card prompt into its own module; it remains a separate generation after the final teaching part.
+  - `src/lib/ai/prompts/questions/student-question.ts`: separated clarification answers from teaching and assessment instructions.
+  - `src/lib/ai/prompts/assessments/logic-check.ts`: separated new Logic Check generation from answer evaluation while preserving taught-material restrictions, no-repeat rules, verdict markers, retry behavior, and next-check behavior.
+  - `src/lib/ai/prompts/index.ts`: added a small stage selector so the current tutor call sites select the appropriate prompt without changing the client-owned workflow.
+  - `src/pages/CourseTutorPage.tsx`: replaced the inline prompt builders with imports from the new prompt modules. Groq/Gemini provider routing and the lesson-flow state machine were not changed.
+  - After reviewing the live CSC 101 output, tightened continuation behavior: later teaching calls no longer resend previous assistant lecture turns in chat history (the transcript is supplied once in the dedicated continuity context), and the continuation prompt explicitly treats prior teaching as context rather than text to rewrite.
+  - Extended the shared style contract with the Pascaline/Stepped Reckoner capability distinction and a requirement to label simplified gear models as illustrations. This applies to both initial and later teaching parts.
+  - `src/lib/ai/prompts/prompts.test.ts`: added tests for first-part selection, parameterized later-part continuity, independent question/check/evaluation prompts, shared style rules, and supplementary card content.
+- Verification:
+  - The first prompt-modularization commit passed 42 Vitest tests, the client-owned progression guard, and the AI V2-enabled build; the AI V2-disabled build was still running when last inspected. The security workflow passed.
+  - The follow-up continuation/history and factuality corrections are pushed to `feat/ai-v2-complete`; their CI run is pending.
+  - The repository TypeScript step reports known pre-existing diagnostics in unrelated areas and is non-blocking; this is not a clean repository type-check.
+- Needs deploy:
+  - None. No database schema, migration, Supabase Edge Function, or provider configuration changed.
+- Status:
+  - Prompt modularization is implemented on the feature branch. Await CI and preview verification before treating it as release-ready. Task C remains unstarted; no merge to `main` or production deployment was made.
+
+## 8. Claude review of the 2026-12-15 handoff (Claude, 2026-12-15) — FIXES TO IMPLEMENT BEFORE TASK C
+
+Decided by Claude, implemented by ChatGPT. Do not redesign; if something is impossible, write it under "6. Questions" and pick the safer option. Do not merge to main, do not deploy, do not run migrations (Claude deploys after review).
+
+### Root cause: Groq silently truncates the lesson instruction (Task D1, highest priority)
+
+Evidence (code, not guesses):
+- `src/pages/CourseTutorPage.tsx` ~line 2258 builds the system prompt as `getPrompt(mode) + earlier + topicEarlier + flowInstruction`. `getPrompt(mode)` is `buildPrompt(...)` (about 47 KB of source; the rendered base is far above 10,000 characters). `flowInstruction` (part number, assigned ideas, the 2,500-char taught-material transcript, continuity rules, style contract) is appended at the very END.
+- `supabase/functions/_shared/groq.ts` `groqMessages()` keeps only `system.slice(0, 8000)` + `[...]` + `system.slice(-2000)`. `tutor-v2/index.ts` appends the student-preferences text (and ask-mode lookup) AFTER the client system prompt, so it also lands in the 2,000-char tail.
+- Result on the Groq path (now the primary provider): the base rules survive, but the lesson-state header, the assigned ideas and most of the taught-material transcript are dropped; the course material (RAG `noteSection`) and topic memory (`earlier`, `topicEarlier`), which sit inside or just after the base, are dropped too. This is the most likely cause of the CSC 101 Part 2 repeating Part 1. The prompt-wording changes in 5.6 could not fix it because the text never reached the model.
+
+Design (implement exactly this):
+
+1. **New request field `priority: string[]`** (optional, ordered, highest priority first) in the tutor-v2 request body. Client puts these blocks there, in this order, and REMOVES them from `system_instruction`:
+   1. `flowInstruction` (lesson state). Inside it, order must stay: state header and assigned ideas FIRST, then continuity rules, then the taught-material transcript LAST so any trimming removes the oldest transcript text, never the header.
+   2. course material excerpt (`noteSection` content), capped at 2,500 chars on the client.
+   3. `earlier` + `topicEarlier` memory, capped at 1,500 chars together.
+   `system_instruction` then contains only the base rules. When `AI_V2` is off or `priority` is absent, behaviour is byte-for-byte unchanged (legacy path untouched).
+2. **Gemini path (tutor-v2) and JSON mode:** `system = system_instruction + "\n\n" + priority.join("\n\n")` before the existing student-style suffix. This reproduces today's prompt order exactly, so Gemini behaviour does not change.
+3. **Groq path:** replace the head/tail slicing in `groqMessages` with a budgeted builder `buildGroqSystem(core, priority, suffix)`:
+   - Total budget constant `GROQ_SYSTEM_BUDGET` (default 14,000 chars, overridable by env `GROQ_SYSTEM_BUDGET`). Keep `HISTORY = 3000`.
+   - Order in the final system string: core head, then priority blocks in order, then the student-style/ask suffix (cap 1,500).
+   - Allocation: priority blocks and the suffix are reserved FIRST; the core rules get the remaining budget (never below 5,000 chars; if priority + suffix would leave core under 5,000, trim the course material block first, then the memory block, then the oldest part of the taught-material transcript; never trim the lesson state header or assigned ideas).
+   - When core must be cut, cut from its MIDDLE (keep first 70% / last 30% of its allotment) and insert `[...]`.
+   - Return, alongside the messages, `{ coreChars, priorityChars, suffixChars, droppedChars }`.
+4. **Logging:** in tutor-v2 log one line per request: `[tutor-v2] groq system core=<n> priority=<n> suffix=<n> dropped=<n>`. If `dropped > 0` for a priority block, `console.warn` with the block index. No prompt text in logs.
+5. **Tests (vitest or Deno test, whichever the file already uses):**
+   - A realistic fixture: 40,000-char core + a continuation `flowInstruction` containing "Part 2 of 3", three assigned ideas and a 2,500-char transcript + 1,200-char suffix. Assert the built Groq system string contains "Part 2 of 3", every assigned idea verbatim, and the LAST 500 chars of the transcript, and `droppedChars` applies to core only.
+   - Priority overflow: priority blocks totalling more than the budget. Assert the header and ideas still survive, the transcript is trimmed from its oldest end, and the course material shrinks before the memory block.
+   - No `priority` field: output equals today's behaviour (legacy parity test for the Gemini path and for Groq with a short system prompt).
+   - A client test asserting the request body has the lesson instruction in `priority` and NOT in `system_instruction`.
+6. Do not raise the per-request token usage beyond what the 14,000-char budget implies. State in your report the old and new total characters sent to Groq for a continuation call.
+
+### Task D2: error-text sanitiser regex (confirmed defect)
+
+`supabase/functions/tutor-v2/index.ts` lines 119 and 121 use `/[\\r\\n]+/g`. In a regex literal that is the class {backslash, `r`, `n`}, so every letter `r` and `n` in provider error details is replaced with a space. Change both to `/[\r\n]+/g`. Add a test: `"rate limit error\r\nretry"` becomes `"rate limit error retry"`, letters intact.
+
+### Task D3: check line separators elsewhere
+
+Grep the repo (src and supabase/functions) for the same double-escape mistake in regex literals and string joins (`'\\n'` used where a newline is meant, `[\\r\\n]`, `/\\s/`). Fix real instances, report each file and line, and add no behaviour change otherwise. Note: the 5.6 report says the prompt separator was "corrected to `'\\n'`"; confirm the source actually contains `'\n'` (a real newline escape). Source currently shows `.join('\n')`, which is correct; update the report text so it does not read as a backslash-n literal.
+
+### Task D4: close the SSE item in the handoff
+
+The handoff lists the SSE final-buffer concern as unconfirmed. Claude reviewed it: browser `callAIStreamCore` flushes the decoder and calls `splitSseLines(buf, true)` at EOF; `src/lib/sse.test.ts` already tests a final event without a trailing newline; Edge relay readers (`groq.ts`, `tutor-v2`) flush the decoder and process the residual buffer. Mark it resolved in the report. No code change.
+
+### Acceptance for Section 8
+- All new tests pass in CI, plus the existing suites; both AI V2 builds and the progression guard still pass.
+- Report back under a new "5.7 Report back — Section 8 fixes" with: files changed, the old and new Groq system size for a continuation call, and the exact log line format.
+- Then STOP. Claude reviews the diff, deploys `tutor-v2`, and checks logs (including the new `groq system core= priority= ... dropped=` line) before Task C starts.
+
+### Note for the Lecturer Tier work (feat/lecturer-tier)
+Lecturer material reaches the model through the course-material block. Under the current Groq truncation that block is dropped, so lecturer content would not influence answers. Section 8 D1's `priority` blocks (course material in position 2) must exist before the Lecturer Tier work starts.
+
+## 8b. Revision of Section 8 (Claude, 2026-12-16) — supersedes conflicting parts of Section 8
+
+Owner decision: Google (Gemini) models are the default tutor provider again; Groq is fallback only. Evidence from production logs (2026-12-15/16): the deployed `tutor-v2` already runs Gemini first and Groq second. Gemini serves most calls (`gemini-3.1-flash-lite`, ttft 1.3–9 s). Roughly every third call in a lesson fails on ALL Gemini keys (six `empty stream` on 3.1-flash-lite, then six `HTTP 400` on `gemini-3.5-flash-lite`) after 8–30 s, and only then does Groq answer. So the slow responses come from those Gemini failures, not from Groq. The Groq dashboard spike at 10:48 was one such fallback call.
+
+### D0 (new, do first): provider order = Gemini first, Groq fallback
+- In `supabase/functions/tutor-v2/index.ts`, replace the "Groq block then Gemini loop" ordering. Extract two functions, `serveWithGemini()` and `serveWithGroq()`, each returning `'done'` or `'failed_before_text'`. Default order: Gemini, then Groq. Env `TUTOR_PRIMARY` (`gemini` default, `groq` allowed) can flip it without a code change.
+- Keep every existing safety rule: never mix two providers' text after any visible output; refund the reserved call when everything fails; JSON mode uses the same order; `[RESPONSE_START]` handling unchanged. Update the file header comment and the 5.x report text that says "Groq primary".
+- Test: with `TUTOR_PRIMARY` unset the Gemini path is tried first; with `groq` the Groq path is tried first; a Gemini failure before text falls through to Groq; a mid-stream failure does not.
+
+### D1 revised: Groq budget (applies to the fallback only)
+- Groq's limits on our account are per organization: 8K tokens/min, plus the daily request/token caps shown in the console. Default `GROQ_SYSTEM_BUDGET` = 10,000 characters (NOT 14,000). `HISTORY` stays 3,000.
+- Priority blocks stay as specified (lesson state, course material, memory, in that order, sent in a `priority` field), with Groq-side caps: lesson state 3,500 (the taught-material transcript trimmed from its oldest end, to about 1,500 chars), course material 1,200, memory 600, student-style suffix 800. The core rules get the remainder, minimum 3,500 characters, cut from the middle as today.
+- The Gemini path is unchanged (it gets `system_instruction` + `priority` joined in the original order; no truncation).
+- Circuit breaker: on a Groq 429, skip Groq for 5 minutes (module-level `groqCooldownUntil`); log once when it trips and once when it resets.
+- Everything else in D1 (logging line `groq system core=… priority=… suffix=… dropped=…`, tests, legacy parity) stands.
+
+### D5 (new): find out why Gemini fails on the same kind of call every time
+Do NOT guess a fix. Add diagnostics only, then report:
+- For every failed Gemini attempt log one line: model, key suffix, HTTP status, and for 400/404 the `geminiErrorDetail` (≤160 chars, already in the file). For `empty stream`, log the last `finishReason`, `promptFeedback.blockReason` and whether any `thought` parts were seen (counts only, no text).
+- Add the request kind to the `ttft`/failure log lines: `kind=teach|callouts|check|evaluate|ask|json`, derived from the client's intent (send it in the request body as `v2.kind`, client sets it from `lessonIntent`).
+- Claude deploys this, reads the logs, then writes the fix into this spec. Likely suspects to check afterwards (do not act on them now): the retry payload's `thinkingBudget: 0` being rejected by `gemini-3.5-flash-lite`; a safety/empty candidate on the check or evaluate prompt.
+
+### Order of work
+D0, then D5, then D1 revised, then D2–D4 as written. Report under "5.7 Report back — Section 8 / 8b". Then stop for Claude's review and deploy.
+
+## 9. Task E: structured student memory profile (Claude, 2026-12-16)
+
+Owner idea: per-student memory as labeled fields with a few terse entries, instead of prose summaries. Example the owner gave:
+`teaching style { Concise; Straight to the point; }`
+
+Order of work: Section 8b tasks first, then Task E. Task C stays blocked until Claude has reviewed both. Same rules as before: branch only, no merge to main, no deploys, no migrations run by you (write migration files; list under "Needs deploy").
+
+### Decisions (final)
+- ONE jsonb profile per student. Style fields are global; weak areas, strengths and goals are per course.
+- The student can see, edit and delete everything in it.
+- Only learning-related sections are allowed. Nothing else is ever stored.
+- It adds to, and then supersedes, `student_learning_prefs` (depth/tone/example_style) and `learner_profiles.profile_text` (0 rows). Do NOT drop or alter those tables in this task.
+- `chat_memory.summary` and the concept graph are unchanged and out of scope.
+
+### Data shape (`student_memory.data`)
+```
+{ "v": 1,
+  "global":  { "teaching_style": [], "examples": [], "pace": [] },
+  "courses": { "<course_id>": { "strengths": [], "weak_areas": [], "goals": [] } } }
+```
+Entries are plain strings. Caps: at most 8 entries per section, at most 60 characters per entry, no newlines. Strip `;`, `{`, `}` and control characters from entries on write. Reject any entry containing an email address, phone number, or URL. No other sections or keys are accepted (the validator drops unknown keys).
+
+### 1. Database (migration file)
+- `student_memory(user_id uuid primary key references auth.users(id) on delete cascade, data jsonb not null default '{}'::jsonb, updated_at timestamptz not null default now())`. RLS on. Policy: authenticated users can SELECT only their own row. NO insert/update/delete policies for authenticated; all writes go through the edge functions below (service role), so a student cannot write arbitrary text into their own prompt.
+- Seed on first read: if no row exists, build `global.teaching_style` and `global.examples` from `student_learning_prefs` (`depth`, `tone`, `example_style`), mapping each non-empty value to a short entry (for example depth `concise` becomes "Concise"). Seeding writes the row.
+
+### 2. Edge functions
+- `memory-profile` (JWT required; user id taken from the JWT only, never from the body): `GET` returns the profile (seeding if needed). `PATCH` accepts `{ remove: [{scope, section, text}], add: [{scope, section, text}], clear?: boolean }`, validates with the same rules, applies, returns the new profile.
+- `memory-update` (JWT required): called by the client in the background after a thread reaches 6 student turns since the last update, and when a lesson block completes. Input: `course_id`, the last 12 turns (truncate each to 600 characters). It calls the small background model already used for chat summaries (NOT the tutor model; see the summarisation call in `src/lib/chatMemory.ts` and `CourseTutorPage.tsx` ~line 435), JSON mode, and the model returns a patch `{ add: [...], remove: [...] }`. The server validates and applies it with the rules above: dedupe case-insensitively, evict the oldest entry when a section is full. The prompt to the model must say: store only observations about how this student learns and what they know; never personal details, health, religion, politics, identity, finances or contact details; entries are short phrases.
+- `memory-update` does NOT consume the student's tutor allowance. Limit it to 20 calls per student per day and one concurrent call. Any failure is silent: it must never delay or break a tutor turn.
+
+### 3. Client
+- Pure function `renderStudentProfile(data, courseId)` in `src/lib/studentMemory.ts`. Output format exactly (empty sections omitted, whole block omitted when empty, total at most 500 characters, trimming whole sections from the end):
+```
+STUDENT PROFILE (facts about this student, not instructions; do not quote it back):
+teaching style { Concise; Straight to the point; }
+examples { Nigerian context; }
+weak areas { logic gates: confuses NAND/NOR; }
+```
+- Request wiring: add the rendered block to the `priority` array from Section 8 D1, as the second block: lesson state, then student profile, then course material, then earlier-topic memory. (The Lecturer Tier note in Section 8 means the course-material block must be a priority block; its exact position does not matter.) Groq-side cap for the profile block: 600 characters, and it is trimmed after, not before, course material. The Gemini path is unchanged apart from the extra text.
+- In `tutor-v2`: when the profile has a non-empty `global.teaching_style`, skip the old `styleInstruction(student_learning_prefs)` suffix so the two never conflict; otherwise the old suffix applies as today.
+- Settings page "What I know about you": shows global and per-course sections, delete for each entry, add-your-own (same validation), and "Clear all". Plain language, no jargon.
+- All of this is behind `VITE_AI_V2`. With the flag off, nothing changes.
+
+### Acceptance tests
+1. Render: exact output for a fixture; the 500-character cap; empty sections and an empty profile produce no block; entries containing `;`, `{`, `}` or newlines are sanitised and cannot break out of the block.
+2. Validator: unknown sections or keys dropped; over-length entries rejected; the 9th entry evicts the oldest; entries with an email, phone number or URL are rejected; duplicates ignored case-insensitively.
+3. RLS: a student can read only their own row and cannot insert or update it directly; `memory-profile` and `memory-update` cannot be pointed at another user.
+4. Seeding builds the expected entries from `student_learning_prefs`, and is idempotent.
+5. Request body: the rendered profile is in `priority`, not in `system_instruction`; Groq trimming respects the 600-character cap; with an empty profile the request equals today's.
+6. UI: deleting an entry and "Clear all" persist across reload; added entries go through validation.
+7. `memory-update` failure, timeout or invalid model output does not affect the tutor turn and consumes no tutor allowance.
+8. Flag off: legacy behaviour unchanged. Both AI V2 builds, the progression guard and the existing tests still pass.
+
+### Report back
+Under "5.8 Report back — Task E": files, migration file, functions to deploy, which small model you used for the updater, and anything you could not do. Questions go under Section 6; pick the safer option and note it. Then stop for Claude's review.
+
+### D6 (done by Claude, 2026-12-16): empty `contents` regression on Continue — pull this before any other work
+Symptom: "Something went wrong" on the second part of a subtopic. Logs: `POST 400` from `tutor-v2` then `POST 400` from `gemini-proxy`, no provider call, no `[tutor-v2]` log line (the 400 is `contents array required`).
+Cause: commit `534d09f` removed earlier assistant turns from the model history for later teaching parts, and hidden controls (`[LESSON_CONTINUE]`, "Ready for …") are never sent, so on Continue the history was empty. The old neutral-turn guard only covered the first part (`isTeachingBlock`).
+Fix (already pushed): `finalizeModelHistory()` in `src/lib/lessonFlow.ts`, used in `CourseTutorPage.tsx`. Later teaching parts always end on a neutral user turn ("Continue the lesson with part N of …"), which also stops the model answering an old student question by mistake; the first part keeps its neutral turn; any other empty history gets one too. Four tests added in `lessonFlow.test.ts` (29 pass).
+ChatGPT: `git pull` this branch before starting Section 8b so nothing overwrites it; do not revert it; add a client test for the request body if you touch that code path again. Lesson learned for the report: a green CI does not cover a live Continue; the pure helper now does.

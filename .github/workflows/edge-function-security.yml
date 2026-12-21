@@ -23,5 +23,7 @@ jobs:
         run: deno lint supabase/functions/_shared/contribution-access.ts supabase/functions/_shared/contribution-access.test.ts
       - name: Test ownership and status rules
         run: deno test supabase/functions/_shared/contribution-access.test.ts
-      - name: Type-check secured Edge Functions
-        run: deno check supabase/functions/extract-concepts/index.ts supabase/functions/validate-contribution/index.ts
+      - name: Test Groq streaming and continuation handling
+        run: deno test supabase/functions/_shared/groq.test.ts
+      - name: Type-check Edge Functions
+        run: deno check supabase/functions/extract-concepts/index.ts supabase/functions/validate-contribution/index.ts supabase/functions/tutor-v2/index.ts
