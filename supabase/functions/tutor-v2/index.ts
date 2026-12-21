@@ -49,13 +49,15 @@ type SB = any;
 async function checkRateLimit(userId: string, dayLimit: number, sb: SB) {
   const now = new Date();
   const bucket = new Date(Math.floor(now.getTime() / 60000) * 60000).toISOString();
-  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
-  const { data: minRow } = await sb.from('ai_rate_limits').select('call_count')
+  const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
+  const { data: minRow, error: minuteError } = await sb.from('ai_rate_limits').select('call_count')
     .eq('user_id', userId).eq('minute_bucket', bucket).maybeSingle();
+  if (minuteError) throw new Error('Could not verify the AI per-minute quota');
   if ((minRow?.call_count ?? 0) >= RATE_PER_MINUTE)
     return { ok: false, reason: `Too many requests — max ${RATE_PER_MINUTE} per minute.`, today: 0, limit: dayLimit, bucket };
-  const { data: dayRows } = await sb.from('ai_rate_limits').select('call_count')
+  const { data: dayRows, error: dailyError } = await sb.from('ai_rate_limits').select('call_count')
     .eq('user_id', userId).gte('minute_bucket', dayStart);
+  if (dailyError) throw new Error('Could not verify the AI daily quota');
   const today = (dayRows ?? []).reduce((s: number, r: { call_count: number }) => s + (r.call_count ?? 0), 0);
   if (today >= dayLimit)
     return { ok: false, reason: `Daily AI limit reached (${dayLimit} messages). ${dayLimit <= 20 ? 'Subscribe for 100/day.' : 'Resets at midnight.'}`, today, limit: dayLimit, bucket };
