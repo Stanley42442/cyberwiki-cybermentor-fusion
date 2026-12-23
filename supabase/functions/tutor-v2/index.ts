@@ -20,7 +20,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { blockedInput, looksLikeQuestion, redactSecrets, styleInstruction } from '../_shared/guard.ts';
 import { streamGroq } from '../_shared/groq.ts';
 import { streamNim, type NimCallLog } from '../_shared/nim.ts';
-import { createTutorCallLogSink, tutorFullLoggingEnabled, type TutorCallLogRecord } from '../_shared/tutor-call-log.ts';
+import { createTutorCallLogSink, scheduleTutorCallLogFlush, tutorFullLoggingEnabled, type TutorCallLogRecord } from '../_shared/tutor-call-log.ts';
 import type { GroqCallLog } from '../_shared/groq.ts';
 import { forModel, TUTOR_MODELS } from '../_shared/gemini-models.ts';
 import { composeGeminiSystem, sanitizeGeminiErrorText, serveWithGemini, serveWithGroq, shouldTryGroqFallback, shouldTryNimFallback, tutorProviderOrder } from './provider-order.ts';
@@ -339,11 +339,7 @@ Deno.serve(async (req) => {
     const recordNimCallout = (record: NimCallLog) => addCallLog('nim', record, 'callouts');
     const recordGeminiCallout = (record: GeminiCallLog) => addCallLog('gemini', record, 'callouts');
     const flushLogs = () => {
-      try {
-        EdgeRuntime.waitUntil(callLog.flush());
-      } catch (error) {
-        console.warn('[tutor-v2] could not schedule tutor call log flush', error);
-      }
+      scheduleTutorCallLogFlush(callLog, promise => EdgeRuntime.waitUntil(promise));
     };
     console.info('[tutor-v2] request kind=' + requestKind + ' client=' + requestClient + ' request_id=' + requestId);
 
