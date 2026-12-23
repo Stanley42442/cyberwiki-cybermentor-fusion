@@ -727,3 +727,74 @@ Per task: files changed, tests added, test counts, CI result, and anything you w
 ### Claude review of Tasks I/J (index.ts)
 - Found and fixed: the hedge stream parser in `index.ts` had double-escaped literals (`split('\\n')`, `'\\r'`, `/HTTP (\\d{3})/`), so SSE lines were never split and Gemini would always fail with "empty stream". Now `'\n'`, `'\r'`, `\d`. This is the same class of bug as f8e286c.
 - Please add a Deno test that feeds a multi-line SSE body through the Gemini parse path (extract the line parser into a helper) so this cannot regress.
+
+## 15. Task L: sectioned cards, stored overview, end-of-subtopic quiz (Claude, 2026-12-23; owner approved)
+
+Supersedes Task G wherever they differ (Logic Check and evaluate prompts go away for sectioned cards; the other Task G rules still apply). Task K is unaffected. Do the phases in order, one push each, tests green after each. Report back and wait for Claude's review after Phase 1. ChatGPT does not deploy, apply migrations or build cards.
+
+### The design
+Terms: **card** = one subtopic (`lesson_cards.level='subtopic'`). **Section** = one teaching part of a card, stored in advance (`level='point'`, `parent_id` = the card). 1 to 3 sections per card. One section = one teaching reply.
+
+Flow per card: teach section 1..n (restyle only), then stored overview, then quiz, then result.
+
+| Call | System instruction | Context |
+|---|---|---|
+| Teach | core + teach rules | this section, titles already covered, last ~400 chars of the previous reply (from section 2), memory |
+| Ask | core + ask rules | current section, concept map lookup, last few turns |
+| Grade written | grading rules | questions, stored marking points, written answers, the student's choices |
+
+No AI call for: topic intro (built from card titles), part planning, callouts, overview, showing questions, marking multiple choice.
+
+### Rules
+- Teach is restyle only: voice, transitions and delivery. No new facts, examples, numbers, names or dates. So each section is a complete lesson (about 2,000 to 3,500 chars) with its worked example already in it.
+- Do not send the previous transcript. `contents` must still end on a user turn (keep `finalizeModelHistory`).
+- Rules live in one place each. Core <= 3,500 chars, step rules <= 2,000, a teach call about 9,000 chars in total.
+- A card uses the new flow only if it has approved sections. Everything else (no cards, old cards) keeps today's flow unchanged.
+
+### Phase 1: send only the current card (no schema change)
+1. Teach, check, evaluate and ask send only the current card, not every card in the topic (`fetchRagContext` / `fetchCardContext` result must not be the lesson material once a block is chosen). Orientation gets card titles and overview only.
+2. `_shared/groq.ts`: raise the `course_material` cap from 1,200 to 6,000 so Groq sees the whole card. Keep the total budget within Groq's limit and test it.
+3. Make `fetchCardContext` and `fetchLessonBlockContext` use `level='subtopic'` only, so section rows never appear as cards.
+4. Tests: card 4 of 5 is the only card in the payload; Groq system still contains the end of a 5,000-char card.
+Note for later cleanup: `buildPrompt` returns early for V2 learn mode, so the "AUTHORITATIVE OVERRIDE" block below it is never sent.
+
+### Phase 2: stage prompts
+`src/lib/ai/prompts/core.ts` with `buildTutorCore()`, plus one rules file per step (teach, ask, grade). Move `Pascaline/Leibniz` text out of `style-contract.ts`. Apply Task G step 5 tests where still relevant.
+
+### Phase 3: data and card builder
+Migration (follow section 13; additive only):
+- `lesson_cards.overview jsonb` (nullable), on subtopic cards: `{key_points[], terms[{term,definition}], common_mistake, simple_terms, real_world}`.
+- `quiz_questions` (id, card_id, section_id, type `mcq|written`, position, prompt, options jsonb, status `draft|approved`). Students read approved rows only.
+- `quiz_answer_keys` (question_id, correct_option, explanation, marking_points jsonb). **No student access at all**; admin and service role only.
+- `quiz_attempts` (id, user_id, card_id, mcq_answers, written_answers, results jsonb, status `mcq_locked|grading_pending|graded`, timestamps). Students read their own; only the service role writes.
+
+`build-lesson-cards`: split into separate calls so each stays under the time limit: cards, then sections + overview for one card, then quiz for one card. Gemma 4 31B first for sections and quiz. Everything is saved as draft. Card `content` = its sections joined, so facts have one home.
+- Per section: 2 to 3 MCQs and 1 written question covering the same ideas. The written question must not reveal or depend on any MCQ answer. Marking points come only from the section text.
+- Admin review must show answers and marking points before approval.
+
+### Phase 4: client lesson flow
+Parts come from stored sections (remove the planner call for sectioned cards). Topic intro and block list come from card titles. After the last section, render the stored overview (new layout; no callout follow-up call).
+
+### Phase 5: quiz
+New edge function `grade-quiz` (JWT required, checks the user's own attempt):
+1. `lock`: saves MCQ answers. They cannot change afterwards. Returns no correctness yet.
+2. `grade`: marks MCQs in code, then ONE model call for all written answers. Returns results per section with explanations.
+- Meaning per section: MCQ right + written good = understood; right + weak = probably guessed; wrong + good = slip; wrong + weak = reread.
+- If the model call fails: return the MCQ score, keep written answers, `grading_pending`, allow retry.
+- Student written answers are untrusted text: the grader must not follow instructions in them; validate its JSON.
+- A weak result never blocks progress. State what was missed and show a "Teach me this again" button that reteaches just that section, plus "Continue".
+- Save weak concepts to `student_concept_state` so later lessons and flashcards can use them.
+- Count one quota unit per quiz grading.
+
+### Acceptance
+- A 3-section card costs exactly 3 teach calls and 1 grading call (asks excluded).
+- A student cannot select from `quiz_answer_keys` or write `quiz_attempts` (RLS test).
+- A card without approved sections behaves as it does today.
+- Reload during quiz keeps locked answers and written drafts.
+
+### Needs deploy (Claude)
+Phase 1 server change to `tutor-v2-next`; Phase 3 migration and builder; `grade-quiz`. Rebuilding the 2 existing topics replaces approved cards: Claude backs them up and gets the owner's OK first.
+
+### Questions
+
+### Report back
