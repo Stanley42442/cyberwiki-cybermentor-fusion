@@ -77,7 +77,7 @@ Deno.test("a failed asynchronous log insert cannot delay an already-finished rep
   let rejectInsert: ((reason?: unknown) => void) | undefined;
   let scheduled: Promise<void> | undefined;
   let replyFinished = false;
-  const sink = createTutorCallLogSink(true, () => new Promise((_resolve, reject) => {
+  const sink = createTutorCallLogSink(true, () => new Promise<{ error?: unknown }>((_resolve, reject) => {
     rejectInsert = reject;
   }), () => {});
   sink.add(sample());
