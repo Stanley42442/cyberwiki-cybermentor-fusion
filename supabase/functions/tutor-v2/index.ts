@@ -190,6 +190,18 @@ type TutorGeminiPayload = Parameters<typeof forModel>[1] & {
   contents: { role: string; parts: { text: string }[] }[];
 };
 
+type GeminiCallLog = {
+  model: string;
+  systemPrompt: string;
+  contents: unknown;
+  output: string;
+  finishReason: string | null;
+  ttftMs: number | null;
+  totalMs: number;
+  outcome: 'ok' | 'lost_hedge' | 'failed' | 'truncated';
+  error: string | null;
+};
+
 type GeminiHedgeOutput = {
   model: string;
   key: string;
