@@ -446,6 +446,25 @@ Deno.serve(async (req) => {
       for (const [i, key] of keys.slice(0, 4).entries()) {
         const model = TUTOR_MODELS[i < 2 ? 0 : 1];
         if (invalidModels.has(model)) continue;
+        const callStartedAt = Date.now();
+        let rawOutput = '';
+        let finishReason: string | null = null;
+        let logged = false;
+        const reportJsonAttempt = (outcome: GeminiCallLog['outcome'], error: string | null = null) => {
+          if (logged) return;
+          logged = true;
+          recordGemini({
+            model,
+            systemPrompt: payload.system_instruction?.parts?.map(part => part.text).join('\\n') ?? '',
+            contents: payload.contents,
+            output: rawOutput,
+            finishReason,
+            ttftMs: null,
+            totalMs: Date.now() - callStartedAt,
+            outcome,
+            error,
+          });
+        };
         try {
           const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
             method: 'POST',
@@ -454,8 +473,10 @@ Deno.serve(async (req) => {
             signal: AbortSignal.timeout(60_000),
           });
           if (!r.ok) {
-            const detail = r.status === 400 || r.status === 404 ? geminiErrorDetail(await r.text()) : '';
+            rawOutput = await r.text();
+            const detail = r.status === 400 || r.status === 404 ? geminiErrorDetail(rawOutput) : '';
             errs.push(`Gemini ${model} ${r.status}: ${detail}`);
+            reportJsonAttempt('failed', `HTTP ${r.status}: ${detail}`);
             console.warn(`[tutor-v2] gemini attempt failed kind=json model=${model} key=…${key.slice(-4)} status=${r.status}${detail ? ` detail=${detail}` : ''}`);
             if (r.status === 400 || r.status === 404) invalidModels.add(model);
             continue;
@@ -463,11 +484,18 @@ Deno.serve(async (req) => {
           const d = await r.json();
           const text = ((d.candidates?.[0]?.content?.parts ?? []) as Array<{ text?: string; thought?: boolean }>)
             .filter(p => p.text && !p.thought).map(p => p.text).join('');
+          rawOutput = text;
+          finishReason = d.candidates?.[0]?.finishReason ?? null;
           JSON.parse(text); // throws on truncated or malformed output
+          reportJsonAttempt(finishReason === 'MAX_TOKENS' ? 'truncated' : 'ok');
           flushLogs();
           return new Response(JSON.stringify({ text, usage: { today: rl.today, limit: rl.limit } }),
             { headers: { ...cors, 'Content-Type': 'application/json' } });
-        } catch (e) { errs.push((e as Error).message); }
+        } catch (e) {
+          const message = e instanceof Error ? e.message : String(e);
+          reportJsonAttempt('failed', message);
+          errs.push(message);
+        }
       }
       if (nimApiKeys.length && shouldTryNimFallback(primary, false)) {
         try {
