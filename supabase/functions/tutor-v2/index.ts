@@ -325,8 +325,9 @@ Deno.serve(async (req) => {
     const addCallLog = (
       provider: TutorCallLogRecord['provider'],
       record: { model: string; systemPrompt: string; contents: unknown; output: string; finishReason: string | null; ttftMs: number | null; totalMs: number; outcome: TutorCallLogRecord['outcome']; error: string | null },
+      kind = requestKind,
     ) => callLog.add({
-      request_id: requestId, user_id: user.id, client: requestClient, kind: requestKind,
+      request_id: requestId, user_id: user.id, client: requestClient, kind,
       provider, model: record.model, outcome: record.outcome, system_prompt: record.systemPrompt,
       contents: record.contents, output: record.output, finish_reason: record.finishReason,
       ttft_ms: record.ttftMs, total_ms: record.totalMs, error: record.error,
@@ -334,6 +335,9 @@ Deno.serve(async (req) => {
     const recordGroq = (record: GroqCallLog) => addCallLog('groq', record);
     const recordNim = (record: NimCallLog) => addCallLog('nim', record);
     const recordGemini = (record: GeminiCallLog) => addCallLog('gemini', record);
+    const recordGroqCallout = (record: GroqCallLog) => addCallLog('groq', record, 'callouts');
+    const recordNimCallout = (record: NimCallLog) => addCallLog('nim', record, 'callouts');
+    const recordGeminiCallout = (record: GeminiCallLog) => addCallLog('gemini', record, 'callouts');
     const flushLogs = () => {
       try {
         EdgeRuntime.waitUntil(callLog.flush());
@@ -584,7 +588,7 @@ Deno.serve(async (req) => {
                   console.log(`[tutor-v2] request kind=callouts parent_kind=${requestKind}`);
                   await runGroqProvider(groqKey, body.followup.system.replace('{{TEACHING}}', groqFull.slice(0, 6000)),
                     [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
-                    chunk => send({ callout: redactSecrets(chunk) }), false, [], '', recordGroq);
+                    chunk => send({ callout: redactSecrets(chunk) }), false, [], '', recordGroqCallout);
                 } catch (e) { console.warn('[tutor-v2] Groq callouts failed:', redactSecrets((e as Error).message).slice(0, 180)); }
               }
               send({ finish: result.finishReason });
@@ -621,7 +625,7 @@ Deno.serve(async (req) => {
                 try {
                   await runNimProvider(nimApiKeys, body.followup.system.replace('{{TEACHING}}', nimFull.slice(0, 6000)),
                     [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
-                    chunk => send({ callout: redactSecrets(chunk) }), false, [], '', 'callouts', recordNim);
+                    chunk => send({ callout: redactSecrets(chunk) }), false, [], '', 'callouts', recordNimCallout);
                 } catch (error) { console.warn('[tutor-v2] NIM callouts failed:', redactSecrets((error as Error).message).slice(0, 180)); }
               }
               send({ finish: result.finishReason });
@@ -865,7 +869,7 @@ Deno.serve(async (req) => {
                     calloutChunks++;
                     calloutChars += chunk.length;
                     send({ callout: redactSecrets(chunk) });
-                  }, undefined, recordGemini);
+                  }, undefined, recordGeminiCallout);
                   console.info(`[tutor-v2] callouts completed request_id=${requestId} model=${result.model} duration_ms=${Date.now() - calloutStartedAt} chunks=${calloutChunks} chars=${calloutChars}`);
                 } catch (error) {
                   console.warn(`[tutor-v2] callouts failed request_id=${requestId} model=${result.model} duration_ms=${Date.now() - calloutStartedAt} detail=${redactSecrets((error as Error).message).slice(0, 180)}`);
@@ -900,7 +904,7 @@ Deno.serve(async (req) => {
                 try {
                   await runNimProvider(nimApiKeys, body.followup.system.replace('{{TEACHING}}', nimFull.slice(0, 6000)),
                     [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
-                    chunk => send({ callout: redactSecrets(chunk) }), false, [], '', 'callouts', recordNim);
+                    chunk => send({ callout: redactSecrets(chunk) }), false, [], '', 'callouts', recordNimCallout);
                 } catch (error) { console.warn('[tutor-v2] NIM fallback callouts failed:', redactSecrets((error as Error).message).slice(0, 180)); }
               }
               send({ finish: result.finishReason });
@@ -949,7 +953,7 @@ Deno.serve(async (req) => {
                   console.log(`[tutor-v2] request kind=callouts parent_kind=${requestKind}`);
                   await runGroqProvider(groqKey, body.followup.system.replace('{{TEACHING}}', groqFull.slice(0, 6000)),
                     [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
-                    chunk => send({ callout: redactSecrets(chunk) }), false, [], '', recordGroq);
+                    chunk => send({ callout: redactSecrets(chunk) }), false, [], '', recordGroqCallout);
                 } catch (e) { console.warn('[tutor-v2] Groq fallback callouts failed:', redactSecrets((e as Error).message).slice(0, 180)); }
               }
               send({ finish: result.finishReason });
