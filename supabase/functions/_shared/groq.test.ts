@@ -177,3 +177,21 @@ Deno.test("configured Groq budget stays bounded without trimming a fitting curre
   assert(built.system.includes("CURRENT-CARD-END"));
   assertEquals(built.system.length <= 10_000, true);
 });
+
+Deno.test("Groq reports each HTTP continuation with the exact request and partial output", async () => {
+  const calls: Array<{ outcome: string; output: string; contents: unknown; finishReason: string | null }> = [];
+  let fetches = 0;
+  await withMockedFetch(async () => {
+    fetches++;
+    return fetches === 1 ? streamResponse("partial", "length") : new Response("provider unavailable", { status: 503 });
+  }, async () => {
+    try {
+      await streamGroq("test-key", "exact system", [{ role: "user", parts: [{ text: "exact question" }] }], () => {}, false, [], "", record => calls.push(record));
+    } catch { /* expected */ }
+  });
+  assertEquals(calls.length, 2);
+  assertEquals(calls[0].outcome, "truncated");
+  assertEquals(calls[0].output, "partial");
+  assertEquals(calls[1].outcome, "failed");
+  assert(JSON.stringify(calls[1].contents).includes("Continue exactly where you stopped"));
+});
