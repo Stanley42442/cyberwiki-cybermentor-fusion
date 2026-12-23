@@ -49,7 +49,7 @@ Deno.test("log sanitizer redacts provider credentials and caps text fields", () 
 
 Deno.test("disabled sink never inserts rows", async () => {
   let inserts = 0;
-  const sink = createTutorCallLogSink(false, async () => { inserts++; return {}; });
+  const sink = createTutorCallLogSink(false, () => { inserts++; return Promise.resolve({}); });
   sink.add(sample());
   await sink.flush();
   assert(inserts === 0, "disabled sink inserted a row");
@@ -58,10 +58,10 @@ Deno.test("disabled sink never inserts rows", async () => {
 Deno.test("sink stores separate hedge attempts and swallows insert failures", async () => {
   const inserted: TutorCallLogRecord[] = [];
   const warnings: string[] = [];
-  const sink = createTutorCallLogSink(true, async (record) => {
+  const sink = createTutorCallLogSink(true, (record) => {
     inserted.push(record);
-    if (record.outcome === "failed") throw new Error("database unavailable");
-    return {};
+    if (record.outcome === "failed") return Promise.reject(new Error("database unavailable"));
+    return Promise.resolve({});
   }, (message) => warnings.push(message));
   sink.add(sample({ model: "gemini-primary", outcome: "ok" }));
   sink.add(sample({ model: "gemini-hedge", outcome: "lost_hedge" }));
