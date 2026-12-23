@@ -28,7 +28,7 @@ import { useLearnerProfile } from '@/lib/learner-profile';
 import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchTopicOutline, fetchLessonBlockContext } from '@/lib/tutorV2';
-import { canonicalizeTopicBlockList, resolveLessonMaterial } from '@/lib/lessonCardContext';
+import { canonicalizeTopicBlockList, orientationOverride, resolveLessonMaterial } from '@/lib/lessonCardContext';
 import { buildTutorV2RequestPayload } from '@/lib/tutorV2Payload';
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
 import { buildLessonInstruction, buildSupplementaryTeachingCardPrompt } from '@/lib/ai/prompts';
@@ -1808,9 +1808,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         course?.code ?? '', course?.title ?? '',
         activeTopic.name, activeTopic.description ?? '',
         orientationMaterial, profileContext, mode,
-      ) + (AI_V2 && mode === 'learn'
-        ? '\n\nAI V2 OVERRIDE: This is topic orientation only. Do not emit BLOCK_COMPLETE or ALL_BLOCKS_COMPLETE markers. List exactly these stored subtopic titles, in this order, without adding, renaming, merging or splitting any block: ' + (topicOutline?.titles.join(' | ') ?? '') + '. The client controls progression.'
-        : '');
+      ) + (AI_V2 && mode === 'learn' ? orientationOverride(topicOutline?.titles ?? []) : '');
       // callAI (non-streaming) — full 4-tier chat fallback chain (gemma → flash-lite →
       // groq-120b → groq-instant). This is real teaching content, not a background
       // enrichment job — it must NOT use task:'system', which is a lean 2-attempt

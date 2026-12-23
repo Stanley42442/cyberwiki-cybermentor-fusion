@@ -4,6 +4,7 @@ import {
   formatCardCollection,
   formatSelectedCardMaterial,
   formatTopicOutline,
+  orientationOverride,
   resolveLessonMaterial,
 } from './lessonCardContext';
 
@@ -50,6 +51,12 @@ describe('selected lesson card context', () => {
     const material = resolveLessonMaterial(null, fullCards, 'legacy note');
     expect(material).toContain('Private lesson content 2');
     expect(material).toContain('Private lesson content 4');
+  });
+
+  it('never asks for stored titles when a topic has no cards', () => {
+    expect(orientationOverride([])).not.toContain('stored subtopic titles');
+    expect(orientationOverride([])).toContain('Present the requested block list');
+    expect(orientationOverride(['Card 1', 'Card 2'])).toContain('Card 1 | Card 2');
   });
 
   it('renders the block list using exactly the stored card titles and order', () => {

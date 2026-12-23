@@ -44,6 +44,17 @@ export function formatTopicOutline(
   };
 }
 
+/** Topics without stored cards keep a model-written block list. */
+export function orientationOverride(titles: string[]): string {
+  return [
+    '\n\nAI V2 OVERRIDE: This is topic orientation only. Do not emit BLOCK_COMPLETE or ALL_BLOCKS_COMPLETE markers.',
+    titles.length
+      ? `List exactly these stored subtopic titles, in this order, without adding, renaming, merging or splitting any block: ${titles.join(' | ')}.`
+      : 'Present the requested block list.',
+    'The client controls progression.',
+  ].join(' ');
+}
+
 /** Replace model-invented block names with the canonical stored card titles. */
 export function canonicalizeTopicBlockList(content: string, titles: string[]): string {
   if (!titles.length) return content;
@@ -58,7 +69,7 @@ export function canonicalizeTopicBlockList(content: string, titles: string[]): s
   const canonical = titles.map((title, index) =>
     `- **${title}**${descriptions[index] ? ` — ${descriptions[index]}` : ''}`
   );
-  return [...lines.slice(0, headingIndex + 1), ...canonical, ...lines.slice(end)].join('\n');
+  return [...lines.slice(0, headingIndex + 1), ...canonical, '', ...lines.slice(end)].join('\n');
 }
 
 /** A missing or unmatched block must fall back to full card material, not the outline. */
