@@ -1,6 +1,6 @@
 // v2 fast-AI client helpers. Only used when AI_V2 is on (see featureFlags.ts).
 import { supabase } from '@/integrations/supabase/client';
-import type { LessonBlockContext } from './lessonCardContext';
+import { formatCardCollection, formatTopicOutline, type LessonBlockContext, type TopicOutlineContext } from './lessonCardContext';
 
 const TUTOR_V2_FN = import.meta.env.VITE_TUTOR_V2_FN || 'tutor-v2';
 export const TUTOR_V2_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/${TUTOR_V2_FN}`;
@@ -11,10 +11,8 @@ interface CardRow {
 }
 
 /**
- * Pre-built lesson cards for a topic, formatted for the system prompt.
- * Replaces the per-topic RAG fetch: one cheap DB read, no embedding call.
- * Returns '' when the topic has no (visible) cards — caller then uses the old RAG path.
- * Admins see drafts (RLS), students only see approved cards.
+ * Full subtopic card material. Used as the safe fallback when no exact card
+ * is selected, and by lab/scenario/ask modes that have no active lesson block.
  */
 export async function fetchCardContext(courseId: string, topicName: string): Promise<string> {
   const { data: topic } = await supabase.from('course_topics')
@@ -22,25 +20,40 @@ export async function fetchCardContext(courseId: string, topicName: string): Pro
   if (!topic?.id) return '';
 
   const { data, error } = await supabase.from('lesson_cards')
-    .select('id, parent_id, level, title, position, content, key_points')
-    .eq('topic_id', topic.id).in('level', ['topic', 'subtopic'])
+    .select('title, content, key_points, level, position')
+    .eq('topic_id', topic.id).eq('level', 'subtopic')
     .order('position', { ascending: true });
   if (error || !data?.length) return '';
 
-  const rows = data as CardRow[];
-  const top = rows.find(r => r.level === 'topic');
-  const subs = rows.filter(r => r.level === 'subtopic');
-  if (!subs.length) return '';
-
-  // Orientation is navigation only: expose the stored overview and card titles,
-  // never the teaching content of every sibling card.
-  return [
-    top?.content ? `TOPIC OVERVIEW:\n${top.content}` : '',
-    'SUBTOPICS IN TEACHING ORDER:',
-    ...subs.map((card, index) => `${index + 1}. ${card.title}`),
-  ].filter(Boolean).join('\n\n').slice(0, 8000);
+  return formatCardCollection(data.map(card => ({
+    title: card.title,
+    content: typeof card.content === 'string' ? card.content : '',
+    keyPoints: Array.isArray(card.key_points)
+      ? card.key_points.filter((point): point is string => typeof point === 'string' && !!point.trim()).map(point => point.trim())
+      : [],
+  })));
 }
 
+/** Navigation-only topic outline: stored overview plus ordered subtopic titles. */
+export async function fetchTopicOutline(courseId: string, topicName: string): Promise<TopicOutlineContext | null> {
+  const { data: topic } = await supabase.from('course_topics')
+    .select('id').eq('course_id', courseId).eq('name', topicName).maybeSingle();
+  if (!topic?.id) return null;
+
+  const { data, error } = await supabase.from('lesson_cards')
+    .select('level, title, content, position')
+    .eq('topic_id', topic.id).in('level', ['topic', 'subtopic'])
+    .order('position', { ascending: true });
+  if (error || !data?.length) return null;
+
+  const overview = data.find(row => row.level === 'topic')?.content ?? '';
+  const cards = data.filter(row => row.level === 'subtopic').map(row => ({
+    title: row.title,
+    position: row.position,
+  }));
+  if (!cards.length) return null;
+  return formatTopicOutline(overview, cards);
+}
 
 export type { LessonBlockContext } from './lessonCardContext';
 
