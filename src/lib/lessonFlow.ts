@@ -128,13 +128,7 @@ export function buildTeachingContinuityContext(part: number, previousTeaching: s
     '- Do not re-explain the abacus, the origins of computation, or the automatic carry mechanism if they already appear above.',
     '- A brief linking sentence is allowed, but spend the response on the new assigned ideas only.',
     '- Do not paraphrase the previous part as an introduction, recap, or conclusion.',
-    'HISTORICAL FACT CHECK — mandatory when discussing early calculating devices:',
-    '- Pascaline (Blaise Pascal, 1642): describe it as a mechanical calculator for addition and subtraction. Do NOT claim it performed multiplication through repeated addition; do NOT attribute the stepped drum or Leibniz wheel to Pascal.',
-    '- Leibniz’s Stepped Reckoner: its stepped-drum mechanism was designed to support multiplication by repeated addition (and division by repeated subtraction). Attribute this mechanism to Leibniz, never to Pascal or the Pascaline.',
-    '- A decimal carry occurs when a digit wheel rolls over from 9 to 0; describe the carry as advancing the next wheel by one place. Do not say the carry happens merely when the wheel reaches 9.',
-    '- Keep each machine’s capabilities in separate sentences or subsections. Never use a shared statement such as “both machines performed addition and multiplication” unless that statement is independently true of each machine.',
-    '- If uncertain about a historical date, mechanism, capability, or actual use, omit the detail or qualify it; do not fill gaps with plausible-sounding claims.',
-    '- Modern company examples must be explicitly hypothetical/illustrative and must not imply that the named organisation historically used the device or that a specific workflow is documented.',
+    'Use only the facts in the current lesson card; if a detail is absent, do not invent it.',
   ].join('\n');
 }
 
