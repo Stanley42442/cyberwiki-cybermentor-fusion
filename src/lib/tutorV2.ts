@@ -5,11 +5,6 @@ import { formatCardCollection, formatTopicOutline, type LessonBlockContext, type
 const TUTOR_V2_FN = import.meta.env.VITE_TUTOR_V2_FN || 'tutor-v2';
 export const TUTOR_V2_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/${TUTOR_V2_FN}`;
 
-interface CardRow {
-  id: string; parent_id: string | null; level: string; title: string;
-  position: number; content: string; key_points: string[] | null;
-}
-
 /**
  * Full subtopic card material. Used as the safe fallback when no exact card
  * is selected, and by lab/scenario/ask modes that have no active lesson block.
