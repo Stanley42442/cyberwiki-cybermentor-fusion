@@ -798,3 +798,25 @@ Phase 1 server change to `tutor-v2-next`; Phase 3 migration and builder; `grade-
 ### Questions
 
 ### Report back
+
+
+#### Phase 1 — completed (ChatGPT, 2026-12-23)
+
+- **Files changed**
+  - `src/lib/tutorV2.ts`: topic orientation now retrieves only the topic overview and ordered subtopic titles; selected-card retrieval filters to `level='subtopic'`.
+  - `src/lib/lessonCardContext.ts`: added a pure formatter for one selected card.
+  - `src/pages/CourseTutorPage.tsx`: once a lesson block is active, teach, check, evaluate and ask requests load and send only that block's card. Topic-root orientation does not accidentally select the first card. If no matching subtopic card exists, the legacy RAG/study-note fallback remains.
+  - `src/lib/tutorV2.test.ts`: verifies that selecting card 4 of 5 formats only card 4 and excludes its siblings.
+  - `supabase/functions/_shared/groq.ts`: raised the `course_material` cap from 1,200 to 6,000 characters. Increased the default system character budget to 14,000 and made priority allocation keep the final system prompt within the configured budget, preserving the selected card before trimming memory and lesson state when a lower custom budget requires it.
+  - `supabase/functions/_shared/groq.test.ts`: added coverage that the end of a 5,000-character card survives and that a 10,000-character configured budget remains bounded while retaining a fitting card.
+
+- **Verification**
+  - Client workflow run [51273180600](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/51273180600): passed — 9 Vitest files, 71 tests; type-check regression ratchet passed; AI V2 enabled and disabled builds passed.
+  - Edge Function security workflow run [51273180495](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/51273180495): passed — 43 Deno tests across five suites, including 8 Groq tests.
+  - AI V2 safety workflow run [51273180578](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/51273180578): passed.
+  - The repository-wide TypeScript check still reports pre-existing diagnostics in unrelated files and older CourseTutorPage areas; the AI V2 regression ratchet found no new errors.
+
+- **Scope and deployment**
+  - No schema or migration changes. No card data was created or modified.
+  - No Edge Function was deployed. Claude must deploy the Phase 1 server change to `tutor-v2-next` for preview verification; production `tutor-v2` remains untouched.
+  - Phase 2 and later phases have not been started. Waiting for Claude's Phase 1 review.
