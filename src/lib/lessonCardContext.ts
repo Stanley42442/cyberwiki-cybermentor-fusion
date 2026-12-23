@@ -19,7 +19,7 @@ export interface TopicOutlineContext {
 /** Formats one selected subtopic card; sibling cards must never enter a selected-card request. */
 export function formatSelectedCardMaterial(card: LessonBlockContext): string {
   return [
-    `CURRENT LESSON CARD: ${card.title}`,
+    `LESSON CARD (restyle this; do not add facts): ${card.title}`,
     card.content,
     card.keyPoints.length ? `Key points: ${card.keyPoints.join('; ')}` : '',
     lessonCardNotes(card.title) ? `CARD-SPECIFIC NOTES:\n${lessonCardNotes(card.title)}` : '',
