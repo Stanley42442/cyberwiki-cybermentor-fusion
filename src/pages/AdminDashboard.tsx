@@ -11,11 +11,12 @@ import { useContributions } from '@/lib/contributions-context';
 import { supabase } from '@/integrations/supabase/client';
 import { log } from '@/lib/logger';
 import LogViewerPanel from '@/components/LogViewerPanel';
+import TutorCallLogsTab from '@/components/admin/TutorCallLogsTab';
 import PhotoDropUpload from '@/components/PhotoDropUpload';
 import { toast } from 'sonner';
 import type { Course } from '@/lib/placeholder-data';
 
-type Tab = 'pending-users' | 'all-users' | 'contributions' | 'courses' | 'study-notes' | 'topic-flags' | 'exam-dates' | 'academic-events' | 'about-page' | 'feedback' | 'diagnostics';
+type Tab = 'pending-users' | 'all-users' | 'contributions' | 'courses' | 'study-notes' | 'topic-flags' | 'exam-dates' | 'academic-events' | 'about-page' | 'feedback' | 'diagnostics' | 'tutor-call-logs';
 
 const LEVEL_COLORS: Record<string, string> = {
   error: 'text-red-400', warn: 'text-orange-400',
@@ -219,6 +220,7 @@ const AdminDashboard = () => {
     { key: 'about-page', label: 'About Page' },
     { key: 'feedback', label: 'Feedback', count: feedbackItems.filter(f => f.status === 'open').length || undefined },
     { key: 'diagnostics', label: 'Diagnostics', dot: log.errorCount > 0 },
+    { key: 'tutor-call-logs', label: 'Tutor Call Logs' },
   ];
 
   // ── Course helpers ─────────────────────────────────────────────────────────
@@ -1379,6 +1381,11 @@ const AdminDashboard = () => {
         {/* ── Diagnostics ─────────────────────────────────────────────────────── */}
         {tab === 'diagnostics' && (
           <LogViewerPanel />
+        )}
+
+        {/* ── Tutor call logs ─────────────────────────────────────────────────── */}
+        {tab === 'tutor-call-logs' && (
+          <TutorCallLogsTab />
         )}
       </div>
     </Layout>
