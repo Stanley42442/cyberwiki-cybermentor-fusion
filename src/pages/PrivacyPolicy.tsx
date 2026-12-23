@@ -64,7 +64,7 @@ export default function PrivacyPolicy() {
           <ul className="list-disc pl-5 space-y-1">
             <li>Account and contribution data is retained for as long as your account is active.</li>
             <li>If you request account deletion, your personal data will be removed within 30 days, except where retention is required by law or for fraud prevention.</li>
-            <li>AI tutor session messages are not stored by CyberWiki beyond the active browser session. However, third-party AI providers that process your messages may retain them in accordance with their own data retention policies.</li>
+            <li>When full tutor-call logging is enabled, redacted tutor conversations and model outputs are stored for quality checks for up to 30 days. When logging is disabled, CyberWiki does not retain tutor conversations beyond the active browser session. Third-party AI providers may retain messages they process under their own data retention policies.</li>
             <li>Payment records are retained for 7 years for tax and legal compliance.</li>
           </ul>
         </Section>
