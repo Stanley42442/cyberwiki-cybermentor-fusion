@@ -1,4 +1,4 @@
-import { buildGroqSystem, groqMessages, streamGroq } from "./groq.ts";
+import { buildGroqSystem, groqMessages, streamGroq, GROQ_SYSTEM_BUDGET_DEFAULT } from "./groq.ts";
 
 function assert(value: unknown, message = "assertion failed"): asserts value {
   if (!value) throw new Error(message);
@@ -13,7 +13,7 @@ Deno.test("trims a long prompt but keeps rules, preferences and the latest messa
   const msgs = groqMessages("RULES" + "x".repeat(30_000) + "PREFS", [turn("old".repeat(2000)), turn("latest")]);
   assert(msgs.messages[0].content.startsWith("RULES") && msgs.messages[0].content.endsWith("PREFS"));
   assertEquals(msgs.messages.at(-1)!.content, "latest");
-  assert(msgs.messages.reduce((n, m) => n + m.content.length, 0) < 13_100);
+  assert(msgs.messages.reduce((n, m) => n + m.content.length, 0) < 17_100);
 });
 
 
@@ -138,4 +138,16 @@ Deno.test("check prompt trims the oldest taught transcript and keeps its newest 
   assert(built.system.includes("gear ratios"));
   assert(built.system.includes(newest));
   assert(!built.system.includes("OLD MATERIAL ".repeat(300)));
+});
+
+
+Deno.test("Groq keeps the end of a 5,000-character current lesson card", () => {
+  const card = "CARD-START-" + "x".repeat(4_970) + "CARD-END";
+  const built = buildGroqSystem("CORE-RULES-" + "r".repeat(8_000), [
+    { kind: "course_material", text: card },
+  ]);
+  assert(built.system.includes("CARD-START-"));
+  assert(built.system.includes("CARD-END"));
+  assertEquals(built.metrics.priorityChars, card.length);
+  assert(built.system.length <= GROQ_SYSTEM_BUDGET_DEFAULT);
 });

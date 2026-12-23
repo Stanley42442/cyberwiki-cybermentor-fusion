@@ -22,21 +22,22 @@ export async function fetchCardContext(courseId: string, topicName: string): Pro
 
   const { data, error } = await supabase.from('lesson_cards')
     .select('id, parent_id, level, title, position, content, key_points')
-    .eq('topic_id', topic.id).order('position', { ascending: true });
+    .eq('topic_id', topic.id).in('level', ['topic', 'subtopic'])
+    .order('position', { ascending: true });
   if (error || !data?.length) return '';
 
   const rows = data as CardRow[];
   const top = rows.find(r => r.level === 'topic');
-  const subs = rows.filter(r => r.level !== 'topic');
+  const subs = rows.filter(r => r.level === 'subtopic');
   if (!subs.length) return '';
 
-  const parts = [
-    `LESSON CARDS (pre-built, in teaching order — each card is one teaching block; teach from these, do not re-derive them):`,
-    top?.content ? `Overview: ${top.content}` : '',
-    ...subs.map((c, i) =>
-      `[Card ${i + 1}: ${c.title}]\n${c.content}${c.key_points?.length ? `\nKey points: ${c.key_points.join('; ')}` : ''}`),
-  ].filter(Boolean);
-  return parts.join('\n\n').slice(0, 24000);
+  // Orientation is navigation only: expose the stored overview and card titles,
+  // never the teaching content of every sibling card.
+  return [
+    top?.content ? `TOPIC OVERVIEW:\n${top.content}` : '',
+    'SUBTOPICS IN TEACHING ORDER:',
+    ...subs.map((card, index) => `${index + 1}. ${card.title}`),
+  ].filter(Boolean).join('\n\n').slice(0, 8000);
 }
 
 
@@ -44,6 +45,15 @@ export interface LessonBlockContext {
   title: string;
   content: string;
   keyPoints: string[];
+}
+
+/** Formats one selected subtopic card; sibling cards must never enter a lesson request. */
+export function formatSelectedCardMaterial(card: LessonBlockContext): string {
+  return [
+    `CURRENT LESSON CARD: ${card.title}`,
+    card.content,
+    card.keyPoints.length ? `Key points: ${card.keyPoints.join('; ')}` : '',
+  ].filter(Boolean).join('\n\n');
 }
 
 /** Reads the selected lesson card so the adaptive planner can use its full content and key points. */
@@ -58,7 +68,8 @@ export async function fetchLessonBlockContext(
 
   const { data, error } = await supabase.from('lesson_cards')
     .select('title, content, key_points, level, position')
-    .eq('topic_id', topic.id).order('position', { ascending: true });
+    .eq('topic_id', topic.id).eq('level', 'subtopic')
+    .order('position', { ascending: true });
   if (error || !data?.length) return null;
 
   const normalize = (value: string) => value.trim().toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ');

@@ -2261,6 +2261,14 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       let teachingSoFar = '';
       const flowInstruction = flowForCall && lessonIntent ? buildLessonInstruction(flowForCall, lessonIntent, taughtMaterial) : '';
       const requestKind = lessonIntent === 'question' ? 'ask' : lessonIntent ?? (askMode ? 'ask' : 'teach');
+      // Once a block is selected, every teach/check/evaluate/ask call receives only
+      // that subtopic card. Topic-wide context remains orientation/navigation only.
+      const selectedCard = AI_V2 && flowForCall
+        ? await fetchLessonBlockContext(activeCourseId, activeTopic.name, flowForCall.blockName)
+        : null;
+      const lessonMaterial = selectedCard
+        ? formatSelectedCardMaterial(selectedCard)
+        : (ragContext || studyNote.slice(0, 4000));
       const extras: V2Extras | undefined = !AI_V2 ? undefined : {
         v2: {
           courseId: activeCourseId,
@@ -2269,7 +2277,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           client: 'course',
           priority: [
             ...(flowInstruction ? [{ kind: 'lesson_state' as const, text: flowInstruction }] : []),
-            { kind: 'course_material' as const, text: ragContext || studyNote.slice(0, 4000) },
+            { kind: 'course_material' as const, text: lessonMaterial },
             {
               kind: 'memory' as const,
               text: [profileContext, memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n'),

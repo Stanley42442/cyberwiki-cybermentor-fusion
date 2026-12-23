@@ -7,9 +7,9 @@ const MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
 const SYSTEM_HEAD = 8_000;
 const SYSTEM_TAIL = 2_000;
 const HISTORY = 3_000;
-export const GROQ_SYSTEM_BUDGET_DEFAULT = 10_000;
+export const GROQ_SYSTEM_BUDGET_DEFAULT = 14_000;
 const PRIORITY_CAPS: Record<GroqPriorityBlock["kind"], number> = {
-  lesson_state: 3_500, course_material: 1_200, memory: 600,
+  lesson_state: 3_500, course_material: 6_000, memory: 600,
 };
 
 function trimOldestTranscript(text: string, cap: number): string {
@@ -47,10 +47,15 @@ export function buildGroqSystem(
   const priorityText = capped.map(block => block.text);
   const priorityChars = priorityText.reduce((n, value) => n + value.length, 0);
   const suffixChars = safeSuffix.length;
-  const coreBudget = Math.max(3_500, safeBudget - priorityChars - suffixChars);
+  // Priority blocks are already individually capped. Keep the assembled system
+  // within the configured character budget instead of forcing a 3,500-char core
+  // minimum that could push a complete lesson card over Groq's request budget.
+  const coreBudget = Math.max(0, safeBudget - priorityChars - suffixChars);
   const coreText = core.length <= coreBudget
     ? core
-    : core.slice(0, Math.floor(coreBudget * 0.7)) + "\n[...]\n" + core.slice(-(coreBudget - Math.floor(coreBudget * 0.7) - 7));
+    : coreBudget <= 7
+      ? core.slice(0, coreBudget)
+      : core.slice(0, Math.floor((coreBudget - 7) * 0.7)) + "\n[...]\n" + core.slice(-(coreBudget - Math.floor((coreBudget - 7) * 0.7) - 7));
   const system = [coreText, ...priorityText, safeSuffix].filter(Boolean).join("\n\n");
   return {
     system,
