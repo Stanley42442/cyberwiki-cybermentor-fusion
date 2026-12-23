@@ -533,6 +533,7 @@ Deno.serve(async (req) => {
       }
       console.warn(`[tutor-v2] json mode failed: ${errs.join(' | ').slice(0, 900)}`);
       await refund();
+      flushLogs();
       return errRes('Could not generate a valid response. You have not been charged for this attempt.', 502);
     }
 
@@ -960,9 +961,11 @@ Deno.serve(async (req) => {
           console.warn(`[tutor-v2] all providers failed request_id=${requestId} kind=${requestKind} client=${requestClient} total_ms=${Date.now() - t0} next=none errors=${errs.join(' | ').slice(0, 900)}`);
           await refund();
           send({ error: `tutor-v2 unavailable: ${errs.slice(-2).join(' | ')}` });
+          flushLogs();
         } catch (unexpected) {
           await refund();
           send({ error: `tutor-v2 unexpected error: ${(unexpected as Error).message}` });
+          flushLogs();
         }
         ctrl.close();
       },
