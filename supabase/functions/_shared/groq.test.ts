@@ -84,6 +84,17 @@ Deno.test("Groq streaming rejects partial continuations and accepts a completed 
   });
 });
 
+Deno.test("Groq streaming requests reserve the reviewed 3,000 completion-token ceiling", async () => {
+  let requestBody: { max_completion_tokens?: number } | null = null;
+  await withMockedFetch(async (_input, init) => {
+    requestBody = JSON.parse(String(init?.body));
+    return streamResponse("ok", "stop");
+  }, async () => {
+    await streamGroq("test-key", "rules", [{ role: "user", parts: [{ text: "teach" }] }], () => {});
+  });
+  assertEquals(requestBody?.max_completion_tokens, 3000);
+});
+
 Deno.test("priority prompt preserves lesson state and trims core before priority", () => {
   const core = "CORE-HEAD " + "c".repeat(39_970) + " CORE-TAIL";
   const transcript = "T".repeat(2_000);
