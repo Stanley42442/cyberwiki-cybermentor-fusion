@@ -27,8 +27,8 @@ import UsageLimitModal from '@/components/UsageLimitModal';
 import { useLearnerProfile } from '@/lib/learner-profile';
 import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
-import { TUTOR_V2_URL, fetchCardContext, fetchLessonBlockContext } from '@/lib/tutorV2';
-import { formatSelectedCardMaterial } from '@/lib/lessonCardContext';
+import { TUTOR_V2_URL, fetchCardContext, fetchTopicOutline, fetchLessonBlockContext } from '@/lib/tutorV2';
+import { canonicalizeTopicBlockList, resolveLessonMaterial } from '@/lib/lessonCardContext';
 import { buildTutorV2RequestPayload } from '@/lib/tutorV2Payload';
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
 import { buildLessonInstruction, buildSupplementaryTeachingCardPrompt } from '@/lib/ai/prompts';
@@ -1796,14 +1796,21 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     try {
       setStarted(true);
       // Fetch RAG context for this topic+mode — replaces raw note injection
+      // Keep full lesson cards cached for later Ask/lab/scenario and unmatched-block fallback.
       const ctx = await fetchRagContext(activeCourseId, activeTopic.name, mode);
-      setRagContext(ctx); // cache for subsequent send() calls
+      setRagContext(ctx);
+      const topicOutline = AI_V2 && mode === 'learn'
+        ? await fetchTopicOutline(activeCourseId, activeTopic.name).catch(() => null)
+        : null;
+      const orientationMaterial = topicOutline?.prompt ?? ctx;
       const course = courses.find(c => c.id === activeCourseId);
       const sessionPrompt = buildPrompt(
         course?.code ?? '', course?.title ?? '',
         activeTopic.name, activeTopic.description ?? '',
-        ctx, profileContext, mode,
-      ) + (AI_V2 && mode === 'learn' ? '\n\nAI V2 OVERRIDE: This is topic orientation only. Do not emit BLOCK_COMPLETE or ALL_BLOCKS_COMPLETE markers. Present the requested block list; the client will extract the first block and control progression.' : '');
+        orientationMaterial, profileContext, mode,
+      ) + (AI_V2 && mode === 'learn'
+        ? '\n\nAI V2 OVERRIDE: This is topic orientation only. Do not emit BLOCK_COMPLETE or ALL_BLOCKS_COMPLETE markers. List exactly these stored subtopic titles, in this order, without adding, renaming, merging or splitting any block: ' + (topicOutline?.titles.join(' | ') ?? '') + '. The client controls progression.'
+        : '');
       // callAI (non-streaming) — full 4-tier chat fallback chain (gemma → flash-lite →
       // groq-120b → groq-instant). This is real teaching content, not a background
       // enrichment job — it must NOT use task:'system', which is a lean 2-attempt
@@ -1838,8 +1845,13 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         reply = await callAI(sessionPrompt, [{ role: 'user', content: intro }], setAiUsage, 'chat');
       }
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
-      const cleanIntro = stripAIThinking(gate.reply) || gate.reply.trim();
-      const firstClientBlock = AI_V2 && mode === 'learn' ? extractTopicBlocks(cleanIntro)[0] ?? null : null;
+      const rawIntro = stripAIThinking(gate.reply) || gate.reply.trim();
+      const cleanIntro = AI_V2 && mode === 'learn' && topicOutline?.titles.length
+        ? canonicalizeTopicBlockList(rawIntro, topicOutline.titles)
+        : rawIntro;
+      const firstClientBlock = AI_V2 && mode === 'learn'
+        ? (topicOutline?.titles[0] ?? extractTopicBlocks(cleanIntro)[0] ?? null)
+        : null;
       const msgs: Msg[] = [{ role: 'assistant', content: cleanIntro }];
       setMessages(msgs);
       setAwaitingConfirmation(AI_V2 && mode === 'learn' ? !!firstClientBlock : gate.awaitingConfirmation);
@@ -1850,7 +1862,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // first subtopic thread is created. Child threads must never infer the
       // parent navigation list from their own one-block transcript.
       if (AI_V2 && mode === 'learn' && firstClientBlock) {
-        const topicBlocks = extractTopicBlocks(cleanIntro);
+        const topicBlocks = topicOutline?.titles.length ? topicOutline.titles : extractTopicBlocks(cleanIntro);
         const rootFlow = {
           ...createLessonFlow(1, LOGIC_CHECKS_PER_BLOCK, [], ''),
           topicBlocks,
@@ -2267,9 +2279,11 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       const selectedCard = AI_V2 && flowForCall?.blockName?.trim()
         ? await fetchLessonBlockContext(activeCourseId, activeTopic.name, flowForCall.blockName)
         : null;
-      const lessonMaterial = selectedCard
-        ? formatSelectedCardMaterial(selectedCard)
-        : (ragContext || studyNote.slice(0, 4000));
+      const lessonMaterial = resolveLessonMaterial(
+        selectedCard,
+        ragContext,
+        studyNote.slice(0, 4000),
+      );
       const extras: V2Extras | undefined = !AI_V2 ? undefined : {
         v2: {
           courseId: activeCourseId,
@@ -2349,7 +2363,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                     '\nDo not use these untaught terms or phrases: ' + blockedTerms.join('; ') +
                     '. Replace them with a question using only the taught material. Output only the question.',
                 },
-                { kind: 'course_material' as const, text: ragContext || studyNote.slice(0, 4000) },
+                { kind: 'course_material' as const, text: lessonMaterial },
                 { kind: 'memory' as const, text: [profileContext, memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n') },
               ].filter(block => !!block.text.trim()),
             },
