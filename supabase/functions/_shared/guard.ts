@@ -23,7 +23,7 @@ export function looksLikeQuestion(message: string): boolean {
 /** Output check: mask anything shaped like a live credential. */
 export function redactSecrets(text: string): string {
   return text.replace(
-    /AIza[0-9A-Za-z_-]{35}|gsk_[0-9A-Za-z]{20,}|nvapi-[0-9A-Za-z_-]{20,}|sk_live_[0-9A-Za-z]{20,}|sk-[0-9A-Za-z_-]{20,}|Bearer\\s+[A-Za-z0-9._~+\\/-]{20,}|sbp_[0-9a-f]{40}|sb_secret_[0-9A-Za-z_-]{20,}/g,
+    /AIza[0-9A-Za-z_-]{35}|gsk_[0-9A-Za-z]{20,}|nvapi-[0-9A-Za-z_-]{20,}|sk_live_[0-9A-Za-z]{20,}|sk-[0-9A-Za-z_-]{20,}|Bearer\s+[A-Za-z0-9._~+\/-]{20,}|sbp_[0-9a-f]{40}|sb_secret_[0-9A-Za-z_-]{20,}/g,
     "[removed]",
   );
 }
