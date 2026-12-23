@@ -692,8 +692,19 @@ function buildPrompt(
   clientDrivenLesson = false,
   separateContext = false,
 ): string {
+  if (AI_V2 && mode === 'learn' && clientDrivenLesson) {
+    const context = [
+      `COURSE: ${code} — ${title}`,
+      `SUBTOPIC: ${topicName}`,
+      topicDesc ? `SUBTOPIC DESCRIPTION: ${topicDesc}` : '',
+      !separateContext && studyNote ? `LESSON CARD (restyle this; do not add facts):\n${studyNote}` : '',
+      !separateContext && profileCtx ? `STUDENT CONTEXT: ${profileCtx}` : '',
+    ].filter(Boolean).join('\n\n');
+    return [buildTutorCore(), context].filter(Boolean).join('\n\n');
+  }
+
   // noteSection already sized by RAG (≈2000 tokens) or fallback slice — no further truncation needed
-  const noteSection = !separateContext && studyNote ? `\n\nCOURSE MATERIAL (retrieved for this topic):\n${studyNote}` : '';
+  const noteSection = !separateContext && studyNote ? `\n\nLESSON CARD (restyle this; do not add facts):\n${studyNote}` : '';
   const base = `⚠ HARD STOP — READ THIS BEFORE ANYTHING ELSE:
 Your output is displayed DIRECTLY to a student. There is NO scratchpad. There is NO thinking step. There is NO buffer.
 The moment you write a word, the student sees it.
@@ -1107,7 +1118,7 @@ export default function CourseTutorPage() {
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
   const [activeTopic,    setActiveTopic]    = useState<CourseTopic | null>(null);
   const [studyNote,      setStudyNote]      = useState('');
-  const [cardContext,     setRagContext]     = useState<string>(''); // RAG-retrieved note chunks
+  const [cardContext,     setCardContext]     = useState<string>(''); // RAG-retrieved note chunks
 
   // Mode
   const [mode, setMode] = useState<Mode>('learn');
@@ -1637,10 +1648,10 @@ export default function CourseTutorPage() {
     setMode('learn');
     setMessages([]);
     setLessonFlow(null);
-    setRagContext(''); // clear cached RAG so next session fetches fresh
+    setCardContext(''); // clear cached RAG so next session fetches fresh
     setAwaitingConfirmation(false); setNextBlockName(null);
     // Pre-fetch RAG context now so it's ready before the user clicks Start
-    fetchRagContext(cid, topic.name, 'learn').then(ctx => setRagContext(ctx)).catch(() => {/* fallback handled inside fetchRagContext */});
+    fetchRagContext(cid, topic.name, 'learn').then(ctx => setCardContext(ctx)).catch(() => {/* fallback handled inside fetchRagContext */});
     setQuizPhase('idle'); setQuizQs([]); setQuizAns({}); setQuizResult(null);
     setExamPhase('idle'); setExamSecs([]); setExamAns({}); setExamResult(null);
     setTimerOn(false); setExamTimer(2700);
@@ -1798,14 +1809,14 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // Fetch RAG context for this topic+mode — replaces raw note injection
       // Keep full lesson cards cached for later Ask/lab/scenario and unmatched-block fallback.
       const ctx = await fetchRagContext(activeCourseId, activeTopic.name, mode);
-      setRagContext(ctx);
+      setCardContext(ctx);
       const topicOutline = AI_V2 && mode === 'learn'
         ? await fetchTopicOutline(activeCourseId, activeTopic.name).catch(() => null)
         : null;
       const orientationMaterial = topicOutline?.prompt ?? ctx;
       const course = courses.find(c => c.id === activeCourseId);
       const sessionPrompt = AI_V2 && mode === 'learn'
-        ? [buildTutorCore(), `TOPIC ORIENTATION:\\n${orientationMaterial}`, orientationOverride(topicOutline?.titles ?? [])].filter(Boolean).join('\\n\\n')
+        ? [buildTutorCore(), `TOPIC ORIENTATION:\n${orientationMaterial}`, orientationOverride(topicOutline?.titles ?? [])].filter(Boolean).join('\n\n')
         : buildPrompt(
             course?.code ?? '', course?.title ?? '',
             activeTopic.name, activeTopic.description ?? '',
