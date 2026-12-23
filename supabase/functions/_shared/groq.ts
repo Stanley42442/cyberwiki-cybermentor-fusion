@@ -7,7 +7,7 @@ const MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
 const SYSTEM_HEAD = 8_000;
 const SYSTEM_TAIL = 2_000;
 const HISTORY = 3_000;
-export const GROQ_SYSTEM_BUDGET_DEFAULT = 14_000;
+export const GROQ_SYSTEM_BUDGET_DEFAULT = 12_000;
 const PRIORITY_CAPS: Record<GroqPriorityBlock["kind"], number> = {
   lesson_state: 3_500, course_material: 6_000, memory: 600,
 };
@@ -137,7 +137,7 @@ export async function streamGroq(
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
           body: JSON.stringify({
             model, messages: conversation, stream: true,
-            max_completion_tokens: 4096, temperature: 0.4, reasoning_effort: 'low', include_reasoning: false,
+            max_completion_tokens: 3000, temperature: 0.4, reasoning_effort: 'low', include_reasoning: false,
             ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
           }),
           signal: AbortSignal.timeout(30_000),
