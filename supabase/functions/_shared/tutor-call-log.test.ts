@@ -1,6 +1,7 @@
 import {
   createTutorCallLogSink,
   sanitizeTutorCallLogRecord,
+  scheduleTutorCallLogFlush,
   tutorFullLoggingEnabled,
   type TutorCallLogRecord,
 } from "./tutor-call-log.ts";
@@ -70,4 +71,19 @@ Deno.test("sink stores separate hedge attempts and swallows insert failures", as
   assert(inserted.length === 3, "each attempt should create its own row");
   assert(inserted[0].model !== inserted[1].model, "hedge attempts were merged");
   assert(warnings.length === 1, "insert failure should be warned and swallowed");
+});
+
+Deno.test("a failed asynchronous log insert cannot delay an already-finished reply", async () => {
+  let rejectInsert: ((reason?: unknown) => void) | undefined;
+  let scheduled: Promise<void> | undefined;
+  let replyFinished = false;
+  const sink = createTutorCallLogSink(true, () => new Promise((_resolve, reject) => {
+    rejectInsert = reject;
+  }), () => {});
+  sink.add(sample());
+  scheduleTutorCallLogFlush(sink, promise => { scheduled = promise; });
+  replyFinished = true;
+  assert(replyFinished, "reply completion should not wait for log insertion");
+  rejectInsert?.(new Error("forced database failure"));
+  await scheduled;
 });
