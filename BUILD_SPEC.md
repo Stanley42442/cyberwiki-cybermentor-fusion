@@ -854,3 +854,28 @@ Phase 1 server change to `tutor-v2-next`; Phase 3 migration and builder; `grade-
 
 ### Claude review of Phase 1 fixes @ 087f5c1 (2026-12-23): accepted
 All three findings are fixed. Claude fixed one regression directly: topics with no cards were told to list exactly an empty set of stored titles (`orientationOverride`, with a test). 77 tests and the AI V2 build pass. Pull `development` before starting Phase 2, which is now approved.
+
+## 16. Task M: full tutor call logging (Claude, 2026-12-23; owner asked)
+Goal: see exactly what each model call received and produced. Today the server logs timings and sizes only, never prompts or replies. Build this BEFORE the Phase 2 prompt changes are compared (if Phase 2 is already in progress, finish it, then do this).
+
+### Migration (follow section 13; Claude applies)
+Table `tutor_call_logs`: id, created_at, request_id, user_id, client, kind, provider, model, outcome (`ok|lost_hedge|failed|truncated`), system_prompt text, contents jsonb, output text, finish_reason, ttft_ms, total_ms, error text.
+- RLS on. Admins can read. No insert, update or delete for `anon` or `authenticated`; only the service role writes.
+- Index on `created_at` and `request_id`. Rows older than 30 days are deleted by a scheduled job (pg_cron).
+
+### Edge function (`tutor-v2`)
+- One row per model call: every provider attempt (Gemini primary and hedge, NIM, Groq), callouts, JSON mode, and failures with their partial output.
+- Store exactly what was sent (the final system text after any trimming, and `contents`) and the raw model output before any client clean-up. Never store request headers, keys or tokens; pass text through `redactSecrets`. Cap each text field at 100,000 chars.
+- Never delay or break a reply: write after the stream ends with `EdgeRuntime.waitUntil`, and swallow and console-warn insert errors.
+- Off unless the secret `TUTOR_LOG_FULL=true`.
+
+### Admin view (second push)
+A tab in the admin area: newest first, filter by user, kind, model and outcome, open a row to read system prompt, contents and output, copy button.
+
+### Privacy
+Rows hold students' messages and memory text. Add one plain line to the privacy notice saying tutor conversations are logged for quality checks and kept 30 days.
+
+### Acceptance
+A student account cannot select or insert rows (RLS test). A forced insert failure still streams the reply. A hedged call produces two rows. A test proves a fake key in the input is not stored.
+
+### Report back
