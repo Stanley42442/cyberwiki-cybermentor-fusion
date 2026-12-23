@@ -293,7 +293,7 @@ Deno.test("NIM reports each continuation and preserves failed partial output", a
   resetNimCooldownForTest();
   const calls: Array<{ outcome: string; output: string; contents: unknown }> = [];
   let fetches = 0;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (() => {
     fetches++;
     return fetches === 1 ? sse([
       { choices: [{ delta: { content: "partial NIM" }, finish_reason: null }] },
