@@ -1118,7 +1118,7 @@ export default function CourseTutorPage() {
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
   const [activeTopic,    setActiveTopic]    = useState<CourseTopic | null>(null);
   const [studyNote,      setStudyNote]      = useState('');
-  const [cardContext,     setCardContext]     = useState<string>(''); // RAG-retrieved note chunks
+  const [cardContext,     setCardContext]     = useState<string>(''); // retrieved lesson-card context
 
   // Mode
   const [mode, setMode] = useState<Mode>('learn');
@@ -1816,7 +1816,14 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       const orientationMaterial = topicOutline?.prompt ?? ctx;
       const course = courses.find(c => c.id === activeCourseId);
       const sessionPrompt = AI_V2 && mode === 'learn'
-        ? [buildTutorCore(), `TOPIC ORIENTATION:\n${orientationMaterial}`, orientationOverride(topicOutline?.titles ?? [])].filter(Boolean).join('\n\n')
+        ? [
+            buildTutorCore(),
+            `COURSE: ${course?.code ?? ''} — ${course?.title ?? ''}`,
+            `TOPIC: ${activeTopic.name}`,
+            activeTopic.description ? `TOPIC DESCRIPTION: ${activeTopic.description}` : '',
+            `TOPIC ORIENTATION:\n${orientationMaterial}`,
+            orientationOverride(topicOutline?.titles ?? []),
+          ].filter(Boolean).join('\n\n')
         : buildPrompt(
             course?.code ?? '', course?.title ?? '',
             activeTopic.name, activeTopic.description ?? '',
