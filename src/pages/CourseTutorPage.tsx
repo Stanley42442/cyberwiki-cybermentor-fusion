@@ -2263,7 +2263,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       const requestKind = lessonIntent === 'question' ? 'ask' : lessonIntent ?? (askMode ? 'ask' : 'teach');
       // Once a block is selected, every teach/check/evaluate/ask call receives only
       // that subtopic card. Topic-wide context remains orientation/navigation only.
-      const selectedCard = AI_V2 && flowForCall
+      const selectedCard = AI_V2 && flowForCall?.blockName?.trim()
         ? await fetchLessonBlockContext(activeCourseId, activeTopic.name, flowForCall.blockName)
         : null;
       const lessonMaterial = selectedCard
