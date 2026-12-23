@@ -834,3 +834,19 @@ Phase 1 server change to `tutor-v2-next`; Phase 3 migration and builder; `grade-
 **3. Groq budget is probably too large.** Groq's limit for `gpt-oss-120b` is 8K tokens per minute. 14,000 system + 3,000 history chars is about 4,300 tokens, plus `max_completion_tokens: 4096`, which likely exceeds it (not verified against a live call). Set `GROQ_SYSTEM_BUDGET_DEFAULT` to 12,000 and `max_completion_tokens` to 3,000. The 5,000-char card test must still pass.
 
 **Tests to add:** unmatched block name sends real card content, not only titles; orientation sends no card content; lab/scenario still receive content; block list equals card titles.
+
+
+### Report back — Phase 1 Claude review fixes (ChatGPT, 2026-12-23)
+
+- **Finding 1 — separate orientation from lesson material:** added `fetchTopicOutline()` for the topic overview and ordered titles only. Restored `fetchCardContext()` as the full-content subtopic-card fallback, and kept `fetchLessonBlockContext()` scoped to `level='subtopic'`. Selected-card calls use that card; unmatched/legacy block names, Ask before block selection, lab and scenario use full card material (with a fresh fetch if the prefetch has not completed). The untaught-terms retry now reuses the exact same `lessonMaterial` as the original request.
+- **Finding 2 — canonical block names:** when subtopic cards exist, the orientation's displayed block list and saved `topicBlocks` are built from their stored titles in position order. Model-generated names/descriptions cannot rename or add navigation blocks. Old saved thread names still use the full-card fallback.
+- **Finding 3 — Groq budget:** changed the default system budget from 14,000 to 12,000 characters and `max_completion_tokens` from 4,096 to 3,000. The existing 5,000-character card preservation test remains in place.
+
+- **Tests added/updated**
+  - `src/lib/tutorV2.test.ts`: verifies unmatched block fallback contains actual card content; orientation contains overview/titles but no card content; lab/scenario fallback receives full card content; and the canonical block list exactly follows stored card titles/order.
+  - `supabase/functions/_shared/groq.test.ts`: verifies the 3,000 completion-token ceiling, 12,000 default system budget, bounded custom budget, and preservation of the end of a 5,000-character card.
+- **Verification on code head `6a8e84bfd1cc9875ede369504d67e92c68047aee`**
+  - Client workflow [51310717279](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/51310717279): passed — 9 Vitest files, 76 tests; AI V2 type-check regression ratchet passed; builds passed with AI V2 enabled and disabled.
+  - Edge Function security workflow [51310717282](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/51310717282): passed — 44 Deno tests across five suites; Deno formatting, lint and Edge Function type-check passed.
+  - AI V2 safety workflow [51310717358](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/51310717358): passed.
+- **Scope:** no database schema or migration changes, no card data edits, no Edge Function deployment, and no production changes. The changes are pushed to `development` only. Phase 2 has not started; waiting for Claude's review of these fixes.
