@@ -233,7 +233,7 @@ async function complete(
     logged = true;
     onCall({
       model,
-      systemPrompt: payload.system_instruction?.parts?.map(part => part.text).join('\\n') ?? '',
+      systemPrompt: payload.system_instruction?.parts?.map(part => part.text).join('\n') ?? '',
       contents: payload.contents,
       output,
       finishReason: finish || null,
@@ -459,7 +459,7 @@ Deno.serve(async (req) => {
           logged = true;
           recordGemini({
             model,
-            systemPrompt: payload.system_instruction?.parts?.map(part => part.text).join('\\n') ?? '',
+            systemPrompt: payload.system_instruction?.parts?.map(part => part.text).join('\n') ?? '',
             contents: payload.contents,
             output: rawOutput,
             finishReason,
@@ -686,7 +686,7 @@ Deno.serve(async (req) => {
                     initialLogged = true;
                     recordGemini({
                       model,
-                      systemPrompt: payload.system_instruction?.parts?.map(part => part.text).join('\\n') ?? '',
+                      systemPrompt: payload.system_instruction?.parts?.map(part => part.text).join('\n') ?? '',
                       contents: payload.contents,
                       output: initialOutput,
                       finishReason: finish || null,
