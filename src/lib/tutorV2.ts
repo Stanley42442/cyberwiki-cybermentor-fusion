@@ -1,5 +1,6 @@
 // v2 fast-AI client helpers. Only used when AI_V2 is on (see featureFlags.ts).
 import { supabase } from '@/integrations/supabase/client';
+import { formatSelectedCardMaterial, type LessonBlockContext } from './lessonCardContext';
 
 const TUTOR_V2_FN = import.meta.env.VITE_TUTOR_V2_FN || 'tutor-v2';
 export const TUTOR_V2_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/${TUTOR_V2_FN}`;
@@ -41,20 +42,7 @@ export async function fetchCardContext(courseId: string, topicName: string): Pro
 }
 
 
-export interface LessonBlockContext {
-  title: string;
-  content: string;
-  keyPoints: string[];
-}
-
-/** Formats one selected subtopic card; sibling cards must never enter a lesson request. */
-export function formatSelectedCardMaterial(card: LessonBlockContext): string {
-  return [
-    `CURRENT LESSON CARD: ${card.title}`,
-    card.content,
-    card.keyPoints.length ? `Key points: ${card.keyPoints.join('; ')}` : '',
-  ].filter(Boolean).join('\n\n');
-}
+export type { LessonBlockContext } from './lessonCardContext';
 
 /** Reads the selected lesson card so the adaptive planner can use its full content and key points. */
 export async function fetchLessonBlockContext(

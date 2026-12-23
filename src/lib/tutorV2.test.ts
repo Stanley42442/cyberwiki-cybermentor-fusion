@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatSelectedCardMaterial } from './tutorV2';
+import { formatSelectedCardMaterial } from './lessonCardContext';
 
 describe('selected lesson card context', () => {
   it('sends only the selected card, not its sibling cards', () => {

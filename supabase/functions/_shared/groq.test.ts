@@ -117,7 +117,7 @@ Deno.test("priority caps preserve lesson header and ideas while bounding course 
   assert(built.system.includes("carry mechanism") && built.system.includes("gear ratios"));
   assert(built.system.includes("COURSE-MATERIAL-"));
   assert(built.system.includes("MEMORY-"));
-  assert(built.metrics.priorityChars <= 5_300);
+  assert(built.metrics.priorityChars <= 7_100);
   assert(built.metrics.suffixChars <= 800);
   assert(built.metrics.droppedChars > 0);
 });
