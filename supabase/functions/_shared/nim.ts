@@ -24,10 +24,23 @@ export const NIM_SYSTEM_BUDGET_DEFAULT = 24_000;
 let nimCooldownUntil = 0;
 let cooldownLogged = false;
 
+export interface NimCallLog {
+  model: string;
+  systemPrompt: string;
+  contents: unknown;
+  output: string;
+  finishReason: string | null;
+  ttftMs: number | null;
+  totalMs: number;
+  outcome: "ok" | "failed" | "truncated";
+  error: string | null;
+}
+
 export interface NimStreamOptions {
   firstTokenMs?: number;
   firstTokenBudgetMs?: number;
   historyChars?: number;
+  onCall?: (record: NimCallLog) => void;
 }
 
 function readPositiveEnv(name: string, fallback: number): number {
@@ -173,8 +186,39 @@ export async function streamNim(
     for (const key of usableKeys) {
       let messages = baseMessages;
       let completeText = "";
+      let activeCall: {
+        startedAt: number;
+        messages: { role: string; content: string }[];
+        responseText: string;
+        finishReason: string | null;
+        firstTokenAt: number | null;
+        logged: boolean;
+      } | null = null;
+      const reportCall = (outcome: NimCallLog["outcome"], error: string | null = null) => {
+        if (!activeCall || activeCall.logged || !options.onCall) return;
+        activeCall.logged = true;
+        options.onCall({
+          model,
+          systemPrompt: activeCall.messages[0]?.content ?? builtSystem,
+          contents: activeCall.messages,
+          output: activeCall.responseText,
+          finishReason: activeCall.finishReason,
+          ttftMs: activeCall.firstTokenAt === null ? null : activeCall.firstTokenAt - activeCall.startedAt,
+          totalMs: Date.now() - activeCall.startedAt,
+          outcome,
+          error,
+        });
+      };
       try {
         for (let continuation = 0; continuation <= 2; continuation++) {
+          activeCall = {
+            startedAt: Date.now(),
+            messages,
+            responseText: "",
+            finishReason: null,
+            firstTokenAt: null,
+            logged: false,
+          };
           const controller = new AbortController();
           let receivedText = false;
           let timer: ReturnType<typeof setTimeout> | null = null;
@@ -226,6 +270,7 @@ export async function streamNim(
             });
             if (!response.ok) {
               if (timer) clearTimeout(timer);
+              reportCall("failed", `NIM ${model} HTTP ${response.status}`);
               if (response.status === 429) {
                 tripNimCooldown();
                 throw new Error(`NIM ${model} HTTP 429`);
@@ -248,6 +293,7 @@ export async function streamNim(
                 const choice = event.choices?.[0];
                 if (typeof choice?.finish_reason === "string") {
                   finishReason = choice.finish_reason;
+                  activeCall!.finishReason = finishReason;
                 }
                 // Deliberately ignore reasoning, reasoning_content and all non-content fields.
                 const delta = choice?.delta;
@@ -259,9 +305,11 @@ export async function streamNim(
                 const text = typeof content === "string" ? content : "";
                 if (text) {
                   receivedText = true;
+                  if (activeCall!.firstTokenAt === null) activeCall!.firstTokenAt = Date.now();
                   firstTokenReceived = true;
                   armSilenceTimeout();
                   responseText += text;
+                  activeCall!.responseText = responseText;
                   completeText += text;
                   if (!jsonMode) onText(text);
                 }
@@ -287,8 +335,10 @@ export async function streamNim(
                 JSON.parse(completeText);
                 onText(completeText);
               }
+              reportCall("ok");
               return { model, finishReason };
             }
+            reportCall("truncated", `NIM ${model} output reached the token limit`);
             if (continuation === 2) throw new Error(`NIM ${model} reached the output limit after two continuations`);
             messages = [
               ...messages,
@@ -302,6 +352,7 @@ export async function streamNim(
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        reportCall("failed", message);
         errors.push(message);
         const status = message.match(/HTTP ([0-9]{3})/)?.[1] ??
           (message.includes("timeout") || message.includes("silent") ? "timeout" : "provider_error");
