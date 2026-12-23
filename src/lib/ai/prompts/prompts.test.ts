@@ -4,6 +4,13 @@ import {
   buildLessonInstruction,
   buildSupplementaryTeachingCardPrompt,
   LESSON_TEACHING_STYLE_CONTRACT,
+  buildTutorCore,
+  buildTeachRules,
+  buildAskRules,
+  buildGradeRules,
+  buildSectionTeachInstruction,
+  buildSectionAskInstruction,
+  buildSectionGradeInstruction,
 } from './index';
 
 const flow = createLessonFlow(
@@ -20,8 +27,8 @@ describe('stage-specific lesson prompts', () => {
     expect(prompt).toContain('Teach part 1 of 3');
     expect(prompt).toContain('concise orientation');
     expect(prompt).toContain(LESSON_TEACHING_STYLE_CONTRACT);
-    expect(LESSON_TEACHING_STYLE_CONTRACT).toContain('Pascaline (Pascal) supports addition and subtraction');
-    expect(LESSON_TEACHING_STYLE_CONTRACT).toContain('Never claim Pascaline performed multiplication');
+    expect(LESSON_TEACHING_STYLE_CONTRACT).not.toContain('Pascaline');
+    expect(LESSON_TEACHING_STYLE_CONTRACT).not.toContain('Leibniz');
     expect(prompt).not.toContain('Continue block');
   });
 
@@ -58,5 +65,42 @@ describe('stage-specific lesson prompts', () => {
     expect(prompt).toContain('Professional Vocabulary:');
     expect(prompt).toContain('In Simple Terms:');
     expect(prompt).toContain('The abacus represents quantities with beads.');
+  });
+});
+
+
+describe('sectioned-card prompt architecture', () => {
+  const count = (value: string, phrase: string) => value.split(phrase).length - 1;
+
+  it('keeps the shared core compact and defines shared formatting rules once', () => {
+    const core = buildTutorCore();
+    expect(core.length).toBeLessThanOrEqual(3500);
+    expect(count(core, '[RESPONSE_START]')).toBe(1);
+    expect(count(core, 'Markdown')).toBe(1);
+    expect(count(core, 'KaTeX')).toBe(1);
+    expect(count(core, 'Code fences:')).toBe(1);
+    expect(core).not.toContain('Logic Check Evaluation');
+    expect(core).not.toContain('SOCRATIC');
+    expect(core).not.toContain('Pascaline');
+    expect(core).not.toContain('Leibniz');
+  });
+
+  it('keeps each step rule short and puts grading verdicts only in grade rules', () => {
+    expect(buildTeachRules().length).toBeLessThanOrEqual(2000);
+    expect(buildAskRules().length).toBeLessThanOrEqual(2000);
+    expect(buildGradeRules().length).toBeLessThanOrEqual(2000);
+    expect(buildTeachRules()).not.toContain('VERDICT FIRST');
+    expect(buildAskRules()).not.toContain('VERDICT FIRST');
+    expect(buildGradeRules()).toContain('VERDICT FIRST');
+  });
+
+  it('composes one core with exactly one step rule', () => {
+    expect(buildSectionTeachInstruction()).toContain(buildTutorCore());
+    expect(buildSectionTeachInstruction()).toContain(buildTeachRules());
+    expect(buildSectionTeachInstruction()).not.toContain(buildAskRules());
+    expect(buildSectionAskInstruction()).toContain(buildAskRules());
+    expect(buildSectionAskInstruction()).not.toContain(buildGradeRules());
+    expect(buildSectionGradeInstruction()).toContain(buildGradeRules());
+    expect(buildSectionGradeInstruction()).not.toContain(buildTeachRules());
   });
 });
