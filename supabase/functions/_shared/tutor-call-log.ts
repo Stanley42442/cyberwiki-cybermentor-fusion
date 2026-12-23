@@ -79,3 +79,15 @@ export function createTutorCallLogSink(
     },
   };
 }
+
+export function scheduleTutorCallLogFlush(
+  sink: TutorCallLogSink,
+  waitUntil: (promise: Promise<void>) => void,
+  warn: (message: string, error?: unknown) => void = console.warn,
+): void {
+  try {
+    waitUntil(sink.flush());
+  } catch (error) {
+    warn("[tutor-v2] could not schedule tutor call log flush", error);
+  }
+}
