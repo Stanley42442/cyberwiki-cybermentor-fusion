@@ -215,39 +215,75 @@ type GeminiHedgeOutput = {
 };
 
 // One streamed continuation/follow-up call. Returns the finishReason.
-async function complete(model: string, key: string, payload: TutorGeminiPayload, onText: (t: string) => void, parentSignal?: AbortSignal): Promise<string> {
+async function complete(
+  model: string, key: string, payload: TutorGeminiPayload, onText: (t: string) => void,
+  parentSignal?: AbortSignal, onCall?: (record: GeminiCallLog) => void,
+): Promise<string> {
+  const startedAt = Date.now();
+  let firstTokenAt: number | null = null;
+  let output = '';
+  let finish = '';
+  let logged = false;
+  const report = (outcome: GeminiCallLog['outcome'], error: string | null = null) => {
+    if (logged || !onCall) return;
+    logged = true;
+    onCall({
+      model,
+      systemPrompt: payload.system_instruction?.parts?.map(part => part.text).join('\\n') ?? '',
+      contents: payload.contents,
+      output,
+      finishReason: finish || null,
+      ttftMs: firstTokenAt === null ? null : firstTokenAt - startedAt,
+      totalMs: Date.now() - startedAt,
+      outcome,
+      error,
+    });
+  };
   const signal = parentSignal
     ? AbortSignal.any([parentSignal, AbortSignal.timeout(45_000)])
     : AbortSignal.timeout(45_000);
-  const r = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${key}&alt=sse`,
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(forModel(model, payload)), signal },
-  );
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  const reader = r.body!.getReader();
-  const dec = new TextDecoder();
-  let buf = '', finish = '';
-  const processLine = (line: string) => {
-    const j = parseGeminiSseLine(line);
-    if (!j) return;
-    const candidates = j.candidates as Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string; thought?: boolean }> } }> | undefined;
-    finish = candidates?.[0]?.finishReason ?? finish;
-    const text = (candidates?.[0]?.content?.parts ?? []).filter(p => p.text && !p.thought).map(p => p.text).join('');
-    if (text) onText(text);
-  };
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    const lines = buf.split('\n');
-    buf = lines.pop() ?? '';
-    for (const line of lines) processLine(line.endsWith('\r') ? line.slice(0, -1) : line);
+  try {
+    const r = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${key}&alt=sse`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(forModel(model, payload)), signal },
+    );
+    if (!r.ok) {
+      report('failed', `HTTP ${r.status}`);
+      throw new Error(`HTTP ${r.status}`);
+    }
+    if (!r.body) throw new Error('Gemini returned an empty response body');
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    const processLine = (line: string) => {
+      const j = parseGeminiSseLine(line);
+      if (!j) return;
+      const candidates = j.candidates as Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string; thought?: boolean }> } }> | undefined;
+      finish = candidates?.[0]?.finishReason ?? finish;
+      const text = (candidates?.[0]?.content?.parts ?? []).filter(p => p.text && !p.thought).map(p => p.text).join('');
+      if (text) {
+        if (firstTokenAt === null) firstTokenAt = Date.now();
+        output += text;
+        onText(text);
+      }
+    };
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split('\\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) processLine(line.endsWith('\\r') ? line.slice(0, -1) : line);
+    }
+    buf += dec.decode();
+    if (buf) processLine(buf.endsWith('\\r') ? buf.slice(0, -1) : buf);
+    report(finish === 'MAX_TOKENS' ? 'truncated' : 'ok');
+    return finish;
+  } catch (error) {
+    report(parentSignal?.aborted ? 'lost_hedge' : 'failed', error instanceof Error ? error.message : String(error));
+    throw error;
   }
-  buf += dec.decode();
-  if (buf) processLine(buf.endsWith('\r') ? buf.slice(0, -1) : buf);
-  return finish;
 }
-
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return errRes('POST only', 405);
