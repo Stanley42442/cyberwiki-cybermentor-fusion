@@ -22,7 +22,7 @@ export function formatSelectedCardMaterial(card: LessonBlockContext): string {
     `CURRENT LESSON CARD: ${card.title}`,
     card.content,
     card.keyPoints.length ? `Key points: ${card.keyPoints.join('; ')}` : '',
-    lessonCardNotes(card.title) ? `CARD-SPECIFIC NOTES:\\n${lessonCardNotes(card.title)}` : '',
+    lessonCardNotes(card.title) ? `CARD-SPECIFIC NOTES:\n${lessonCardNotes(card.title)}` : '',
   ].filter(Boolean).join('\n\n');
 }
 
