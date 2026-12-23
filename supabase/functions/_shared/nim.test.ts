@@ -295,10 +295,10 @@ Deno.test("NIM reports each continuation and preserves failed partial output", a
   let fetches = 0;
   globalThis.fetch = (() => {
     fetches++;
-    return fetches === 1 ? sse([
+    return Promise.resolve(fetches === 1 ? sse([
       { choices: [{ delta: { content: "partial NIM" }, finish_reason: null }] },
       { choices: [{ delta: {}, finish_reason: "length" }] },
-    ]) : new Response("unavailable", { status: 503 });
+    ]) : new Response("unavailable", { status: 503 }));
   }) as typeof fetch;
   try {
     let failed = false;
