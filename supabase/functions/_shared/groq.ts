@@ -40,17 +40,28 @@ export function buildGroqSystem(
   budget = GROQ_SYSTEM_BUDGET_DEFAULT,
 ): { system: string; metrics: GroqSystemMetrics } {
   const safeBudget = Math.max(5_000, Math.floor(budget));
-  const capped = priority.map(block => ({ ...block, text: capPriority(block) }));
-  const priorityDropped = priority.reduce((total, block, index) => total + Math.max(0, block.text.length - capped[index].text.length), 0);
   const safeSuffix = suffix.slice(-800);
-  // Reserve priority and suffix before allocating the remaining budget to core rules.
+  const capped = priority.map(block => ({ ...block, text: capPriority(block) }));
+  const separatorCost = 2 * (capped.length + (safeSuffix ? 1 : 0));
+  // Keep a small core-rule reserve. If a deployment has a lower configured
+  // budget, trim memory first and lesson state second; the selected card stays
+  // intact whenever the card itself fits within the remaining budget.
+  const priorityBudget = Math.max(0, safeBudget - safeSuffix.length - separatorCost - Math.min(2_000, Math.max(0, safeBudget - safeSuffix.length - separatorCost)));
+  let priorityChars = capped.reduce((n, block) => n + block.text.length, 0);
+  let excess = Math.max(0, priorityChars - priorityBudget);
+  for (const kind of ["memory", "lesson_state", "course_material"] as const) {
+    if (!excess) break;
+    const block = capped.find(item => item.kind === kind);
+    if (!block) continue;
+    const remove = Math.min(excess, block.text.length);
+    block.text = block.text.slice(0, block.text.length - remove);
+    excess -= remove;
+  }
   const priorityText = capped.map(block => block.text);
-  const priorityChars = priorityText.reduce((n, value) => n + value.length, 0);
+  priorityChars = priorityText.reduce((n, value) => n + value.length, 0);
+  const priorityDropped = priority.reduce((total, block, index) => total + Math.max(0, block.text.length - priorityText[index].length), 0);
   const suffixChars = safeSuffix.length;
-  // Priority blocks are already individually capped. Keep the assembled system
-  // within the configured character budget instead of forcing a 3,500-char core
-  // minimum that could push a complete lesson card over Groq's request budget.
-  const coreBudget = Math.max(0, safeBudget - priorityChars - suffixChars);
+  const coreBudget = Math.max(0, safeBudget - priorityChars - suffixChars - separatorCost);
   const coreText = core.length <= coreBudget
     ? core
     : coreBudget <= 7
@@ -63,7 +74,7 @@ export function buildGroqSystem(
       coreChars: coreText.length,
       priorityChars,
       suffixChars,
-      droppedChars: Math.max(0, core.length - coreText.length),
+      droppedChars: Math.max(0, core.length - coreText.length) + priorityDropped,
     },
   };
 }

@@ -151,3 +151,16 @@ Deno.test("Groq keeps the end of a 5,000-character current lesson card", () => {
   assertEquals(built.metrics.priorityChars, card.length);
   assert(built.system.length <= GROQ_SYSTEM_BUDGET_DEFAULT);
 });
+
+
+Deno.test("configured Groq budget stays bounded without trimming a fitting current card", () => {
+  const card = "CURRENT-CARD-START-" + "c".repeat(5_000) + "CURRENT-CARD-END";
+  const built = buildGroqSystem("CORE-" + "r".repeat(8_000), [
+    { kind: "lesson_state", text: "LESSON-STATE-" + "s".repeat(3_500) },
+    { kind: "course_material", text: card },
+    { kind: "memory", text: "MEMORY-" + "m".repeat(600) },
+  ], "SUFFIX-" + "x".repeat(800), 10_000);
+  assert(built.system.length <= 10_000);
+  assert(built.system.includes("CURRENT-CARD-START-"));
+  assert(built.system.includes("CURRENT-CARD-END"));
+});

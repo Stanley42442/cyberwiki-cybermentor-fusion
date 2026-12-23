@@ -1,6 +1,6 @@
 // v2 fast-AI client helpers. Only used when AI_V2 is on (see featureFlags.ts).
 import { supabase } from '@/integrations/supabase/client';
-import { formatSelectedCardMaterial, type LessonBlockContext } from './lessonCardContext';
+import type { LessonBlockContext } from './lessonCardContext';
 
 const TUTOR_V2_FN = import.meta.env.VITE_TUTOR_V2_FN || 'tutor-v2';
 export const TUTOR_V2_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/${TUTOR_V2_FN}`;
