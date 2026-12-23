@@ -2279,9 +2279,14 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       const selectedCard = AI_V2 && flowForCall?.blockName?.trim()
         ? await fetchLessonBlockContext(activeCourseId, activeTopic.name, flowForCall.blockName)
         : null;
+      // The prefetch normally fills ragContext, but a fast first message or a
+      // restored thread must still get full cards when no selected card matches.
+      const fullCardMaterial = AI_V2 && !ragContext
+        ? await fetchCardContext(activeCourseId, activeTopic.name).catch(() => '')
+        : ragContext;
       const lessonMaterial = resolveLessonMaterial(
         selectedCard,
-        ragContext,
+        fullCardMaterial,
         studyNote.slice(0, 4000),
       );
       const extras: V2Extras | undefined = !AI_V2 ? undefined : {
