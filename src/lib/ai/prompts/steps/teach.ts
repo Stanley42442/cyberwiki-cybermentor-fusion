@@ -9,10 +9,10 @@ export function buildTeachRules(): string {
     "Teach only the current section. Do not preview, recap or teach a later section. Do not send or reproduce the previous transcript; use only the short continuity excerpt supplied by the client.",
     "Use the supplied list of already-covered section titles to avoid repeating their content. Do not claim that a section is complete unless the client says so.",
     "Return the restyled section only. Do not add a quiz, question, verdict, callout, completion marker or next-step instruction.",
-  ].join("\\n");
+  ].join("\n");
 }
 
 /** Ready-to-compose system instruction for a sectioned-card teach call. */
 export function buildSectionTeachInstruction(): string {
-  return [buildTutorCore(), buildTeachRules()].join("\\n\\n");
+  return [buildTutorCore(), buildTeachRules()].join("\n\n");
 }
