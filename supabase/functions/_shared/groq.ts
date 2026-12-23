@@ -108,10 +108,23 @@ export function groqMessages(
   return { messages: [{ role: "system", content: built.system }, ...history], metrics: built.metrics };
 }
 
+export interface GroqCallLog {
+  model: string;
+  systemPrompt: string;
+  contents: unknown;
+  output: string;
+  finishReason: string | null;
+  ttftMs: number | null;
+  totalMs: number;
+  outcome: "ok" | "failed" | "truncated";
+  error: string | null;
+}
+
 /** Streams a reply through onText. Throws if neither model produced anything. */
 export async function streamGroq(
   key: string, system: string, contents: Turn[], onText: (t: string) => void,
   jsonMode = false, priority: GroqPriorityBlock[] = [], suffix = "",
+  onCall?: (record: GroqCallLog) => void,
 ): Promise<{ model: string; finishReason: string | null; systemMetrics: GroqSystemMetrics }> {
   const errs: string[] = [];
   let configuredBudget = GROQ_SYSTEM_BUDGET_DEFAULT;
@@ -126,72 +139,111 @@ export async function streamGroq(
     if (block.text.length > PRIORITY_CAPS[block.kind]) console.warn(`[tutor-v2] groq priority block index=${index} kind=${block.kind} trimmed`);
   });
   for (const model of MODELS) {
-    let sent = false, emittedAny = false;
-    let finishReason: string | null = null;
+    let emittedAny = false;
     let conversation = built.messages;
-    try {
-      for (let continuation = 0; continuation <= 2; continuation++) {
-        finishReason = null;
-        const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    for (let continuation = 0; continuation <= 2; continuation++) {
+      const startedAt = Date.now();
+      let firstTokenAt: number | null = null;
+      let responseText = "";
+      let finishReason: string | null = null;
+      let logged = false;
+      const report = (outcome: GroqCallLog["outcome"], error: string | null = null) => {
+        if (logged || !onCall) return;
+        logged = true;
+        onCall({
+          model,
+          systemPrompt: typeof conversation[0]?.content === "string" ? conversation[0].content : built.messages[0].content,
+          contents: conversation,
+          output: responseText,
+          finishReason,
+          ttftMs: firstTokenAt === null ? null : firstTokenAt - startedAt,
+          totalMs: Date.now() - startedAt,
+          outcome,
+          error,
+        });
+      };
+      try {
+        const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
           body: JSON.stringify({
             model, messages: conversation, stream: true,
-            max_completion_tokens: 3000, temperature: 0.4, reasoning_effort: 'low', include_reasoning: false,
-            ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+            max_completion_tokens: 3000, temperature: 0.4, reasoning_effort: "low", include_reasoning: false,
+            ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
           }),
           signal: AbortSignal.timeout(30_000),
         });
         if (!r.ok) {
-          errs.push(`${model} HTTP ${r.status}`);
-          if (r.status === 429) {
-            throw new Error(`GROQ_RATE_LIMITED: ${model} continuation failed after partial output (HTTP 429)`);
-          }
+          const error = `${model} HTTP ${r.status}`;
+          report("failed", error);
+          errs.push(error);
+          if (r.status === 429) throw new Error(`GROQ_RATE_LIMITED: ${model} continuation failed after partial output (HTTP 429)`);
           if (emittedAny) throw new Error(`${model} continuation failed after partial output (HTTP ${r.status})`);
           break;
         }
         const reader = r.body!.getReader();
         const dec = new TextDecoder();
-        let buf = '', responseText = '';
+        let buf = "";
         const processLine = (line: string) => {
-          if (!line.startsWith('data:')) return;
+          if (!line.startsWith("data:")) return;
           const data = line.slice(5).trimStart();
-          if (!data || data === '[DONE]') return;
+          if (!data || data === "[DONE]") return;
           try {
             const event = JSON.parse(data), choice = event.choices?.[0];
             finishReason = choice?.finish_reason ?? finishReason;
-            const text = choice?.delta?.content ?? '';
-            if (text) { sent = true; emittedAny = true; responseText += text; onText(text); }
-          } catch { /* Ignore malformed provider events. */ }
+            const text = choice?.delta?.content ?? "";
+            if (text) {
+              if (firstTokenAt === null) firstTokenAt = Date.now();
+              emittedAny = true;
+              responseText += text;
+              onText(text);
+            }
+          } catch {
+            // Ignore malformed provider events; a missing finish reason fails closed below.
+          }
         };
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
           buf += dec.decode(value, { stream: true });
-          const lines = buf.split('\n'); buf = lines.pop() ?? '';
-          for (const line of lines) processLine(line.endsWith('\r') ? line.slice(0, -1) : line);
+          const lines = buf.split("\n");
+          buf = lines.pop() ?? "";
+          for (const line of lines) processLine(line.endsWith("\r") ? line.slice(0, -1) : line);
         }
         buf += dec.decode();
-        if (buf) processLine(buf.endsWith('\r') ? buf.slice(0, -1) : buf);
-        if (!sent) {
-          if (emittedAny) throw new Error(`${model} continuation returned no content`);
-          errs.push(`${model} empty`); break;
+        if (buf) processLine(buf.endsWith("\r") ? buf.slice(0, -1) : buf);
+        if (!responseText) {
+          report("failed", `${model} returned no content`);
+          errs.push(`${model} empty`);
+          break;
         }
-        if (!finishReason) throw new Error(`${model} stream ended without a finish reason`);
-        if (finishReason !== 'length') return { model, finishReason, systemMetrics: built.metrics };
-        if (jsonMode) throw new Error(`${model} JSON output reached the token limit; partial JSON cannot be safely continued`);
-        if (continuation === 2) throw new Error(`${model} reached the output limit after two continuations`);
-        conversation = [...conversation, { role: 'assistant', content: responseText },
-          { role: 'user', content: 'Continue exactly where you stopped. Do not repeat anything or add a preamble.' }];
-        sent = false; responseText = '';
+        if (!finishReason) {
+          report("failed", `${model} stream ended without a finish reason`);
+          throw new Error(`${model} stream ended without a finish reason`);
+        }
+        if (finishReason === "length") {
+          report("truncated", `${model} output reached the token limit`);
+          if (jsonMode) throw new Error(`${model} JSON output reached the token limit; partial JSON cannot be safely continued`);
+          if (continuation === 2) throw new Error(`${model} reached the output limit after two continuations`);
+          conversation = [
+            ...conversation,
+            { role: "assistant", content: responseText },
+            { role: "user", content: "Continue exactly where you stopped. Do not repeat anything or add a preamble." },
+          ];
+          continue;
+        }
+        report("ok");
+        return { model, finishReason, systemMetrics: built.metrics };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        report("failed", message);
+        if (message.includes("GROQ_RATE_LIMITED")) throw error;
+        if (emittedAny) throw error;
+        errs.push(`${model} ${message}`);
+        break;
       }
-      if (emittedAny) throw new Error(`${model} continuation did not complete`);
-      errs.push(`${model} empty`);
-    } catch (e) {
-      if ((e as Error).message.includes("GROQ_RATE_LIMITED")) throw e;
-      if (emittedAny) throw e;
-      errs.push(`${model} ${(e as Error).message}`);
     }
+    if (emittedAny) throw new Error(`${model} continuation did not complete`);
   }
-  throw new Error(errs.join(' | '));
+  throw new Error(errs.join(" | ") || "Groq attempts failed");
 }
