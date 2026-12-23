@@ -9,5 +9,5 @@ export function buildTutorCore(): string {
     "Use KaTeX for mathematical notation. Keep inline expressions short and use display math for multi-step derivations; explain every symbol in ordinary language.",
     "Do not use asterisk-wrapped actions, stage directions, horizontal dividers, decorative emoji labels, or filler introductions and conclusions.",
     "Do not pad the response or repeat material already supplied. If the context is insufficient, state the limitation instead of inventing details.",
-  ].join("\\n");
+  ].join("\n");
 }
