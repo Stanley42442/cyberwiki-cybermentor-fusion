@@ -763,11 +763,11 @@ Note for later cleanup: `buildPrompt` returns early for V2 learn mode, so the "A
 
 ### Phase 2 report back — ChatGPT (2026-12-23)
 
-- Added `src/lib/ai/prompts/core.ts` with `buildTutorCore()` (1,340 characters), plus `steps/teach.ts` (906), `steps/ask.ts` (689) and `steps/grade.ts` (1,020). Each step builder composes exactly one rule set with the shared core. All step rules remain below 2,000 characters.
+- Added `src/lib/ai/prompts/core.ts` with `buildTutorCore()` (1,361 characters), plus `steps/teach.ts` (906), `steps/ask.ts` (689) and `steps/grade.ts` (1,020). Each step builder composes exactly one rule set with the shared core. All step rules remain below 2,000 characters.
 - V2 learn-mode prompt construction now uses the compact core. Existing non-learn modes retain their previous `buildPrompt` path. The new sectioned-card step builders are exported for the Phase 3 approved-section flow; legacy cards are not switched to that flow.
 - Removed the Pascaline/Leibniz mechanism facts from the shared style contract and generic continuity prompt. Moved them into card-scoped notes that are included only with the matching **Early Mechanical Calculation** lesson card.
 - Renamed the client context state from `ragContext` to `cardContext` and labelled selected source material `LESSON CARD (restyle this; do not add facts)`.
-- Added tests for core/step length limits, the single response marker and formatting rules, step isolation, grade-only verdict rules, and card-note isolation. Vitest: 81 tests across 10 files passed. The AI V2 type-regression guard passed. Full builds with AI V2 enabled and disabled passed on code head `50f7a57`; the latest prompt-example-only head `8973047` also passed Vitest/type guard and the enabled build, with the disabled build rerun still in progress at the time of this report.
+- Added tests for core/step length limits, the single response marker and formatting rules, step isolation, grade-only verdict rules, and card-note isolation. Vitest: 81 tests across 10 files passed. The AI V2 type-regression guard passed. Full builds with AI V2 enabled and disabled passed on code head `50f7a57`; the latest prompt-example-only head `8973047` also passed Vitest, the type-regression guard, and both AI V2-enabled and AI V2-disabled builds.
 - No database schema changes, migrations, card builds or deployments were performed.
 ### Phase 3: data and card builder
 Migration (follow section 13; additive only):
