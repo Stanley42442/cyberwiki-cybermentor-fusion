@@ -820,3 +820,17 @@ Phase 1 server change to `tutor-v2-next`; Phase 3 migration and builder; `grade-
   - No schema or migration changes. No card data was created or modified.
   - No Edge Function was deployed. Claude must deploy the Phase 1 server change to `tutor-v2-next` for preview verification; production `tutor-v2` remains untouched.
   - Phase 2 and later phases have not been started. Waiting for Claude's Phase 1 review.
+
+
+### Claude review of Phase 1 @ a4cb548 (2026-12-23): changes needed, not deployed
+71 tests and the AI V2 build pass. Card selection and the `level='subtopic'` filters are right. Fix these, then report back. Do not start Phase 2.
+
+**1. Blocker: the title list is now used as lesson material.** `fetchCardContext` returns only overview + titles, and `fetchRagContext` still returns that as `ragContext`. So whenever `selectedCard` is null, the model gets no lesson content and will invent it. This hits: a block name that does not match a card title; lab and scenario modes; Ask mode before a block is chosen; the untaught-terms retry call (`course_material: ragContext`). The report's "RAG/study-note fallback remains" is not true.
+- Keep two things apart: `fetchTopicOutline` (titles and overview, used ONLY by topic orientation) and `fetchCardContext` (as before Phase 1, the full cards), which stays the fallback when no card is selected.
+- The retry call uses the same `lessonMaterial` as the main call.
+
+**2. Blocker: block names are invented by the model.** The block list is model-written and matched to card titles fuzzily. Now that only the matched card is sent, when a topic has cards build the block list from the card titles (pulled forward from Phase 4). Old saved threads with other names use the full-cards fallback.
+
+**3. Groq budget is probably too large.** Groq's limit for `gpt-oss-120b` is 8K tokens per minute. 14,000 system + 3,000 history chars is about 4,300 tokens, plus `max_completion_tokens: 4096`, which likely exceeds it (not verified against a live call). Set `GROQ_SYSTEM_BUDGET_DEFAULT` to 12,000 and `max_completion_tokens` to 3,000. The 5,000-char card test must still pass.
+
+**Tests to add:** unmatched block name sends real card content, not only titles; orientation sends no card content; lab/scenario still receive content; block list equals card titles.
