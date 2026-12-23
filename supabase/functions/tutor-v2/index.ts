@@ -228,13 +228,14 @@ async function complete(
   let output = '';
   let finish = '';
   let logged = false;
+  const requestPayload = forModel(model, payload);
   const report = (outcome: GeminiCallLog['outcome'], error: string | null = null) => {
     if (logged || !onCall) return;
     logged = true;
     onCall({
       model,
-      systemPrompt: payload.system_instruction?.parts?.map(part => part.text).join('\n') ?? '',
-      contents: payload.contents,
+      systemPrompt: requestPayload.system_instruction?.parts?.map(part => part.text).join('\n') ?? '',
+      contents: requestPayload.contents,
       output,
       finishReason: finish || null,
       ttftMs: firstTokenAt === null ? null : firstTokenAt - startedAt,
@@ -249,7 +250,7 @@ async function complete(
   try {
     const r = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?key=${key}&alt=sse`,
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(forModel(model, payload)), signal },
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(requestPayload), signal },
     );
     if (!r.ok) {
       report('failed', `HTTP ${r.status}`);
@@ -454,13 +455,14 @@ Deno.serve(async (req) => {
         let rawOutput = '';
         let finishReason: string | null = null;
         let logged = false;
+        const requestPayload = forModel(model, { ...payload, generationConfig: { ...payload.generationConfig, maxOutputTokens: MAX_OUTPUT, responseMimeType: 'application/json' } });
         const reportJsonAttempt = (outcome: GeminiCallLog['outcome'], error: string | null = null) => {
           if (logged) return;
           logged = true;
           recordGemini({
             model,
-            systemPrompt: payload.system_instruction?.parts?.map(part => part.text).join('\n') ?? '',
-            contents: payload.contents,
+            systemPrompt: requestPayload.system_instruction?.parts?.map(part => part.text).join('\n') ?? '',
+            contents: requestPayload.contents,
             output: rawOutput,
             finishReason,
             ttftMs: null,
@@ -473,7 +475,7 @@ Deno.serve(async (req) => {
           const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(forModel(model, { ...payload, generationConfig: { ...payload.generationConfig, maxOutputTokens: MAX_OUTPUT, responseMimeType: 'application/json' } })),
+            body: JSON.stringify(requestPayload),
             signal: AbortSignal.timeout(60_000),
           });
           if (!r.ok) {
@@ -485,7 +487,9 @@ Deno.serve(async (req) => {
             if (r.status === 400 || r.status === 404) invalidModels.add(model);
             continue;
           }
-          const d = await r.json();
+          const rawResponse = await r.text();
+          rawOutput = rawResponse;
+          const d = JSON.parse(rawResponse);
           const text = ((d.candidates?.[0]?.content?.parts ?? []) as Array<{ text?: string; thought?: boolean }>)
             .filter(p => p.text && !p.thought).map(p => p.text).join('');
           rawOutput = text;
@@ -681,13 +685,14 @@ Deno.serve(async (req) => {
                   let initialOutput = '';
                   let truncated = false;
                   let initialLogged = false;
+                  const requestPayload = forModel(model, payload);
                   const reportInitial = (outcome: GeminiCallLog['outcome'], error: string | null = null) => {
                     if (initialLogged) return;
                     initialLogged = true;
                     recordGemini({
                       model,
-                      systemPrompt: payload.system_instruction?.parts?.map(part => part.text).join('\n') ?? '',
-                      contents: payload.contents,
+                      systemPrompt: requestPayload.system_instruction?.parts?.map(part => part.text).join('\n') ?? '',
+                      contents: requestPayload.contents,
                       output: initialOutput,
                       finishReason: finish || null,
                       ttftMs: firstTokenAt ? firstTokenAt - attemptStartedAt : null,
@@ -706,7 +711,7 @@ Deno.serve(async (req) => {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         signal: timeoutController.signal,
-                        body: JSON.stringify(forModel(model, payload)),
+                        body: JSON.stringify(requestPayload),
                       },
                     );
                     if (!r.ok) {
