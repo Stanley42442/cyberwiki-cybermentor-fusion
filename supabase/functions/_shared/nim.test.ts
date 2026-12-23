@@ -287,3 +287,29 @@ Deno.test("NIM reasoning-only events re-arm liveness and are never forwarded", a
     resetNimCooldownForTest();
   }
 });
+
+Deno.test("NIM reports each continuation and preserves failed partial output", async () => {
+  const originalFetch = globalThis.fetch;
+  resetNimCooldownForTest();
+  const calls: Array<{ outcome: string; output: string; contents: unknown }> = [];
+  let fetches = 0;
+  globalThis.fetch = (async () => {
+    fetches++;
+    return fetches === 1 ? sse([
+      { choices: [{ delta: { content: "partial NIM" }, finish_reason: null }] },
+      { choices: [{ delta: {}, finish_reason: "length" }] },
+    ]) : new Response("unavailable", { status: 503 });
+  }) as typeof fetch;
+  try {
+    let failed = false;
+    try {
+      await streamNim(["test-key"], "exact system", [{ role: "user", parts: [{ text: "exact question" }] }], () => {}, false, [], "", "teach", { onCall: record => calls.push(record) });
+    } catch { failed = true; }
+    if (!failed || calls.length !== 2 || calls[0].outcome !== "truncated" || calls[0].output !== "partial NIM" || calls[1].outcome !== "failed") {
+      throw new Error("NIM per-call telemetry missed a continuation or failure");
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetNimCooldownForTest();
+  }
+});
