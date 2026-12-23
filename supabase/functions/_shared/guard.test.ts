@@ -21,6 +21,8 @@ Deno.test("redaction and style", () => {
   check(redactSecrets("key AIza" + "a".repeat(35)) === "key [removed]", "redact Google key");
   check(redactSecrets("gsk_" + "a".repeat(28)) === "[removed]", "redact Groq key");
   check(redactSecrets("nvapi-" + "a".repeat(28)) === "[removed]", "redact NVIDIA key");
+  check(redactSecrets("sk-" + "a".repeat(28)) === "[removed]", "redact OpenAI key");
+  check(redactSecrets("Bearer " + "a".repeat(32)) === "[removed]", "redact bearer token");
   check(styleInstruction({ depth: "standard", tone: "lecturer" }) === "", "defaults");
   check(styleInstruction({ depth: "deep" }).includes("internals"), "deep");
 });
