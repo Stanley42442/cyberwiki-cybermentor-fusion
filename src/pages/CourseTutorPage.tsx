@@ -704,7 +704,7 @@ function buildPrompt(
   }
 
   // noteSection already sized by RAG (≈2000 tokens) or fallback slice — no further truncation needed
-  const noteSection = !separateContext && studyNote ? `\n\nLESSON CARD (restyle this; do not add facts):\n${studyNote}` : '';
+  const noteSection = !separateContext && studyNote ? `\n\nCOURSE MATERIAL (retrieved for this topic):\n${studyNote}` : '';
   const base = `⚠ HARD STOP — READ THIS BEFORE ANYTHING ELSE:
 Your output is displayed DIRECTLY to a student. There is NO scratchpad. There is NO thinking step. There is NO buffer.
 The moment you write a word, the student sees it.
