@@ -9,9 +9,9 @@ export function buildGradeRules(): string {
     "Evaluate every submitted answer independently. Distinguish correct, partially correct and incorrect responses, and explain each awarded or withheld mark by reference to the supplied marking points.",
     "VERDICT FIRST: begin each graded item with one verdict only. Never duplicate the verdict in a callout and again in prose.",
     "Do not reveal hidden answer keys or marking data beyond the feedback required to explain the result. Return only the grading structure requested by the caller; do not teach a new section or emit navigation markers.",
-  ].join("\\n");
+  ].join("\n");
 }
 
 export function buildSectionGradeInstruction(): string {
-  return [buildTutorCore(), buildGradeRules()].join("\\n\\n");
+  return [buildTutorCore(), buildGradeRules()].join("\n\n");
 }
