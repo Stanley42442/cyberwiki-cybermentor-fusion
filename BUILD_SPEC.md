@@ -761,6 +761,14 @@ Note for later cleanup: `buildPrompt` returns early for V2 learn mode, so the "A
 ### Phase 2: stage prompts
 `src/lib/ai/prompts/core.ts` with `buildTutorCore()`, plus one rules file per step (teach, ask, grade). Move `Pascaline/Leibniz` text out of `style-contract.ts`. Apply Task G step 5 tests where still relevant.
 
+### Phase 2 report back — ChatGPT (2026-12-23)
+
+- Added `src/lib/ai/prompts/core.ts` with `buildTutorCore()` (1,340 characters), plus `steps/teach.ts` (906), `steps/ask.ts` (689) and `steps/grade.ts` (1,020). Each step builder composes exactly one rule set with the shared core. All step rules remain below 2,000 characters.
+- V2 learn-mode prompt construction now uses the compact core. Existing non-learn modes retain their previous `buildPrompt` path. The new sectioned-card step builders are exported for the Phase 3 approved-section flow; legacy cards are not switched to that flow.
+- Removed the Pascaline/Leibniz mechanism facts from the shared style contract and generic continuity prompt. Moved them into card-scoped notes that are included only with the matching **Early Mechanical Calculation** lesson card.
+- Renamed the client context state from `ragContext` to `cardContext` and labelled selected source material `LESSON CARD (restyle this; do not add facts)`.
+- Added tests for core/step length limits, the single response marker and formatting rules, step isolation, grade-only verdict rules, and card-note isolation. Vitest: 81 tests across 10 files passed. The AI V2 type-regression guard passed. Full builds with AI V2 enabled and disabled passed on code head `50f7a57`; the latest prompt-example-only head `8973047` also passed Vitest/type guard and the enabled build, with the disabled build rerun still in progress at the time of this report.
+- No database schema changes, migrations, card builds or deployments were performed.
 ### Phase 3: data and card builder
 Migration (follow section 13; additive only):
 - `lesson_cards.overview jsonb` (nullable), on subtopic cards: `{key_points[], terms[{term,definition}], common_mistake, simple_terms, real_world}`.
@@ -878,4 +886,11 @@ Rows hold students' messages and memory text. Add one plain line to the privacy 
 ### Acceptance
 A student account cannot select or insert rows (RLS test). A forced insert failure still streams the reply. A hedged call produces two rows. A test proves a fake key in the input is not stored.
 
-### Report back
+### Report back — Task M (ChatGPT, 2026-12-23)
+
+- Added the additive migration and rollback for `public.tutor_call_logs`: RLS, admin-only authenticated SELECT, service-role writes, request/time indexes, 100,000-character database limits and a daily 30-day retention job using pg_cron.
+- Added the opt-in logging sink and non-blocking `EdgeRuntime.waitUntil` scheduler. Logging is disabled unless `TUTOR_LOG_FULL=true`. The tutor Edge Function records individual Gemini primary/hedge attempts, continuations, NIM and Groq attempts, callouts, JSON-mode calls, failures and partial output. Records contain the exact provider system prompt and request contents, raw model output, finish reason, TTFT, total duration and error. Credential redaction covers Google, Groq, NVIDIA, OpenAI-style, Supabase and bearer-token patterns.
+- Added the admin **Tutor Call Logs** tab with newest-first records, user/kind/model/outcome filters, expandable prompt/contents/output details and copy actions. Updated the privacy notice for conditional 30-day retention.
+- Added tests for disabled logging, nested secret redaction, field caps, separate hedge attempts, swallowed insert failures, non-blocking flush scheduling, migration RLS/grant/retention safeguards, and Groq/NIM per-request telemetry.
+- Verification on code head `8973047f`: Edge Function security workflow passed (56 Deno tests across seven suites, formatting/lint and Edge Function type-check); AI V2 safety workflow passed. Client flow Vitest (81 tests), type-regression guard and AI V2-enabled build passed; the AI V2-disabled build rerun was still in progress. A complete client workflow on `50f7a57` passed both build modes.
+- **Live state:** the migration has not been applied to Supabase, and the Edge Function has not been deployed. Supabase migration history confirms the new migration is absent. The admin UI will therefore show the expected missing-table error until the migration is applied. The student/admin RLS acceptance SQL is prepared in the change note and the migration safeguards are statically tested; the live student-role RLS test remains pending application of the migration. Vercel's development preview was building, with no production target or promotion.
