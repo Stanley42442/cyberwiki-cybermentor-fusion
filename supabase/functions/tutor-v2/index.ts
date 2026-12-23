@@ -494,8 +494,13 @@ Deno.serve(async (req) => {
             .filter(p => p.text && !p.thought).map(p => p.text).join('');
           rawOutput = text;
           finishReason = d.candidates?.[0]?.finishReason ?? null;
-          JSON.parse(text); // throws on truncated or malformed output
-          reportJsonAttempt(finishReason === 'MAX_TOKENS' ? 'truncated' : 'ok');
+          if (finishReason === 'MAX_TOKENS') {
+            reportJsonAttempt('truncated', 'Gemini JSON output reached the token limit');
+            errs.push(`Gemini ${model} JSON output truncated`);
+            continue;
+          }
+          JSON.parse(text); // fail closed on malformed JSON
+          reportJsonAttempt('ok');
           flushLogs();
           return new Response(JSON.stringify({ text, usage: { today: rl.today, limit: rl.limit } }),
             { headers: { ...cors, 'Content-Type': 'application/json' } });
