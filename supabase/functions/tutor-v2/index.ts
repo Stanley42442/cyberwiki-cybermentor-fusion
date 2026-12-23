@@ -19,7 +19,9 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { blockedInput, looksLikeQuestion, redactSecrets, styleInstruction } from '../_shared/guard.ts';
 import { streamGroq } from '../_shared/groq.ts';
-import { streamNim } from '../_shared/nim.ts';
+import { streamNim, type NimCallLog } from '../_shared/nim.ts';
+import { createTutorCallLogSink, tutorFullLoggingEnabled, type TutorCallLogRecord } from '../_shared/tutor-call-log.ts';
+import type { GroqCallLog } from '../_shared/groq.ts';
 import { forModel, TUTOR_MODELS } from '../_shared/gemini-models.ts';
 import { composeGeminiSystem, sanitizeGeminiErrorText, serveWithGemini, serveWithGroq, shouldTryGroqFallback, shouldTryNimFallback, tutorProviderOrder } from './provider-order.ts';
 import { onceAsync, runHedgedStream } from './hedged-stream.ts';
@@ -117,6 +119,7 @@ async function runGroqProvider(
   onText: (text: string) => void, jsonMode = false,
   priority: { kind: 'lesson_state' | 'course_material' | 'memory'; text: string }[] = [],
   suffix = '',
+  onCall?: (record: GroqCallLog) => void,
 ) {
   if (Date.now() < groqCooldownUntil) throw new Error('Groq cooldown active after HTTP 429');
   if (groqCooldownUntil) {
@@ -124,7 +127,7 @@ async function runGroqProvider(
     console.info('[tutor-v2] Groq 429 cooldown reset');
   }
   try {
-    return await streamGroq(key, system, contents, onText, jsonMode, priority, suffix);
+    return await streamGroq(key, system, contents, onText, jsonMode, priority, suffix, onCall);
   } catch (error) {
     if ((error as Error).message.includes('GROQ_RATE_LIMITED')) {
       groqCooldownUntil = Date.now() + 5 * 60_000;
@@ -146,9 +149,9 @@ async function runNimProvider(
   keys: string[], system: string, contents: { role: string; parts: { text: string }[] }[],
   onText: (text: string) => void, jsonMode = false,
   priority: { kind: 'lesson_state' | 'course_material' | 'memory'; text: string }[] = [],
-  suffix = '', kind = 'teach',
+  suffix = '', kind = 'teach', onCall?: (record: NimCallLog) => void,
 ) {
-  return await streamNim(keys, system, contents, onText, jsonMode, priority, suffix, kind);
+  return await streamNim(keys, system, contents, onText, jsonMode, priority, suffix, kind, { onCall });
 }
 
 function logNimFailure(kind: string, error: unknown): string {
@@ -259,6 +262,31 @@ Deno.serve(async (req) => {
     if (JSON.stringify(body).length > 200_000) return errRes('Payload too large', 413);
     const requestKind = body.v2?.kind ?? (body.json ? 'json' : 'teach');
     const requestClient = body.v2?.client ?? 'unknown';
+    const callLog = createTutorCallLogSink(
+      tutorFullLoggingEnabled(Deno.env.get('TUTOR_LOG_FULL')),
+      async (record) => {
+        const { error } = await sb.from('tutor_call_logs').insert(record);
+        return { error };
+      },
+    );
+    const addCallLog = (
+      provider: TutorCallLogRecord['provider'],
+      record: { model: string; systemPrompt: string; contents: unknown; output: string; finishReason: string | null; ttftMs: number | null; totalMs: number; outcome: 'ok' | 'failed' | 'truncated'; error: string | null },
+    ) => callLog.add({
+      request_id: requestId, user_id: user.id, client: requestClient, kind: requestKind,
+      provider, model: record.model, outcome: record.outcome, system_prompt: record.systemPrompt,
+      contents: record.contents, output: record.output, finish_reason: record.finishReason,
+      ttft_ms: record.ttftMs, total_ms: record.totalMs, error: record.error,
+    });
+    const recordGroq = (record: GroqCallLog) => addCallLog('groq', record);
+    const recordNim = (record: NimCallLog) => addCallLog('nim', record);
+    const flushLogs = () => {
+      try {
+        EdgeRuntime.waitUntil(callLog.flush());
+      } catch (error) {
+        console.warn('[tutor-v2] could not schedule tutor call log flush', error);
+      }
+    };
     console.info('[tutor-v2] request kind=' + requestKind + ' client=' + requestClient + ' request_id=' + requestId);
 
     const last = [...body.contents].reverse().find(c => c.role === 'user')?.parts?.map(p => p.text).join(' ') ?? '';
@@ -337,8 +365,9 @@ Deno.serve(async (req) => {
       if (nimApiKeys.length && primary === 'nim') {
         try {
           let jsonText = '';
-          const result = await runNimProvider(nimApiKeys, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix, requestKind);
+          const result = await runNimProvider(nimApiKeys, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix, requestKind, recordNim);
           console.log(`[tutor-v2] json served by NIM ${result.model} finish=${result.finishReason}`);
+          flushLogs();
           return new Response(JSON.stringify({ text: jsonText, usage: { today: rl.today, limit: rl.limit } }),
             { headers: { ...cors, 'Content-Type': 'application/json' } });
         } catch (error) { errs.push(logNimFailure(requestKind, error)); }
@@ -349,7 +378,7 @@ Deno.serve(async (req) => {
           let groqResult: Awaited<ReturnType<typeof streamGroq>> | undefined;
           let groqError: Error | null = null;
           const outcome = await serveWithGroq(
-            () => runGroqProvider(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix),
+            () => runGroqProvider(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix, recordGroq),
             () => false,
             result => { groqResult = result; },
             error => { groqError = error; },
@@ -358,6 +387,7 @@ Deno.serve(async (req) => {
           const result = groqResult!;
           JSON.parse(jsonText);
           console.log(`[tutor-v2] json served by Groq ${result.model} finish=${result.finishReason ?? 'unknown'}`);
+          flushLogs();
           return new Response(JSON.stringify({ text: jsonText, usage: { today: rl.today, limit: rl.limit } }),
             { headers: { ...cors, 'Content-Type': 'application/json' } });
         } catch (e) { errs.push(`groq: ${(e as Error).message}`); }
@@ -385,6 +415,7 @@ Deno.serve(async (req) => {
           const text = ((d.candidates?.[0]?.content?.parts ?? []) as Array<{ text?: string; thought?: boolean }>)
             .filter(p => p.text && !p.thought).map(p => p.text).join('');
           JSON.parse(text); // throws on truncated or malformed output
+          flushLogs();
           return new Response(JSON.stringify({ text, usage: { today: rl.today, limit: rl.limit } }),
             { headers: { ...cors, 'Content-Type': 'application/json' } });
         } catch (e) { errs.push((e as Error).message); }
@@ -392,8 +423,9 @@ Deno.serve(async (req) => {
       if (nimApiKeys.length && shouldTryNimFallback(primary, false)) {
         try {
           let jsonText = '';
-          const result = await runNimProvider(nimApiKeys, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix, requestKind);
+          const result = await runNimProvider(nimApiKeys, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix, requestKind, recordNim);
           console.log(`[tutor-v2] json served by NIM fallback ${result.model} finish=${result.finishReason}`);
+          flushLogs();
           return new Response(JSON.stringify({ text: jsonText, usage: { today: rl.today, limit: rl.limit } }),
             { headers: { ...cors, 'Content-Type': 'application/json' } });
         } catch (error) { errs.push(logNimFailure(requestKind, error)); }
@@ -404,7 +436,7 @@ Deno.serve(async (req) => {
           let groqResult: Awaited<ReturnType<typeof streamGroq>> | undefined;
           let groqError: Error | null = null;
           const outcome = await serveWithGroq(
-            () => runGroqProvider(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix),
+            () => runGroqProvider(groqKey, system, body.contents, chunk => { jsonText += chunk; }, true, priority, suffix, recordGroq),
             () => false,
             result => { groqResult = result; },
             error => { groqError = error; },
@@ -413,6 +445,7 @@ Deno.serve(async (req) => {
           const result = groqResult!;
           JSON.parse(jsonText);
           console.log(`[tutor-v2] json served by Groq fallback ${result.model} finish=${result.finishReason ?? 'unknown'}`);
+          flushLogs();
           return new Response(JSON.stringify({ text: jsonText, usage: { today: rl.today, limit: rl.limit } }),
             { headers: { ...cors, 'Content-Type': 'application/json' } });
         } catch (e) { errs.push(`groq fallback: ${(e as Error).message}`); }
@@ -447,7 +480,7 @@ Deno.serve(async (req) => {
                   anyTextEmitted = true;
                   groqFull += chunk;
                   send({ text: redactSecrets(chunk) });
-                }, false, priority, suffix),
+                }, false, priority, suffix, recordGroq),
                 () => anyTextEmitted,
                 result => { groqResult = result; },
                 error => { groqError = error; },
@@ -460,19 +493,21 @@ Deno.serve(async (req) => {
                   console.log(`[tutor-v2] request kind=callouts parent_kind=${requestKind}`);
                   await runGroqProvider(groqKey, body.followup.system.replace('{{TEACHING}}', groqFull.slice(0, 6000)),
                     [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
-                    chunk => send({ callout: redactSecrets(chunk) }));
+                    chunk => send({ callout: redactSecrets(chunk) }), false, [], '', recordGroq);
                 } catch (e) { console.warn('[tutor-v2] Groq callouts failed:', redactSecrets((e as Error).message).slice(0, 180)); }
               }
               send({ finish: result.finishReason });
               send({ usage: { today: rl.today, limit: rl.limit } });
-              ctrl.close();
+              flushLogs();
+          ctrl.close();
               return;
             } catch (e) {
               errs.push(`groq: ${redactSecrets((e as Error).message).slice(0, 220)}`);
               if (sentAny) {
                 await refund();
                 send({ error: `stream interrupted: ${(e as Error).message}` });
-                ctrl.close();
+                flushLogs();
+          ctrl.close();
                 return;
               }
             }
@@ -489,25 +524,27 @@ Deno.serve(async (req) => {
                 anyTextEmitted = true;
                 nimFull += chunk;
                 send({ text: redactSecrets(chunk) });
-              }, false, priority, suffix, requestKind);
+              }, false, priority, suffix, requestKind, recordNim);
               console.log(`[tutor-v2] served by NIM request_id=${requestId} kind=${requestKind} client=${requestClient} model=${result.model} finish=${result.finishReason} total_ms=${Date.now() - t0}`);
               if (body.followup?.system) {
                 try {
                   await runNimProvider(nimApiKeys, body.followup.system.replace('{{TEACHING}}', nimFull.slice(0, 6000)),
                     [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
-                    chunk => send({ callout: redactSecrets(chunk) }), false, [], '', 'callouts');
+                    chunk => send({ callout: redactSecrets(chunk) }), false, [], '', 'callouts', recordNim);
                 } catch (error) { console.warn('[tutor-v2] NIM callouts failed:', redactSecrets((error as Error).message).slice(0, 180)); }
               }
               send({ finish: result.finishReason });
               send({ usage: { today: rl.today, limit: rl.limit } });
-              ctrl.close();
+              flushLogs();
+          ctrl.close();
               return;
             } catch (error) {
               errs.push(logNimFailure(requestKind, error));
               if (anyTextEmitted) {
                 await refund();
                 send({ error: 'NIM stream interrupted after visible output; retry the request.' });
-                ctrl.close();
+                flushLogs();
+          ctrl.close();
                 return;
               }
             }
@@ -685,7 +722,8 @@ Deno.serve(async (req) => {
               if (anyTextEmitted) {
                 await refund();
                 send({ error: 'Gemini stream interrupted after the winning model started; retry the request.' });
-                ctrl.close();
+                flushLogs();
+          ctrl.close();
                 return 'done';
               }
             }
@@ -725,7 +763,8 @@ Deno.serve(async (req) => {
               send({ finish: result.finish });
               send({ usage: { today: rl.today, limit: rl.limit } });
               console.info(`[tutor-v2] done kind=${requestKind} client=${requestClient} request_id=${requestId} model=${result.model} hedge_used=${geminiResult.hedged} total_ms=${Date.now() - t0} chars=${result.chars}`);
-              ctrl.close();
+              flushLogs();
+          ctrl.close();
               return 'done';
             }
           }
@@ -744,25 +783,27 @@ Deno.serve(async (req) => {
                 anyTextEmitted = true;
                 nimFull += chunk;
                 send({ text: redactSecrets(chunk) });
-              }, false, priority, suffix, requestKind);
+              }, false, priority, suffix, requestKind, recordNim);
               console.log(`[tutor-v2] served by NIM fallback request_id=${requestId} kind=${requestKind} client=${requestClient} model=${result.model} finish=${result.finishReason} total_ms=${Date.now() - t0}`);
               if (body.followup?.system) {
                 try {
                   await runNimProvider(nimApiKeys, body.followup.system.replace('{{TEACHING}}', nimFull.slice(0, 6000)),
                     [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
-                    chunk => send({ callout: redactSecrets(chunk) }), false, [], '', 'callouts');
+                    chunk => send({ callout: redactSecrets(chunk) }), false, [], '', 'callouts', recordNim);
                 } catch (error) { console.warn('[tutor-v2] NIM fallback callouts failed:', redactSecrets((error as Error).message).slice(0, 180)); }
               }
               send({ finish: result.finishReason });
               send({ usage: { today: rl.today, limit: rl.limit } });
-              ctrl.close();
+              flushLogs();
+          ctrl.close();
               return;
             } catch (error) {
               errs.push(logNimFailure(requestKind, error));
               if (anyTextEmitted) {
                 await refund();
                 send({ error: 'NIM stream interrupted after visible output; retry the request.' });
-                ctrl.close();
+                flushLogs();
+          ctrl.close();
                 return;
               }
             }
@@ -784,7 +825,7 @@ Deno.serve(async (req) => {
                   anyTextEmitted = true;
                   groqFull += chunk;
                   send({ text: redactSecrets(chunk) });
-                }, false, priority, suffix),
+                }, false, priority, suffix, recordGroq),
                 () => anyTextEmitted,
                 result => { groqResult = result; },
                 error => { groqError = error; },
@@ -797,19 +838,21 @@ Deno.serve(async (req) => {
                   console.log(`[tutor-v2] request kind=callouts parent_kind=${requestKind}`);
                   await runGroqProvider(groqKey, body.followup.system.replace('{{TEACHING}}', groqFull.slice(0, 6000)),
                     [{ role: 'user', parts: [{ text: 'Generate the 5 callout blocks now.' }] }],
-                    chunk => send({ callout: redactSecrets(chunk) }));
+                    chunk => send({ callout: redactSecrets(chunk) }), false, [], '', recordGroq);
                 } catch (e) { console.warn('[tutor-v2] Groq fallback callouts failed:', redactSecrets((e as Error).message).slice(0, 180)); }
               }
               send({ finish: result.finishReason });
               send({ usage: { today: rl.today, limit: rl.limit } });
-              ctrl.close();
+              flushLogs();
+          ctrl.close();
               return;
             } catch (e) {
               errs.push(`groq fallback: ${redactSecrets((e as Error).message).slice(0, 220)}`);
               if (anyTextEmitted) {
                 await refund();
                 send({ error: `stream interrupted: ${(e as Error).message}` });
-                ctrl.close();
+                flushLogs();
+          ctrl.close();
                 return;
               }
             }
