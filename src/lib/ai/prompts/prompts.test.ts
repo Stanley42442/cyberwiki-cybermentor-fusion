@@ -78,6 +78,7 @@ describe('sectioned-card prompt architecture', () => {
     expect(count(core, '[RESPONSE_START]')).toBe(1);
     expect(count(core, 'Markdown')).toBe(1);
     expect(count(core, 'KaTeX')).toBe(1);
+    expect(core).toContain('\\frac{a}{b}');
     expect(count(core, 'Code fences:')).toBe(1);
     expect(core).not.toContain('Logic Check Evaluation');
     expect(core).not.toContain('SOCRATIC');
