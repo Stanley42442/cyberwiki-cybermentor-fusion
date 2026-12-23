@@ -31,7 +31,7 @@ import { TUTOR_V2_URL, fetchCardContext, fetchTopicOutline, fetchLessonBlockCont
 import { canonicalizeTopicBlockList, orientationOverride, resolveLessonMaterial } from '@/lib/lessonCardContext';
 import { buildTutorV2RequestPayload } from '@/lib/tutorV2Payload';
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
-import { buildLessonInstruction, buildSupplementaryTeachingCardPrompt } from '@/lib/ai/prompts';
+import { buildLessonInstruction, buildSupplementaryTeachingCardPrompt, buildTutorCore } from '@/lib/ai/prompts';
 import { isActualTutorSafetyBlock } from '@/lib/ai/tutorSafety';
 import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
 
@@ -1107,7 +1107,7 @@ export default function CourseTutorPage() {
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
   const [activeTopic,    setActiveTopic]    = useState<CourseTopic | null>(null);
   const [studyNote,      setStudyNote]      = useState('');
-  const [ragContext,     setRagContext]     = useState<string>(''); // RAG-retrieved note chunks
+  const [cardContext,     setRagContext]     = useState<string>(''); // RAG-retrieved note chunks
 
   // Mode
   const [mode, setMode] = useState<Mode>('learn');
@@ -1594,13 +1594,13 @@ export default function CourseTutorPage() {
   const getPrompt = useCallback((m: Mode = mode, separateContext = false) => {
     const course = courses.find(c => c.id === activeCourseId);
     // Use RAG-retrieved chunks if available, else fall back to truncated raw note
-    const noteCtx = ragContext || studyNote.slice(0, 4000);
+    const noteCtx = cardContext || studyNote.slice(0, 4000);
     return buildPrompt(
       course?.code ?? '', course?.title ?? '',
       activeTopic?.name ?? '', activeTopic?.description ?? '',
       noteCtx, profileContext + (m === 'learn' ? memoryCtx : ''), m, AI_V2 && m === 'learn', separateContext,
     );
-  }, [courses, activeCourseId, activeTopic, ragContext, studyNote, profileContext, memoryCtx, mode]);
+  }, [courses, activeCourseId, activeTopic, cardContext, studyNote, profileContext, memoryCtx, mode]);
 
   useEffect(() => {
     setMemoryCtx('');
@@ -1804,11 +1804,13 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         : null;
       const orientationMaterial = topicOutline?.prompt ?? ctx;
       const course = courses.find(c => c.id === activeCourseId);
-      const sessionPrompt = buildPrompt(
-        course?.code ?? '', course?.title ?? '',
-        activeTopic.name, activeTopic.description ?? '',
-        orientationMaterial, profileContext, mode,
-      ) + (AI_V2 && mode === 'learn' ? orientationOverride(topicOutline?.titles ?? []) : '');
+      const sessionPrompt = AI_V2 && mode === 'learn'
+        ? [buildTutorCore(), `TOPIC ORIENTATION:\\n${orientationMaterial}`, orientationOverride(topicOutline?.titles ?? [])].filter(Boolean).join('\\n\\n')
+        : buildPrompt(
+            course?.code ?? '', course?.title ?? '',
+            activeTopic.name, activeTopic.description ?? '',
+            orientationMaterial, profileContext, mode,
+          );
       // callAI (non-streaming) — full 4-tier chat fallback chain (gemma → flash-lite →
       // groq-120b → groq-instant). This is real teaching content, not a background
       // enrichment job — it must NOT use task:'system', which is a lean 2-attempt
@@ -2277,11 +2279,11 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       const selectedCard = AI_V2 && flowForCall?.blockName?.trim()
         ? await fetchLessonBlockContext(activeCourseId, activeTopic.name, flowForCall.blockName)
         : null;
-      // The prefetch normally fills ragContext, but a fast first message or a
+      // The prefetch normally fills cardContext, but a fast first message or a
       // restored thread must still get full cards when no selected card matches.
-      const fullCardMaterial = AI_V2 && !ragContext
+      const fullCardMaterial = AI_V2 && !cardContext
         ? await fetchCardContext(activeCourseId, activeTopic.name).catch(() => '')
-        : ragContext;
+        : cardContext;
       const lessonMaterial = resolveLessonMaterial(
         selectedCard,
         fullCardMaterial,
