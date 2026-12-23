@@ -283,7 +283,7 @@ Deno.serve(async (req) => {
     );
     const addCallLog = (
       provider: TutorCallLogRecord['provider'],
-      record: { model: string; systemPrompt: string; contents: unknown; output: string; finishReason: string | null; ttftMs: number | null; totalMs: number; outcome: 'ok' | 'failed' | 'truncated'; error: string | null },
+      record: { model: string; systemPrompt: string; contents: unknown; output: string; finishReason: string | null; ttftMs: number | null; totalMs: number; outcome: TutorCallLogRecord['outcome']; error: string | null },
     ) => callLog.add({
       request_id: requestId, user_id: user.id, client: requestClient, kind: requestKind,
       provider, model: record.model, outcome: record.outcome, system_prompt: record.systemPrompt,
@@ -292,6 +292,7 @@ Deno.serve(async (req) => {
     });
     const recordGroq = (record: GroqCallLog) => addCallLog('groq', record);
     const recordNim = (record: NimCallLog) => addCallLog('nim', record);
+    const recordGemini = (record: GeminiCallLog) => addCallLog('gemini', record);
     const flushLogs = () => {
       try {
         EdgeRuntime.waitUntil(callLog.flush());
@@ -608,7 +609,24 @@ Deno.serve(async (req) => {
                   let blockReason = '';
                   let finish = '';
                   let full = '';
+                  let initialOutput = '';
                   let truncated = false;
+                  let initialLogged = false;
+                  const reportInitial = (outcome: GeminiCallLog['outcome'], error: string | null = null) => {
+                    if (initialLogged) return;
+                    initialLogged = true;
+                    recordGemini({
+                      model,
+                      systemPrompt: payload.system_instruction?.parts?.map(part => part.text).join('\\n') ?? '',
+                      contents: payload.contents,
+                      output: initialOutput,
+                      finishReason: finish || null,
+                      ttftMs: firstTokenAt ? firstTokenAt - attemptStartedAt : null,
+                      totalMs: Date.now() - attemptStartedAt,
+                      outcome,
+                      error,
+                    });
+                  };
 
                   console.info(`[tutor-v2] gemini attempt started request_id=${requestId} kind=${requestKind} client=${requestClient} model=${model} key_slot=${keyIndex + 1}`);
 
@@ -646,6 +664,7 @@ Deno.serve(async (req) => {
                       chunks++;
                       chars += chunk.length;
                       full += chunk;
+                      initialOutput += chunk;
                       rearmSilence();
                       emit(chunk);
                     };
@@ -664,6 +683,7 @@ Deno.serve(async (req) => {
                       throw new Error(`empty stream finish=${finish || 'none'} blockReason=${blockReason || 'none'} thoughtParts=${thoughtParts}`);
                     }
 
+                    reportInitial(finish === 'MAX_TOKENS' ? 'truncated' : 'ok');
                     for (let continuation = 0; continuation < 2 && finish === 'MAX_TOKENS'; continuation++) {
                       const continuationStartedAt = Date.now();
                       finish = await complete(model, key, {
@@ -679,7 +699,7 @@ Deno.serve(async (req) => {
                         full += chunk;
                         rearmSilence();
                         emit(chunk);
-                      }, timeoutController.signal);
+                      }, timeoutController.signal, recordGemini);
                       console.info(`[tutor-v2] gemini continuation request_id=${requestId} kind=${requestKind} model=${model} attempt=${continuation + 1} duration_ms=${Date.now() - continuationStartedAt} finish=${finish || 'unknown'} chunks=${chunks} chars=${chars}`);
                     }
 
@@ -766,7 +786,7 @@ Deno.serve(async (req) => {
                     calloutChunks++;
                     calloutChars += chunk.length;
                     send({ callout: redactSecrets(chunk) });
-                  });
+                  }, undefined, recordGemini);
                   console.info(`[tutor-v2] callouts completed request_id=${requestId} model=${result.model} duration_ms=${Date.now() - calloutStartedAt} chunks=${calloutChunks} chars=${calloutChars}`);
                 } catch (error) {
                   console.warn(`[tutor-v2] callouts failed request_id=${requestId} model=${result.model} duration_ms=${Date.now() - calloutStartedAt} detail=${redactSecrets((error as Error).message).slice(0, 180)}`);
