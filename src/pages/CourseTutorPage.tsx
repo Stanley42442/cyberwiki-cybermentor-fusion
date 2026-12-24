@@ -31,7 +31,7 @@ import { TUTOR_V2_URL, fetchCardContext, fetchTopicOutline, fetchLessonBlockCont
 import { canonicalizeTopicBlockList, orientationOverride, resolveLessonMaterial } from '@/lib/lessonCardContext';
 import { buildTutorV2RequestPayload } from '@/lib/tutorV2Payload';
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
-import { buildLessonInstruction, buildSupplementaryTeachingCardPrompt, buildTutorCore } from '@/lib/ai/prompts';
+import { buildLessonInstruction, buildSupplementaryTeachingCardPrompt, selectLessonPrompt } from '@/lib/ai/prompts';
 import { isActualTutorSafetyBlock } from '@/lib/ai/tutorSafety';
 import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
 
@@ -692,16 +692,8 @@ function buildPrompt(
   clientDrivenLesson = false,
   separateContext = false,
 ): string {
-  if (AI_V2 && mode === 'learn' && clientDrivenLesson) {
-    const context = [
-      `COURSE: ${code} — ${title}`,
-      `SUBTOPIC: ${topicName}`,
-      topicDesc ? `SUBTOPIC DESCRIPTION: ${topicDesc}` : '',
-      !separateContext && studyNote ? `LESSON CARD (restyle this; do not add facts):\n${studyNote}` : '',
-      !separateContext && profileCtx ? `STUDENT CONTEXT: ${profileCtx}` : '',
-    ].filter(Boolean).join('\n\n');
-    return [buildTutorCore(), context].filter(Boolean).join('\n\n');
-  }
+  // Keep the pre-Phase-2 tutor prompt for all existing lessons. Phase 4
+  // will opt in to sectioned prompts only for cards with approved sections.
 
   // noteSection already sized by RAG (≈2000 tokens) or fallback slice — no further truncation needed
   const noteSection = !separateContext && studyNote ? `\n\nCOURSE MATERIAL (retrieved for this topic):\n${studyNote}` : '';
@@ -1815,20 +1807,15 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         : null;
       const orientationMaterial = topicOutline?.prompt ?? ctx;
       const course = courses.find(c => c.id === activeCourseId);
-      const sessionPrompt = AI_V2 && mode === 'learn'
-        ? [
-            buildTutorCore(),
-            `COURSE: ${course?.code ?? ''} — ${course?.title ?? ''}`,
-            `TOPIC: ${activeTopic.name}`,
-            activeTopic.description ? `TOPIC DESCRIPTION: ${activeTopic.description}` : '',
-            `TOPIC ORIENTATION:\n${orientationMaterial}`,
-            orientationOverride(topicOutline?.titles ?? []),
-          ].filter(Boolean).join('\n\n')
-        : buildPrompt(
-            course?.code ?? '', course?.title ?? '',
-            activeTopic.name, activeTopic.description ?? '',
-            orientationMaterial, profileContext, mode,
-          );
+      const legacySessionPrompt = buildPrompt(
+        course?.code ?? '', course?.title ?? '',
+        activeTopic.name, activeTopic.description ?? '',
+        orientationMaterial, profileContext, mode,
+      );
+      // No approved-section lookup exists before Phase 4, so all current lessons
+      // deliberately retain the exact legacy orientation prompt.
+      const sessionPrompt = selectLessonPrompt(legacySessionPrompt, null, [])
+        + (AI_V2 && mode === 'learn' ? orientationOverride(topicOutline?.titles ?? []) : '');
       // callAI (non-streaming) — full 4-tier chat fallback chain (gemma → flash-lite →
       // groq-120b → groq-instant). This is real teaching content, not a background
       // enrichment job — it must NOT use task:'system', which is a lean 2-attempt
