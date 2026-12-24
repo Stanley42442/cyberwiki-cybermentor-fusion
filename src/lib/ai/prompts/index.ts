@@ -30,3 +30,17 @@ export function buildLessonInstruction(
       return buildAnswerEvaluationPrompt(flow, taughtMaterial);
   }
 }
+
+/**
+ * Preserve the existing tutor prompt unless a card has approved sections.
+ * Phase 4 supplies the sectioned prompt and approved section rows.
+ */
+export function selectLessonPrompt(
+  legacyPrompt: string,
+  sectionedPrompt: string | null,
+  approvedSections: readonly unknown[],
+): string {
+  return approvedSections.length > 0 && sectionedPrompt
+    ? sectionedPrompt
+    : legacyPrompt;
+}
