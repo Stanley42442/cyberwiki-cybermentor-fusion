@@ -108,7 +108,8 @@ describe('sectioned-card prompt architecture', () => {
     const sectionedPrompt = buildSectionTeachInstruction();
 
     expect(selectLessonPrompt(prePhase2Prompt, sectionedPrompt, [])).toBe(prePhase2Prompt);
-    expect(selectLessonPrompt(prePhase2Prompt, sectionedPrompt, undefined as unknown as [])).toBe(prePhase2Prompt);
+    expect(selectLessonPrompt(prePhase2Prompt, sectionedPrompt, null)).toBe(prePhase2Prompt);
+    expect(selectLessonPrompt(prePhase2Prompt, sectionedPrompt, undefined)).toBe(prePhase2Prompt);
   });
 
   it('selects the sectioned prompt only when approved sections are present', () => {
