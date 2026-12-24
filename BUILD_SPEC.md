@@ -779,7 +779,7 @@ Note for later cleanup: `buildPrompt` returns early for V2 learn mode, so the "A
 - Added `selectLessonPrompt()` as the approved-section gate: it selects a sectioned prompt only when approved section rows and a sectioned prompt are both supplied. With no approved sections (including a missing lookup), it returns the legacy prompt unchanged. The current client passes no approved sections, so all existing lessons use the legacy path.
 - The new core and teach/ask/grade builders remain exported for Phase 4, but the current lesson flow no longer imports or invokes them.
 - Added tests for empty, null and missing approved-section results, and for selecting a sectioned prompt only when approved sections exist.
-- Verification on code head `ddd591e3`: 83 Vitest tests across 10 files passed; 56 Deno tests across eight suites passed; AI V2 type-regression guard passed; Edge Function type-check, lint and formatting passed; AI V2-enabled and AI V2-disabled builds passed; AI V2 safety workflow passed.
+- Verification on code head `ddd591e3`: 83 Vitest tests across 10 files passed; 57 Deno tests across nine suites passed; AI V2 type-regression guard passed; Edge Function type-check, lint and formatting passed; AI V2-enabled and AI V2-disabled builds passed; AI V2 safety workflow passed.
 - No migrations, card data changes, deployments or production changes. Phase 3 has not been started.
 
 ### Phase 3: data and card builder
