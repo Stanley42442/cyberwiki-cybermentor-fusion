@@ -104,7 +104,7 @@ describe('sectioned-card prompt architecture', () => {
       'COURSE MATERIAL (retrieved for this topic):',
       'A short legacy lesson card.',
       'AI V2 CLIENT-OWNED LESSON FLOW — AUTHORITATIVE OVERRIDE:',
-    ].join('\\n');
+    ].join('\n');
     const sectionedPrompt = buildSectionTeachInstruction();
 
     expect(selectLessonPrompt(prePhase2Prompt, sectionedPrompt, [])).toBe(prePhase2Prompt);
