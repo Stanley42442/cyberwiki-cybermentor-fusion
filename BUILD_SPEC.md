@@ -769,6 +769,19 @@ Note for later cleanup: `buildPrompt` returns early for V2 learn mode, so the "A
 - Renamed the client context state from `ragContext` to `cardContext` and labelled selected source material `LESSON CARD (restyle this; do not add facts)`.
 - Added tests for core/step length limits, the single response marker and formatting rules, step isolation, grade-only verdict rules, and card-note isolation. Vitest: 81 tests across 10 files passed. The AI V2 type-regression guard passed. Full builds with AI V2 enabled and disabled passed on code head `50f7a57`; the latest prompt-example-only head `8973047` also passed Vitest, the type-regression guard, and both AI V2-enabled and AI V2-disabled builds.
 - No database schema changes, migrations, card builds or deployments were performed.
+
+> **Review status (2026-12-24):** Claude's review found that the compact core had been routed into all V2 learn-mode lessons. That routing was incorrect and has been reverted. The initial implementation notes above describe the first attempt, not the final live prompt path. See the review-fix report below.
+
+### Phase 2 review fixes — ChatGPT (2026-12-24)
+
+- Removed the compact-core branch from the live `buildPrompt()` path. The current prompt template and construction logic now match the pre-Phase-2 baseline at `946d50c`; the only difference in that function is an explanatory comment.
+- Restored topic orientation to the established `buildPrompt(...)` path and retained the existing `orientationOverride()` for V2 block naming. Course, topic, description, retrieved material, profile context, response marker, and V2 client-owned lesson-flow instructions remain available.
+- Added `selectLessonPrompt()` as the approved-section gate: it selects a sectioned prompt only when approved section rows and a sectioned prompt are both supplied. With no approved sections (including a missing lookup), it returns the legacy prompt unchanged. The current client passes no approved sections, so all existing lessons use the legacy path.
+- The new core and teach/ask/grade builders remain exported for Phase 4, but the current lesson flow no longer imports or invokes them.
+- Added tests for empty, null and missing approved-section results, and for selecting a sectioned prompt only when approved sections exist.
+- Verification on code head `ddd591e3`: 83 Vitest tests across 10 files passed; 56 Deno tests across eight suites passed; AI V2 type-regression guard passed; Edge Function type-check, lint and formatting passed; AI V2-enabled and AI V2-disabled builds passed; AI V2 safety workflow passed.
+- No migrations, card data changes, deployments or production changes. Phase 3 has not been started.
+
 ### Phase 3: data and card builder
 Migration (follow section 13; additive only):
 - `lesson_cards.overview jsonb` (nullable), on subtopic cards: `{key_points[], terms[{term,definition}], common_mistake, simple_terms, real_world}`.
