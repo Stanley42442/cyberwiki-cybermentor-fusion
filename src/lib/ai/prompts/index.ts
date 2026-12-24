@@ -38,9 +38,9 @@ export function buildLessonInstruction(
 export function selectLessonPrompt(
   legacyPrompt: string,
   sectionedPrompt: string | null,
-  approvedSections: readonly unknown[],
+  approvedSections: readonly unknown[] | null | undefined,
 ): string {
-  return approvedSections.length > 0 && sectionedPrompt
+  return (approvedSections?.length ?? 0) > 0 && sectionedPrompt
     ? sectionedPrompt
     : legacyPrompt;
 }
