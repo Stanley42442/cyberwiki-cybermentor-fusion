@@ -11,6 +11,7 @@ import {
   buildSectionTeachInstruction,
   buildSectionAskInstruction,
   buildSectionGradeInstruction,
+  selectLessonPrompt,
 } from './index';
 
 const flow = createLessonFlow(
@@ -93,6 +94,31 @@ describe('sectioned-card prompt architecture', () => {
     expect(buildTeachRules()).not.toContain('VERDICT FIRST');
     expect(buildAskRules()).not.toContain('VERDICT FIRST');
     expect(buildGradeRules()).toContain('VERDICT FIRST');
+  });
+
+
+  it('keeps the pre-Phase-2 prompt unchanged when a card has no approved sections', () => {
+    const prePhase2Prompt = [
+      '⚠ HARD STOP — READ THIS BEFORE ANYTHING ELSE:',
+      'You are an academic lecturer teaching the topic "The Genesis of Computation".',
+      'COURSE MATERIAL (retrieved for this topic):',
+      'A short legacy lesson card.',
+      'AI V2 CLIENT-OWNED LESSON FLOW — AUTHORITATIVE OVERRIDE:',
+    ].join('\\n');
+    const sectionedPrompt = buildSectionTeachInstruction();
+
+    expect(selectLessonPrompt(prePhase2Prompt, sectionedPrompt, [])).toBe(prePhase2Prompt);
+    expect(selectLessonPrompt(prePhase2Prompt, sectionedPrompt, undefined as unknown as [])).toBe(prePhase2Prompt);
+  });
+
+  it('selects the sectioned prompt only when approved sections are present', () => {
+    const legacyPrompt = 'legacy prompt';
+    const sectionedPrompt = buildSectionTeachInstruction();
+
+    expect(selectLessonPrompt(legacyPrompt, sectionedPrompt, [{ id: 'approved-section-1' }]))
+      .toBe(sectionedPrompt);
+    expect(selectLessonPrompt(legacyPrompt, null, [{ id: 'approved-section-1' }]))
+      .toBe(legacyPrompt);
   });
 
   it('composes one core with exactly one step rule', () => {
