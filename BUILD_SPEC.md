@@ -894,3 +894,16 @@ A student account cannot select or insert rows (RLS test). A forced insert failu
 - Added tests for disabled logging, nested secret redaction, field caps, separate hedge attempts, swallowed insert failures, non-blocking flush scheduling, migration RLS/grant/retention safeguards, and Groq/NIM per-request telemetry.
 - Verification on code head `8973047f`: [Edge Function security](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/51435035475) passed (56 Deno tests across seven suites, formatting/lint and Edge Function type-check); [AI V2 safety](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/51435035546) passed; [client lesson flow](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/51435035460) passed (81 Vitest tests, type-regression guard, and builds with AI V2 enabled and disabled).
 - **Live state:** the migration has not been applied to Supabase, and the Edge Function has not been deployed. Supabase migration history confirms the new migration is absent. The admin UI will therefore show the expected missing-table error until the migration is applied. The student/admin RLS acceptance SQL is prepared in the change note and the migration safeguards are statically tested; the live student-role RLS test remains pending application of the migration. Vercel's development preview was building, with no production target or promotion.
+
+
+### Claude review of Phase 2 and Task M @ 86a01e9 (2026-12-24)
+81 Vitest and 61 Deno tests pass.
+
+**Task M: accepted after one fix (done by Claude).** `complete()` in `tutor-v2/index.ts` split the stream on a literal `\n` (double-escaped), so Gemini callouts and continuations would have been empty. This is the second time; `tutor-sse-escaping.test.ts` now guards it. Please do not rewrite whole functions through string-escaping tools.
+
+**Phase 2: changes needed.** Section 15 says a card uses the new flow only if it has approved sections; everything else keeps today's flow. The compact core is applied to ALL V2 learn mode, including topics with no cards and unsectioned cards. It tells the model to use only the supplied context, so topics without cards can get refusals, and short cards (about 1,100 chars) get short lessons against the 250 to 500 word step rules.
+- Restore the previous `buildPrompt` / orientation prompts for every lesson today. Keep the new builders exported and unused until Phase 4 wires them for sectioned cards only.
+- Keep the removal of the Pascaline/Leibniz text and the card notes.
+- Test: with no approved sections, the learn-mode system prompt equals the pre-Phase-2 one.
+
+**Main branch:** the two stray commits are reverted; `main`'s tree equals `3634ebf`. Production rebuilt from that same tree. Never commit to `main`.

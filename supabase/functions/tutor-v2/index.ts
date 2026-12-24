@@ -276,12 +276,12 @@ async function complete(
       const { done, value } = await reader.read();
       if (done) break;
       buf += dec.decode(value, { stream: true });
-      const lines = buf.split('\\n');
+      const lines = buf.split('\n');
       buf = lines.pop() ?? '';
-      for (const line of lines) processLine(line.endsWith('\\r') ? line.slice(0, -1) : line);
+      for (const line of lines) processLine(line.endsWith('\r') ? line.slice(0, -1) : line);
     }
     buf += dec.decode();
-    if (buf) processLine(buf.endsWith('\\r') ? buf.slice(0, -1) : buf);
+    if (buf) processLine(buf.endsWith('\r') ? buf.slice(0, -1) : buf);
     report(finish === 'MAX_TOKENS' ? 'truncated' : 'ok');
     return finish;
   } catch (error) {
