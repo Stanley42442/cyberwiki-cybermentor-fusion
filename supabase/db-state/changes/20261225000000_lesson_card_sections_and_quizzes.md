@@ -27,7 +27,7 @@ None. No existing cards, questions, attempts, or student data are modified by th
 Apply `supabase/migrations/down/20261225000000_lesson_card_sections_and_quizzes.down.sql`. This drops the three new quiz tables and the nullable overview column. It is a schema rollback and will discard data written to these Phase 3 objects after deployment.
 
 ## Acceptance SQL
-Replace `<ADMIN_UUID>`, `<STUDENT_UUID>`, `<OTHER_USER_UUID>`, `<CARD_UUID>` and `<SECTION_UUID>` with existing IDs. The card and section must belong to the same subtopic; the admin and two student IDs must exist in `auth.users`. Run as the database owner. Test fixtures are inserted inside the transaction and removed by the final rollback.
+Replace `<ADMIN_UUID>`, `<STUDENT_UUID>`, `<OTHER_USER_UUID>`, `<CARD_UUID>` and `<SECTION_UUID>` with existing IDs. The card and section must belong to the same subtopic; the card and section must be approved for the student visibility check. The admin and two student IDs must exist in `auth.users`. Run as the database owner. Test fixtures are inserted inside the transaction and removed by the final rollback.
 
 ```sql
 begin;
@@ -35,6 +35,7 @@ set local lock_timeout = '3s';
 set local statement_timeout = '30s';
 
 -- Temporary fixtures only; the final ROLLBACK removes all of them.
+update public.lesson_cards set status = 'approved' where id in ('<CARD_UUID>'::uuid, '<SECTION_UUID>'::uuid);
 insert into public.quiz_questions (id, card_id, section_id, type, position, prompt, options, status)
 values
   ('<MCQ_ID>'::uuid, '<CARD_UUID>'::uuid, '<SECTION_UUID>'::uuid, 'mcq', 1,
@@ -67,6 +68,7 @@ from public.quiz_attempts where user_id = '<STUDENT_UUID>'::uuid; -- expect 1
 select count(*) as other_attempts_visible
 from public.quiz_attempts where user_id = '<OTHER_USER_UUID>'::uuid; -- expect 0
 select has_table_privilege(current_user, 'public.quiz_attempts', 'INSERT') as can_insert_attempts; -- expect false
+select has_table_privilege(current_user, 'public.quiz_answer_keys', 'INSERT') as can_insert_answer_keys; -- expect false
 
 reset role;
 

@@ -27,6 +27,8 @@ Deno.test("Phase 3 migration denies student writes and answer-key rows through R
   const checks = [
     'create policy "students read approved quiz questions"',
     'using (status = \'approved\')',
+    "card.status = 'approved'",
+    "section.status = 'approved'",
     'create policy "admins read quiz answer keys"',
     'create policy "users read own quiz attempts"',
     'using ((select auth.uid()) = user_id)',

@@ -169,8 +169,13 @@ const LessonCardsAdmin = () => {
 
   const sectionsFor = (cardId: string) =>
     cards.filter(card => card.parent_id === cardId && card.level === 'point').sort((a, b) => a.position - b.position);
-  const questionsFor = (cardId: string) =>
-    questions.filter(question => question.card_id === cardId).sort((a, b) => a.section_id.localeCompare(b.section_id) || a.type.localeCompare(b.type) || a.position - b.position);
+  const questionsFor = (cardId: string) => {
+    const sectionOrder = new Map(sectionsFor(cardId).map((section, index) => [section.id, index]));
+    return questions.filter(question => question.card_id === cardId).sort((a, b) =>
+      (sectionOrder.get(a.section_id) ?? 999) - (sectionOrder.get(b.section_id) ?? 999) ||
+      a.type.localeCompare(b.type) || a.position - b.position
+    );
+  };
 
   return (
     <Layout>
@@ -259,7 +264,7 @@ const LessonCardsAdmin = () => {
                             return (
                               <div key={question.id} className="rounded border bg-background p-3 text-sm">
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <strong className="flex-1">{question.type === 'mcq' ? 'Multiple choice' : 'Written'} · {question.status}</strong>
+                                  <strong className="flex-1">{sections.find(section => section.id === question.section_id)?.title ?? 'Section'} · {question.type === 'mcq' ? 'Multiple choice' : 'Written'} · {question.status}</strong>
                                   {question.status === 'draft' && <button disabled={!key} onClick={() => approveQuestion(question)} className="rounded bg-primary px-2 py-1 text-xs text-primary-foreground">Approve question</button>}
                                 </div>
                                 <p className="mt-2">{question.prompt}</p>

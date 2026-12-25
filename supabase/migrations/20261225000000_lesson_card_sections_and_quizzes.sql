@@ -63,7 +63,20 @@ alter table public.quiz_attempts enable row level security;
 
 drop policy if exists "Students read approved quiz questions" on public.quiz_questions;
 create policy "Students read approved quiz questions" on public.quiz_questions
-  for select to authenticated using (status = 'approved');
+  for select to authenticated using (
+    status = 'approved'
+    and exists (
+      select 1 from public.lesson_cards card
+      where card.id = quiz_questions.card_id and card.status = 'approved'
+    )
+    and exists (
+      select 1 from public.lesson_cards section
+      where section.id = quiz_questions.section_id
+        and section.parent_id = quiz_questions.card_id
+        and section.level = 'point'
+        and section.status = 'approved'
+    )
+  );
 drop policy if exists "Admins manage quiz questions" on public.quiz_questions;
 create policy "Admins manage quiz questions" on public.quiz_questions
   for all to authenticated using (public.is_admin((select auth.uid())))

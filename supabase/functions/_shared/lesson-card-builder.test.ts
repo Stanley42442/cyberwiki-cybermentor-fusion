@@ -31,15 +31,15 @@ Deno.test("overview requires all five stored overview fields", () => {
     real_world: "A real-world use",
   };
   assertEquals(normalizeOverview(overview).terms.length, 3);
-  assertThrows(() => normalizeOverview({ ...overview, terms: [] }), TypeError);
+  assertThrows(() => normalizeOverview({ ...overview, terms: [] }), "TypeError");
 });
 
 Deno.test("sections are bounded to one through three complete unique sections", () => {
   const section = (title: string) => ({ title, content: "x".repeat(1800), key_points: ["One", "Two"] });
   assertEquals(normalizeSections([section("A"), section("B")]).length, 2);
-  assertThrows(() => normalizeSections([]), TypeError);
-  assertThrows(() => normalizeSections([section("A"), section("A")]), TypeError);
-  assertThrows(() => normalizeSections([section("A"), { ...section("B"), content: "short" }]), TypeError);
+  assertThrows(() => normalizeSections([]), "TypeError");
+  assertThrows(() => normalizeSections([section("A"), section("A")]), "TypeError");
+  assertThrows(() => normalizeSections([section("A"), { ...section("B"), content: "short" }]), "TypeError");
 });
 
 Deno.test("quiz validation requires 2-3 MCQs and one standalone written question per section", () => {
@@ -50,8 +50,8 @@ Deno.test("quiz validation requires 2-3 MCQs and one standalone written question
     { section_title: section.title, type: "written", prompt: "Explain the mechanism in your own words.", marking_points: ["Point one", "Point two"] },
   ]);
   assertEquals(normalizeQuizQuestions(questions, sections).length, 6);
-  assertThrows(() => normalizeQuizQuestions(questions.slice(1), sections), TypeError);
-  assertThrows(() => normalizeQuizQuestions(questions.map((q) => q.type === "mcq" ? { ...q, correct_option: 9 } : q), sections), TypeError);
+  assertThrows(() => normalizeQuizQuestions(questions.slice(1), sections), "TypeError");
+  assertThrows(() => normalizeQuizQuestions(questions.map((q) => q.type === "mcq" ? { ...q, correct_option: 9 } : q), sections), "TypeError");
 });
 
 Deno.test("builder never overwrites an existing phase output", () => {
