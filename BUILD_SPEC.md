@@ -924,3 +924,15 @@ A student account cannot select or insert rows (RLS test). A forced insert failu
 
 ### Claude, 2026-12-25
 Phase 2 fix accepted (83 Vitest tests, build). `tutor-v2-next` v3 deployed from 3c9926e by the owner; all 9 files match the repo. Preview of `development` now calls `tutor-v2-next`. Task K (NIM model test on `tutor-v2-nim`) is paused while logging is tested. Phase 3 is not started; wait for the logged test run first.
+
+### Claude, 2026-12-25: logged test run (CSC 101, CYB 301)
+**Fixed by Claude** (86 Vitest tests, build):
+- No next-block button after block 3: vocabulary lines (`- **The Mill** —`) in block 2's callouts were read as the topic's block list and overrode the saved one. The saved list now wins (`resolveTopicBlocks`). Never derive navigation from model prose.
+- A correct answer sometimes came back with no next Logic Check, and the student had to retry. The evaluate prompt now says whether a check remains, and the client generates a missing question itself.
+- Typing after a finished block made the model teach the next block inline and dropped the button.
+
+**Open, to handle in Phases 3–5** (do not fix separately):
+- System prompts are large: teach 12K–19K chars, check and evaluate 16K–18K, and evaluate resends the whole history (about 19.6K).
+- Many Logic Checks are generated twice because `untaughtTerms` rejects the first question. Phase 5 removes Logic Checks for sectioned cards.
+- One callouts call timed out at 45 s (The First Programmer, part 2). Phase 4's stored overview replaces live callouts.
+- One planner call took 41 s (Simple Cryptosystems, no card).

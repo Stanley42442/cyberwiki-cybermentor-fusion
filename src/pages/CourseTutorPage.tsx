@@ -31,9 +31,9 @@ import { TUTOR_V2_URL, fetchCardContext, fetchTopicOutline, fetchLessonBlockCont
 import { canonicalizeTopicBlockList, orientationOverride, resolveLessonMaterial } from '@/lib/lessonCardContext';
 import { buildTutorV2RequestPayload } from '@/lib/tutorV2Payload';
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
-import { buildLessonInstruction, buildSupplementaryTeachingCardPrompt, selectLessonPrompt } from '@/lib/ai/prompts';
+import { buildFinishedBlockInstruction, buildLessonInstruction, buildSupplementaryTeachingCardPrompt, selectLessonPrompt } from '@/lib/ai/prompts';
 import { isActualTutorSafetyBlock } from '@/lib/ai/tutorSafety';
-import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, type LessonFlowState } from '@/lib/lessonFlow';
+import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, resolveTopicBlocks, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -2154,9 +2154,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
               nextBlockName: savedNavigation.nextBlockName ?? null,
             };
             const discoveredBlocks = extractTopicBlocks(messages.find(message => message.role === 'assistant' && !message.isInternal)?.content ?? '');
-            const topicBlocks = discoveredBlocks.length
-              ? discoveredBlocks
-              : (savedNavigation.topicBlocks?.length ? savedNavigation.topicBlocks : (lessonFlow?.topicBlocks ?? []));
+            const topicBlocks = resolveTopicBlocks(readyMatch, savedNavigation.topicBlocks, lessonFlow?.topicBlocks, discoveredBlocks);
             const currentBlockIndex = topicBlocks.findIndex(name => name.toLocaleLowerCase() === readyMatch.toLocaleLowerCase());
             flowForCall = {
               ...flowForCall,
@@ -2277,8 +2275,11 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       setStreamingCallout(lessonIntent === 'check');
       let callouts = '';
       let teachingSoFar = '';
-      const flowInstruction = flowForCall && lessonIntent ? buildLessonInstruction(flowForCall, lessonIntent, taughtMaterial) : '';
-      const requestKind = lessonIntent === 'question' ? 'ask' : lessonIntent ?? (askMode ? 'ask' : 'teach');
+      const blockFinished = AI_V2 && !lessonIntent && flowForCall?.phase === 'done';
+      const flowInstruction = flowForCall && lessonIntent
+        ? buildLessonInstruction(flowForCall, lessonIntent, taughtMaterial)
+        : blockFinished && flowForCall ? buildFinishedBlockInstruction(flowForCall) : '';
+      const requestKind = lessonIntent === 'question' || blockFinished ? 'ask' : lessonIntent ?? (askMode ? 'ask' : 'teach');
       // Once a block is selected, every teach/check/evaluate/ask call receives only
       // that subtopic card. Topic-wide context remains orientation/navigation only.
       const selectedCard = AI_V2 && flowForCall?.blockName?.trim()
@@ -2370,8 +2371,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                 {
                   kind: 'lesson_state' as const,
                   text: buildLessonInstruction(targetFlow, 'check', taughtMaterial) +
-                    '\nDo not use these untaught terms or phrases: ' + blockedTerms.join('; ') +
-                    '. Replace them with a question using only the taught material. Output only the question.',
+                    (blockedTerms.length ? '\nDo not use these untaught terms or phrases: ' + blockedTerms.join('; ') + '.' : '') +
+                    '\nAsk a question using only the taught material. Output only the question.',
                 },
                 { kind: 'course_material' as const, text: lessonMaterial },
                 { kind: 'memory' as const, text: [profileContext, memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n') },
@@ -2397,9 +2398,9 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         const nextFlow = resolveCheck(flowForCall, lessonVerdictKind(reply) === 'correct');
         const retryingSameCheck = nextFlow.phase === 'check' &&
           nextFlow.check === flowForCall.check && nextFlow.retryCount === 1;
-        if (!retryingSameCheck && nextFlow.phase === 'check' && candidate.question) {
-          const blocked = untaughtTerms(candidate.question, taughtMaterial);
-          if (blocked.length) {
+        if (!retryingSameCheck && nextFlow.phase === 'check') {
+          const blocked = candidate.question ? untaughtTerms(candidate.question, taughtMaterial) : [];
+          if (!candidate.question || blocked.length) {
             const replacement = await regenerateCheckQuestion(nextFlow, blocked);
             const replacementQuestion = lessonQuestionFromReply(replacement);
             if (!replacementQuestion) throw new Error('The tutor could not replace an untaught Logic Check term. Retry to continue.');
@@ -2492,15 +2493,13 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       setStreamingContent(null);
       setStreamingCallout(false);
       setMessages(final);
-      if (lessonIntent && flowForCall) {
-        if (lessonIntent === 'evaluate' && flowForCall.phase === 'done') {
-          const nextName = flowForCall.nextBlockName ?? null;
-          setAwaitingConfirmation(!!nextName);
-          setNextBlockName(nextName);
-        } else {
-          setAwaitingConfirmation(false);
-          setNextBlockName(null);
-        }
+      if (AI_V2 && mode === 'learn' && flowForCall?.phase === 'done') {
+        const nextName = flowForCall.nextBlockName ?? null;
+        setAwaitingConfirmation(!!nextName);
+        setNextBlockName(nextName);
+      } else if (lessonIntent && flowForCall) {
+        setAwaitingConfirmation(false);
+        setNextBlockName(null);
       } else {
         setAwaitingConfirmation(gate.awaitingConfirmation);
         setNextBlockName(gate.nextBlock);

@@ -270,6 +270,16 @@ export function dedupeActionMessages<T extends { actionId?: string }>(messages: 
   });
 }
 
+/**
+ * Picks the topic's block list when a subtopic starts. The saved list wins; text scraped from an
+ * assistant reply is only a fallback, because vocabulary callouts look like a block list.
+ */
+export function resolveTopicBlocks(blockName: string, ...candidates: Array<string[] | null | undefined>): string[] {
+  const target = blockName.trim().toLocaleLowerCase();
+  const lists = candidates.filter((list): list is string[] => !!list?.length);
+  return lists.find(list => list.some(name => name.trim().toLocaleLowerCase() === target)) ?? lists[0] ?? [];
+}
+
 export function createLessonFlow(parts: number, checks = LOGIC_CHECKS_PER_BLOCK, partTitles: string[] = [], blockName = '', partIdeas: string[][] = []): LessonFlowState {
   const safeParts = Math.max(1, Math.min(3, Math.floor(parts)));
   const safeChecks = Math.max(1, Math.floor(checks));

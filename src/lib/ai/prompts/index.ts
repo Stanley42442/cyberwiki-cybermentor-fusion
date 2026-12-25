@@ -11,6 +11,15 @@ export { buildTeachRules, buildSectionTeachInstruction } from './steps/teach';
 export { buildAskRules, buildSectionAskInstruction } from './steps/ask';
 export { buildGradeRules, buildSectionGradeInstruction } from './steps/grade';
 
+/** A message sent after the block is complete. The client, not the model, starts the next block. */
+export function buildFinishedBlockInstruction(flow: LessonFlowState): string {
+  return [
+    'AI V2 CLIENT-DRIVEN LESSON FLOW — the block "' + flow.blockName + '" is finished.',
+    'Answer only what concerns this block. Never teach another block and never ask a Logic Check.',
+    'If the student asks to move on, reply in one sentence telling them to press the "Ready for ..." button below.',
+  ].join('\n\n');
+}
+
 /** Select a stage-specific prompt while keeping the public call site stable. */
 export function buildLessonInstruction(
   flow: LessonFlowState,

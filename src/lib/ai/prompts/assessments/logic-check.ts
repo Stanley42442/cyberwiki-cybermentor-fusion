@@ -40,6 +40,9 @@ export function buildAnswerEvaluationPrompt(flow: LessonFlowState, taughtMateria
     flow.retryCount === 0
       ? 'This is the FIRST attempt. If incorrect or partial, give brief feedback and one targeted hint, then repeat the EXACT SAME Logic Check under a new "Logic Check:" line. Do not show the model answer and do not ask a new check.'
       : 'This is the SECOND attempt. If incorrect or partial, give brief feedback and show the complete model answer. Do not repeat this check again.',
+    flow.check < flow.checks
+      ? 'This is NOT the final check. The block is not finished: do not summarise it or say it is complete.'
+      : 'This is the final check.',
     flow.retryCount === 0
       ? 'If the answer is correct, and this is not the final check, append a blank line then "Logic Check:" and one new question testing a different idea. If this is the final check, finish with the verdict, feedback, and a short summary of this block only.'
       : 'After this second attempt, if another check remains, append a blank line then "Logic Check:" and one new question testing a different idea. If this was the final check, finish with the verdict, feedback, and a short summary of this block only.',

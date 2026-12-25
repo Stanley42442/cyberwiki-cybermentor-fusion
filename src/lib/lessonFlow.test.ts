@@ -22,8 +22,7 @@ import {
   stripLeadingVerdictBlock,
   stripUnderstandingPrompt,
   taughtMaterialForBlock,
-  untaughtTerms,
-} from './lessonFlow';
+  untaughtTerms, resolveTopicBlocks } from './lessonFlow';
 
 describe('lesson flow', () => {
   it('gives later teaching parts the actual earlier transcript and forbids restarting', () => {
@@ -401,5 +400,15 @@ describe('provider finish reason truncation', () => {
   it('uses the old conservative heuristic only when no finish reason arrived', () => {
     expect(isTruncatedByFinishReason(null, 'The explanation is still waiting for')).toBe(true);
     expect(isTruncatedByFinishReason(undefined, 'The explanation is complete.')).toBe(false);
+  });
+});
+
+describe('resolveTopicBlocks', () => {
+  const saved = ['Early Mechanical Calculation', 'The First Programmer', 'The Turing Machine Model'];
+  it('ignores vocabulary scraped from the previous block', () => {
+    expect(resolveTopicBlocks('The First Programmer', saved, undefined, ['The Mill', 'The Store'])).toEqual(saved);
+  });
+  it('falls back to the scraped list when nothing is saved', () => {
+    expect(resolveTopicBlocks('The First Programmer', [], undefined, saved)).toEqual(saved);
   });
 });

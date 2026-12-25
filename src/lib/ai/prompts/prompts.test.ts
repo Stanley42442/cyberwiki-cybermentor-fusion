@@ -55,6 +55,12 @@ describe('stage-specific lesson prompts', () => {
       .toContain('evaluate the student answer');
   });
 
+  it('tells the grader whether another check remains', () => {
+    const at = (check: number) => buildLessonInstruction({ ...flow, phase: 'check', check }, 'evaluate', 'x');
+    expect(at(2)).toContain('This is NOT the final check');
+    expect(at(3)).toContain('This is the final check.');
+  });
+
   it('generates supplementary cards from the final teaching content only', () => {
     const prompt = buildSupplementaryTeachingCardPrompt(
       'Early Mechanical Calculation',
