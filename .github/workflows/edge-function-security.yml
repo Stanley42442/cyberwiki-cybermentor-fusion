@@ -20,7 +20,11 @@ jobs:
       - name: Format authorization and tutor provider files
         run: deno fmt --check supabase/functions/_shared/contribution-access.ts supabase/functions/_shared/contribution-access.test.ts supabase/functions/tutor-v2/provider-order.ts supabase/functions/tutor-v2/provider-order.test.ts supabase/functions/tutor-v2/hedged-stream.ts supabase/functions/tutor-v2/hedged-stream.test.ts
       - name: Lint authorization and tutor provider files
-        run: deno lint supabase/functions/_shared/contribution-access.ts supabase/functions/_shared/contribution-access.test.ts supabase/functions/_shared/guard.ts supabase/functions/_shared/guard.test.ts supabase/functions/_shared/groq.ts supabase/functions/_shared/nim.ts supabase/functions/_shared/nim.test.ts supabase/functions/_shared/tutor-call-log.ts supabase/functions/_shared/tutor-call-log.test.ts supabase/functions/_shared/tutor-call-log-migration.test.ts supabase/functions/_shared/lesson-card-builder-migration.test.ts supabase/functions/tutor-v2/provider-order.ts supabase/functions/tutor-v2/provider-order.test.ts supabase/functions/tutor-v2/hedged-stream.ts supabase/functions/tutor-v2/hedged-stream.test.ts
+        run: deno lint supabase/functions/_shared/lesson-card-builder.ts supabase/functions/_shared/lesson-card-builder.test.ts supabase/functions/build-lesson-cards/index.ts supabase/functions/_shared/contribution-access.ts supabase/functions/_shared/contribution-access.test.ts supabase/functions/_shared/guard.ts supabase/functions/_shared/guard.test.ts supabase/functions/_shared/groq.ts supabase/functions/_shared/nim.ts supabase/functions/_shared/nim.test.ts supabase/functions/_shared/tutor-call-log.ts supabase/functions/_shared/tutor-call-log.test.ts supabase/functions/_shared/tutor-call-log-migration.test.ts supabase/functions/_shared/lesson-card-builder-migration.test.ts supabase/functions/tutor-v2/provider-order.ts supabase/functions/tutor-v2/provider-order.test.ts supabase/functions/tutor-v2/hedged-stream.ts supabase/functions/tutor-v2/hedged-stream.test.ts
+      - name: Test Phase 3 lesson-card builder validation
+        run: deno test supabase/functions/_shared/lesson-card-builder.test.ts
+      - name: Test Phase 3 migration safeguards
+        run: deno test --allow-read=supabase/migrations supabase/functions/_shared/lesson-card-builder-migration.test.ts
       - name: Test ownership and status rules
         run: deno test supabase/functions/_shared/contribution-access.test.ts
       - name: Test tutor call log redaction and failure isolation
@@ -38,4 +42,4 @@ jobs:
       - name: Test hedged Gemini race, cancellation and exactly-once refunds
         run: deno test supabase/functions/tutor-v2/hedged-stream.test.ts
       - name: Type-check Edge Functions
-        run: deno check supabase/functions/extract-concepts/index.ts supabase/functions/validate-contribution/index.ts supabase/functions/tutor-v2/index.ts
+        run: deno check supabase/functions/build-lesson-cards/index.ts supabase/functions/extract-concepts/index.ts supabase/functions/validate-contribution/index.ts supabase/functions/tutor-v2/index.ts

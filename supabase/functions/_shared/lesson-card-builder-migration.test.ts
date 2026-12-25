@@ -30,6 +30,7 @@ Deno.test("Phase 3 migration denies student writes and answer-key rows through R
     'create policy "admins read quiz answer keys"',
     'create policy "users read own quiz attempts"',
     'using ((select auth.uid()) = user_id)',
+    "revoke all on table public.quiz_questions from anon, authenticated",
     "revoke all on table public.quiz_answer_keys from anon, authenticated",
     "revoke all on table public.quiz_attempts from anon, authenticated",
     "grant select on table public.quiz_attempts to authenticated",

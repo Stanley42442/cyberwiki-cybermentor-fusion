@@ -759,6 +759,7 @@ export type Database = {
           id: string
           key_points: NonNullable<Json>
           level: string
+          overview: Json | null
           parent_id: string | null
           position: number
           source_refs: NonNullable<Json>
@@ -775,6 +776,7 @@ export type Database = {
           id?: string
           key_points?: NonNullable<Json>
           level?: string
+          overview?: Json | null
           parent_id?: string | null
           position?: number
           source_refs?: NonNullable<Json>
@@ -790,6 +792,7 @@ export type Database = {
           id?: string
           key_points?: NonNullable<Json>
           level?: string
+          overview?: Json | null
           parent_id?: string | null
           position?: number
           source_refs?: NonNullable<Json>
@@ -818,6 +821,139 @@ export type Database = {
             columns: ["topic_id"]
             isOneToOne: false
             referencedRelation: "course_topics"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      quiz_questions: {
+        Row: {
+          id: string
+          card_id: string
+          section_id: string
+          type: string
+          position: number
+          prompt: string
+          options: Json
+          status: string
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          card_id: string
+          section_id: string
+          type: string
+          position: number
+          prompt: string
+          options?: Json
+          status?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          card_id?: string
+          section_id?: string
+          type?: string
+          position?: number
+          prompt?: string
+          options?: Json
+          status?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "quiz_questions_card_id_fkey"
+            columns: ["card_id"]
+            isOneToOne: false
+            referencedRelation: "lesson_cards"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "quiz_questions_section_id_fkey"
+            columns: ["section_id"]
+            isOneToOne: false
+            referencedRelation: "lesson_cards"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      quiz_answer_keys: {
+        Row: {
+          question_id: string
+          correct_option: number | null
+          explanation: string
+          marking_points: Json
+          created_at: string
+        }
+        Insert: {
+          question_id: string
+          correct_option?: number | null
+          explanation?: string
+          marking_points?: Json
+          created_at?: string
+        }
+        Update: {
+          question_id?: string
+          correct_option?: number | null
+          explanation?: string
+          marking_points?: Json
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "quiz_answer_keys_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: true
+            referencedRelation: "quiz_questions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      quiz_attempts: {
+        Row: {
+          id: string
+          user_id: string
+          card_id: string
+          mcq_answers: Json
+          written_answers: Json
+          results: Json
+          status: string
+          created_at: string
+          updated_at: string
+          graded_at: string | null
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          card_id: string
+          mcq_answers?: Json
+          written_answers?: Json
+          results?: Json
+          status?: string
+          created_at?: string
+          updated_at?: string
+          graded_at?: string | null
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          card_id?: string
+          mcq_answers?: Json
+          written_answers?: Json
+          results?: Json
+          status?: string
+          created_at?: string
+          updated_at?: string
+          graded_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "quiz_attempts_card_id_fkey"
+            columns: ["card_id"]
+            isOneToOne: false
+            referencedRelation: "lesson_cards"
             referencedColumns: ["id"]
           },
         ]

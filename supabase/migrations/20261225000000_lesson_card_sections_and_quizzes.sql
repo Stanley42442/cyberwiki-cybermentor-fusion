@@ -90,7 +90,7 @@ create policy "Service role manages quiz attempts" on public.quiz_attempts
   for all to service_role using (true) with check (true);
 
 -- Explicit grants: RLS decides which rows; grants decide whether a role can reach the table.
-revoke all on table public.quiz_questions from anon;
+revoke all on table public.quiz_questions from anon, authenticated;
 grant select, insert, update, delete on table public.quiz_questions to authenticated;
 grant all on table public.quiz_questions to service_role;
 

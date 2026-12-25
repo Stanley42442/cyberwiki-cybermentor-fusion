@@ -72,7 +72,7 @@ const LessonCardsAdmin = () => {
       toast.error('Could not load lesson cards: ' + cardResult.error.message);
       return;
     }
-    const loadedCards = (cardResult.data ?? []) as Card[];
+    const loadedCards = (cardResult.data ?? []) as unknown as Card[];
     setTopics((topicResult.data ?? []) as Topic[]);
     setCards(loadedCards);
 
@@ -91,7 +91,7 @@ const LessonCardsAdmin = () => {
       setAnswerKeys({});
       return;
     }
-    const loadedQuestions = (questionResult.data ?? []) as QuizQuestion[];
+    const loadedQuestions = (questionResult.data ?? []) as unknown as QuizQuestion[];
     setQuestions(loadedQuestions);
     const questionIds = loadedQuestions.map(question => question.id);
     if (!questionIds.length) {
@@ -106,7 +106,7 @@ const LessonCardsAdmin = () => {
       setAnswerKeys({});
       return;
     }
-    setAnswerKeys(Object.fromEntries((keyResult.data ?? []).map(key => [key.question_id, key as AnswerKey])));
+    setAnswerKeys(Object.fromEntries((keyResult.data ?? []).map(key => [key.question_id, key as unknown as AnswerKey])));
   }, [courseId]);
 
   useEffect(() => { void load(); }, [load]);

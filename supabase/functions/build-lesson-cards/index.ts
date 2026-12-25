@@ -5,7 +5,7 @@
 // Admin-only. Actions: cards { courseId, topicId }, sections { cardId }, quiz { cardId }.
 //   - Writes draft lesson_cards, sections, overviews, quizzes and concept-map data.
 //   - Cards are saved as status='draft'; nothing reaches students until approved.
-//   - Never touches study_notes, course_topics or any live table.
+//   - Reads study_notes/course_topics; writes only newly generated draft card and quiz data.
 //
 // Cards, one-card sections/overview, and one-card quizzes are separate requests. Gemma 4 31B
 // is preferred for sections and quiz generation; each request has its own time budget.

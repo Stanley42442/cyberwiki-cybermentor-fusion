@@ -40,7 +40,7 @@ export function normalizeOverview(value: unknown): OverviewDraft {
   const terms = rawTerms.map((entry) => {
     const term = entry && typeof entry === "object" ? entry as Record<string, unknown> : {};
     return { term: clean(term.term, 120), definition: clean(term.definition, 500) };
-  }).filter((term) => term.term && term.definition).slice(0, 10);
+  }).filter((term) => term.term && term.definition).slice(0, 8);
   const common_mistake = clean(row.common_mistake, 1200);
   const simple_terms = clean(row.simple_terms, 1200);
   const real_world = clean(row.real_world, 1200);
