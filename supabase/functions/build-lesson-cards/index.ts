@@ -174,15 +174,28 @@ async function generateGemmaFirst(system: string, user: string, deadline: number
 }
 
 Deno.serve(async (req) => {
+  const started = Date.now();
+  const requestId = crypto.randomUUID();
+  let actionName = 'unknown';
+  const logEvent = (event: string, fields: Record<string, unknown> = {}) => {
+    console.info(JSON.stringify({
+      scope: 'build-lesson-cards',
+      request_id: requestId,
+      event,
+      action: actionName,
+      elapsed_ms: Date.now() - started,
+      ...fields,
+    }));
+  };
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
 
   try {
     const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-    const started = Date.now();
     const deadline = started + 105_000;
     const cronSecret = Deno.env.get('CRON_SECRET');
     const isCron = !!cronSecret && req.headers.get('x-cron-secret') === cronSecret;
+    logEvent('request.started', { cron: isCron, method: req.method });
     let input: Record<string, unknown> = {};
     let action: 'cards' | 'sections' | 'quiz' = 'cards';
     let courseId = '';
@@ -190,6 +203,7 @@ Deno.serve(async (req) => {
 
     if (isCron) {
       action = 'cards';
+      actionName = action;
       const [{ data: all, error: topicsError }, { data: notes, error: notesError }, { data: done, error: cardsError }] = await Promise.all([
         sb.from('course_topics').select('id, course_id'),
         sb.from('study_notes').select('course_id'),
@@ -207,9 +221,15 @@ Deno.serve(async (req) => {
       const auth = req.headers.get('Authorization');
       if (!auth?.startsWith('Bearer ')) return json({ error: 'Unauthorised' }, 401);
       const { data: { user }, error: authErr } = await sb.auth.getUser(auth.replace('Bearer ', ''));
-      if (authErr || !user) return json({ error: 'Unauthorised' }, 401);
+      if (authErr || !user) {
+        logEvent('auth.rejected', { reason: 'invalid_bearer' });
+        return json({ error: 'Unauthorised' }, 401);
+      }
       const { data: caller, error: callerError } = await sb.from('profiles').select('tier').eq('id', user.id).maybeSingle();
-      if (callerError || caller?.tier !== 'admin') return json({ error: 'Forbidden' }, 403);
+      if (callerError || caller?.tier !== 'admin') {
+        logEvent('auth.rejected', { reason: 'not_admin' });
+        return json({ error: 'Forbidden' }, 403);
+      }
 
       const body = await req.json().catch(() => null);
       if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'JSON object required' }, 400);
@@ -232,7 +252,9 @@ Deno.serve(async (req) => {
       } else if (typeof input.cardId !== 'string' || !input.cardId.trim()) {
         return json({ error: 'cardId must be a non-empty string' }, 400);
       }
+      actionName = action;
     }
+    logEvent('builder.started');
 
     if (action === 'sections') {
       const cardId = String(input.cardId).trim();
@@ -246,6 +268,7 @@ Deno.serve(async (req) => {
         .select('id').eq('parent_id', cardId).eq('level', 'point');
       if (sectionReadError) throw new Error('Could not inspect existing sections: ' + sectionReadError.message);
       if (shouldSkipExisting(existingSections)) {
+        logEvent('builder.skipped_existing', { stage: 'sections', existing: existingSections?.length ?? 0 });
         return json({ success: true, skipped: true, reason: 'sections already exist', sections: existingSections?.length ?? 0 });
       }
 
@@ -297,6 +320,7 @@ Deno.serve(async (req) => {
         await sb.from('lesson_cards').delete().in('id', insertedSections.map((section: { id: string }) => section.id));
         throw new Error('Could not update the parent card: ' + updateError.message);
       }
+      logEvent('builder.completed', { stage: 'sections', model, sections: insertedSections.length, overview: true });
       return json({ success: true, action, model, card: card.title, sections: insertedSections.length, overview: true });
     }
 
@@ -316,6 +340,7 @@ Deno.serve(async (req) => {
         .select('id').eq('card_id', cardId);
       if (questionReadError) throw new Error('Could not inspect existing quiz questions: ' + questionReadError.message);
       if (shouldSkipExisting(existingQuestions)) {
+        logEvent('builder.skipped_existing', { stage: 'quiz', existing: existingQuestions?.length ?? 0 });
         return json({ success: true, skipped: true, reason: 'quiz questions already exist', questions: existingQuestions?.length ?? 0 });
       }
 
@@ -372,6 +397,7 @@ Deno.serve(async (req) => {
         await sb.from('quiz_questions').delete().in('id', insertedQuestions.map((question: { id: string }) => question.id));
         throw new Error('Could not save quiz answer keys: ' + keyError.message);
       }
+      logEvent('builder.completed', { stage: 'quiz', model, questions: insertedQuestions.length, status: 'draft' });
       return json({ success: true, action, model, card: card.title, questions: insertedQuestions.length, status: 'draft' });
     }
 
@@ -391,6 +417,7 @@ Deno.serve(async (req) => {
       .select('id, status').eq('topic_id', topicId);
     if (existingCardsError) throw new Error('Could not inspect existing cards: ' + existingCardsError.message);
     if (shouldSkipExisting(existingCards)) {
+      logEvent('builder.skipped_existing', { stage: 'cards', existing: existingCards?.length ?? 0 });
       return json({ success: true, skipped: true, reason: 'cards already exist; regeneration is disabled', existing: existingCards?.length ?? 0 });
     }
 
@@ -467,9 +494,11 @@ Deno.serve(async (req) => {
       if (edgeError) throw new Error('Upsert concept edges failed: ' + edgeError.message);
     }
 
+    logEvent('builder.completed', { stage: 'cards', model, cards: inserted.length, concepts: nodes?.length ?? 0, edges: edgeRows.length });
     return json({ success: true, action, model, topic: topic.name, cards: inserted.length, concepts: nodes?.length ?? 0, edges: edgeRows.length });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
+    logEvent('request.failed', { error: redactSecrets(message) });
     console.error('[build-lesson-cards] fatal:', redactSecrets(message));
     return json({ error: 'Lesson-card builder failed. Check the function logs for the request details.' }, 500);
   }
