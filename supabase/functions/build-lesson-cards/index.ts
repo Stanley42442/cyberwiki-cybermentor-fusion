@@ -306,7 +306,6 @@ Deno.serve(async (req) => {
         .select('id, title, level, status').eq('id', cardId).maybeSingle();
       if (cardError) throw new Error('Could not load the selected lesson card: ' + cardError.message);
       if (!card || card.level !== 'subtopic') return json({ error: 'A subtopic lesson card is required' }, 404);
-      if (card.status !== 'draft') return json({ error: 'Approved cards are immutable in the builder' }, 409);
 
       const { data: sections, error: sectionError } = await sb.from('lesson_cards')
         .select('id, title, content, key_points').eq('parent_id', cardId).eq('level', 'point').order('position');
