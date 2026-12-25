@@ -814,12 +814,42 @@ New edge function `grade-quiz` (JWT required, checks the user's own attempt):
 - Reload during quiz keeps locked answers and written drafts.
 
 ### Needs deploy (Claude)
-Phase 1 server change to `tutor-v2-next`; Phase 3 migration and builder; `grade-quiz`. Rebuilding the 2 existing topics replaces approved cards: Claude backs them up and gets the owner's OK first.
+- **Phase 1:** `tutor-v2-next` v3 was already deployed by the owner, per Claude's 2026-12-25 note.
+- **Phase 3:** apply `20261225000000_lesson_card_sections_and_quizzes.sql` first, then deploy the updated `build-lesson-cards` Edge Function. The function depends on the new `overview` column and quiz tables. ChatGPT did not apply the migration or deploy the function.
+- **Phase 5:** `grade-quiz` remains a Phase 5 deliverable; it was not started here.
+- Rebuilding the 2 existing topics replaces approved cards: Claude backs them up and gets the owner's OK first.
 
 ### Questions
+No blocking questions. `correct_option` is stored as a zero-based index into the four-item `options` array (0–3). The admin page reads answer keys through an authenticated admin session; the table's SELECT policy is admin-only, so student queries return no rows. If the requirement is to deny the authenticated role even a table-level SELECT grant, that would require a separate admin-only read function instead.
 
 ### Report back
 
+#### Phase 3 — completed (ChatGPT, 2026-12-25)
+
+**What changed**
+- Added the additive migration `20261225000000_lesson_card_sections_and_quizzes.sql`, its rollback file, and the database change record. It adds nullable `lesson_cards.overview` and creates `quiz_questions`, `quiz_answer_keys`, and `quiz_attempts`; it does not rewrite existing card rows.
+- Added explicit RLS and grants:
+  - Students can read only approved quiz questions whose parent card and section are also approved.
+  - Answer keys are readable only by admins through the admin-only RLS policy; ordinary students receive no rows. The service role can manage them.
+  - Students can read only their own attempts. Authenticated clients have no attempt-write privileges; writes are reserved for the service role.
+- Split `build-lesson-cards` into three independent admin actions: `cards` for a topic, `sections` plus stored overview for one subtopic card, and `quiz` for one card. Sections and quiz generation try Gemma 4 31B first, then fall back to Gemini Flash Lite. Each section is validated at 1,800+ characters (prompt target 2,000–3,500), with 1–3 sections per card.
+- Quiz validation requires 2–3 MCQs and one written question per section, four distinct MCQ options, a correct-option index and explanation, and written marking points. The written-question prompt explicitly cannot depend on or reveal an MCQ answer. Questions and answer keys are stored separately.
+- All generated cards, sections and questions remain drafts. Existing topic cards, sections and quizzes are skipped rather than replaced; `regenerate: true` is rejected. Quiz drafts can be built after a card is approved, but remain invisible to students until the question itself is approved.
+- Updated `LessonCardsAdmin.tsx` to build each stage separately, review stored overview and sections, inspect correct answers/explanations and written marking points, and approve quiz questions individually. Updated Supabase TypeScript table definitions.
+- Added structured builder logs with request IDs, action/stage, elapsed time, model, counts, skips and redacted failures. Logs do not include prompts, lesson content or API keys.
+- Added builder-validation and migration-safeguard tests and wired them into the Edge Function workflow.
+
+**Test results on implementation code head `ba62765f533b0d93fdac4a6fee32119480db18d8`**
+- Edge Function security workflow [51852279860](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/51852279860): passed — 64 Deno tests across 11 test files, Deno lint on 18 files, formatting check on 6 files, and `deno check` including the updated builder.
+- Client workflow [51852288565](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/51852288565): passed — 86 Vitest tests across 10 files, AI V2 type-regression guard, and builds with AI V2 both enabled and disabled.
+- AI V2 safety workflow [51852279828](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/51852279828): passed.
+- The full application TypeScript diagnostic capture still reports 28 existing errors in unrelated files; there are no diagnostics in the Phase 3 admin page or updated Supabase type definitions. The workflow's AI V2 regression guard passed.
+- The migration's static safety tests passed. The live RLS acceptance SQL is included in the database change record but was not run, because the migration has deliberately not been applied.
+
+**Deployment and scope**
+- Claude must apply the migration, run its transaction-based RLS acceptance SQL with real test IDs, then deploy the updated `build-lesson-cards` function. The function must not be deployed before the migration.
+- The normal Vercel development preview was triggered by the push; its status check was still pending when this report was written. No manual Vercel or production deployment was performed.
+- No migration was applied, no Edge Function was deployed, no card-generation action was run, and no existing cards were rebuilt. Phase 4 and Phase 5 were not started. All commits are on `development`; `main` was not changed. Commit `4921c66` remains an ancestor of this work.
 
 #### Phase 1 — completed (ChatGPT, 2026-12-23)
 
