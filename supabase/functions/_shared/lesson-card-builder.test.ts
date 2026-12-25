@@ -58,3 +58,11 @@ Deno.test("builder never overwrites an existing phase output", () => {
   assertEquals(shouldSkipExisting([]), false);
   assertEquals(shouldSkipExisting([{ id: "existing" }]), true);
 });
+
+Deno.test("quiz section titles match despite spacing differences", () => {
+  const item = (type: string) => ({
+    section_title: "Section   One", type, prompt: "Which statement is accurate?", options: type === "mcq" ? ["A", "B", "C", "D"] : [],
+    correct_option: type === "mcq" ? 1 : null, explanation: "Supported.", marking_points: ["Point one", "Point two"],
+  });
+  assertEquals(normalizeQuizQuestions([item("mcq"), item("mcq"), item("written")], [{ id: "s1", title: "Section One" }]).length, 3);
+});

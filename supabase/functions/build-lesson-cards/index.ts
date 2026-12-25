@@ -30,7 +30,7 @@ function geminiKeys(): string[] {
   return (Deno.env.get('GEMINI_API_KEYS') ?? '').split(',').map(k => k.trim()).filter(Boolean);
 }
 
-async function callGoogle(modelId: string, system: string, user: string, maxTokens: number, deadline: number): Promise<string> {
+async function callGoogle(modelId: string, system: string, user: string, maxTokens: number, deadline: number, attemptMs = 45_000): Promise<string> {
   const keys = geminiKeys();
   if (!keys.length) throw new Error('No Gemini API keys configured');
   const isFlash = modelId.includes('flash');
@@ -56,7 +56,7 @@ async function callGoogle(modelId: string, system: string, user: string, maxToke
             ...(isFlash ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
           },
         }),
-        signal: AbortSignal.timeout(Math.min(45_000, left)),
+        signal: AbortSignal.timeout(Math.min(attemptMs, left)),
       },
     );
     } catch (e) { lastErr = `${modelId} ${(e as Error).message}`; failures++; continue; }
@@ -162,9 +162,10 @@ type Edge = { from?: string; to?: string; relation?: string };
 
 async function generateGemmaFirst(system: string, user: string, deadline: number): Promise<{ text: string; model: string }> {
   const errs: string[] = [];
-  for (const model of ['gemma-4-31b-it', 'gemini-3.1-flash-lite']) {
+  // Gemma gets one long window that ends 35 s early, so the fallback can still finish.
+  for (const [model, limit] of [['gemma-4-31b-it', deadline - 35_000], ['gemini-3.1-flash-lite', deadline]] as const) {
     try {
-      return { text: await callGoogle(model, system, user, 8192, deadline), model };
+      return { text: await callGoogle(model, system, user, 8192, limit, 70_000), model };
     } catch (e) {
       errs.push((e as Error).message);
       console.warn('[build-lesson-cards] ' + model + ' failed: ' + redactSecrets((e as Error).message));
@@ -272,14 +273,31 @@ Deno.serve(async (req) => {
         return json({ success: true, skipped: true, reason: 'sections already exist', sections: existingSections?.length ?? 0 });
       }
 
+      const [{ data: topics, error: topicError }, { data: note, error: noteError }, { data: siblings, error: siblingError }] = await Promise.all([
+        sb.from('course_topics').select('id, name, source_section').eq('course_id', card.course_id).order('topic_order', { ascending: true }),
+        sb.from('study_notes').select('content').eq('course_id', card.course_id).maybeSingle(),
+        sb.from('lesson_cards').select('title').eq('topic_id', card.topic_id).eq('level', 'subtopic').neq('id', card.id),
+      ]);
+      if (topicError || noteError || siblingError) throw new Error('Could not load the source material for this card');
+      const at = (topics ?? []).findIndex((t: { id: string }) => t.id === card.topic_id);
+      const topic = at === -1 ? null : topics![at];
+      const next = at === -1 ? null : topics![at + 1] ?? null;
+      const material = topic && note?.content
+        ? sliceSection(note.content as string, topic.source_section, topic.name, next?.source_section ?? next?.name ?? null)
+        : null;
+
       const system = 'You are a careful curriculum designer. Return only one valid JSON object, without markdown fences or commentary.';
       const user = 'Prepare the sectioned teaching version of this one subtopic card. Return exactly this shape: ' +
         '{"sections":[{"title":"...","content":"...","key_points":["...","..."]}],"overview":{"key_points":["...","...","..."],"terms":[{"term":"...","definition":"..."}],"common_mistake":"...","simple_terms":"...","real_world":"..."}}. ' +
         'Create 1 to 3 non-overlapping sections in teaching order. Each section is a complete standalone lesson of about 2,000 to 3,500 characters, with a precise explanation and any worked example supported by the source. Include 2 to 6 section key points. ' +
         'The overview key_points must contain 3 to 6 concise takeaways; terms must contain 3 to 8 term/definition pairs; common_mistake, simple_terms and real_world must each be useful, specific prose. ' +
-        'Use only facts, names, numbers and examples in the source card. Do not invent facts. Do not write quiz questions here. ' +
+        'Use only facts, names, numbers and examples found in the source card or the study material. The card sets the scope: ' +
+        'take extra depth from the study material only where it belongs to this card. Do not cover the sibling cards. ' +
+        'Do not invent facts. Do not write quiz questions here. ' +
+        '\n\nSIBLING CARDS (out of scope): ' + (siblings ?? []).map((s: { title: string }) => s.title).join('; ') +
         '\n\nCARD TITLE: ' + card.title + '\nCARD KEY POINTS: ' + JSON.stringify(card.key_points ?? []) +
-        '\n\nSOURCE CARD CONTENT:\n' + String(card.content ?? '').slice(0, 14000);
+        '\n\nSOURCE CARD CONTENT:\n' + String(card.content ?? '').slice(0, 14000) +
+        (material ? '\n\nSTUDY MATERIAL FOR THE TOPIC:\n' + material : '');
       const { text: raw, model } = await generateGemmaFirst(system, user, deadline);
       const parsed = parseObject(raw);
       if (!parsed) return json({ error: 'Model returned invalid section/overview JSON', model }, 502);

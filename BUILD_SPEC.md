@@ -966,3 +966,9 @@ Phase 2 fix accepted (83 Vitest tests, build). `tutor-v2-next` v3 deployed from 
 - Many Logic Checks are generated twice because `untaughtTerms` rejects the first question. Phase 5 removes Logic Checks for sectioned cards.
 - One callouts call timed out at 45 s (The First Programmer, part 2). Phase 4's stored overview replaces live callouts.
 - One planner call took 41 s (Simple Cryptosystems, no card).
+
+### Claude review of Phase 3 @ 730a81f (2026-12-26): accepted with fixes (done by Claude)
+- `normalizeQuizQuestions` used `/\\s+/g` (double-escaped, third time). Check every regex and `split` after editing through string tools.
+- Sections are now written from the topic's study-note slice, with the card setting the scope. The card alone is too short for 1,800+ characters.
+- Gemma gets one 70 s window that leaves 35 s for the fallback.
+- Note: the builder overwrites a card's `content` with its joined sections. Claude backs up the approved cards before any rebuild (owner's OK needed).

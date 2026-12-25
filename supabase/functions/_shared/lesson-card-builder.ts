@@ -85,7 +85,7 @@ export interface QuizDraft {
   marking_points: string[];
 }
 
-const norm = (value: string) => value.trim().toLocaleLowerCase().replace(/\\s+/g, " ");
+const norm = (value: string) => value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
 
 export function normalizeQuizQuestions(value: unknown, sections: QuizSection[]): QuizDraft[] {
   if (!Array.isArray(value) || !sections.length) throw new TypeError("questions and sections are required");
