@@ -920,3 +920,7 @@ A student account cannot select or insert rows (RLS test). A forced insert failu
 - Test: with no approved sections, the learn-mode system prompt equals the pre-Phase-2 one.
 
 **Main branch:** the two stray commits are reverted; `main`'s tree equals `3634ebf`. Production rebuilt from that same tree. Never commit to `main`.
+
+
+### Claude, 2026-12-25
+Phase 2 fix accepted (83 Vitest tests, build). `tutor-v2-next` v3 deployed from 3c9926e by the owner; all 9 files match the repo. Preview of `development` now calls `tutor-v2-next`. Task K (NIM model test on `tutor-v2-nim`) is paused while logging is tested. Phase 3 is not started; wait for the logged test run first.
