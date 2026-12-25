@@ -1,10 +1,25 @@
-import { assertEquals, assertThrows } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { normalizeOverview, normalizeQuizQuestions, normalizeSections, parseBuilderAction, shouldSkipExisting } from "./lesson-card-builder.ts";
+
+function assertEquals(actual: unknown, expected: unknown): void {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error("Expected " + JSON.stringify(expected) + ", received " + JSON.stringify(actual));
+  }
+}
+
+function assertThrows(fn: () => unknown, expectedName = "TypeError"): void {
+  try {
+    fn();
+  } catch (error) {
+    if (error instanceof Error && error.name === expectedName) return;
+    throw new Error("Expected " + expectedName + ", received " + String(error));
+  }
+  throw new Error("Expected " + expectedName + " to be thrown");
+}
 
 Deno.test("builder action defaults to cards and rejects unknown actions", () => {
   assertEquals(parseBuilderAction(undefined), "cards");
   assertEquals(parseBuilderAction("sections"), "sections");
-  assertThrows(() => parseBuilderAction("rebuild"), TypeError);
+  assertThrows(() => parseBuilderAction("rebuild"));
 });
 
 Deno.test("overview requires all five stored overview fields", () => {

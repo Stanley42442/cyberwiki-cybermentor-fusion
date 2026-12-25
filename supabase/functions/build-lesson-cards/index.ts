@@ -1,3 +1,4 @@
+// deno-lint-ignore-file no-import-prefix
 // supabase/functions/build-lesson-cards/index.ts
 // v2 fast-AI: turns ONE topic of an existing study note into draft lesson cards
 // (one card per atomic teaching block) plus bubble-map concept nodes and edges.
