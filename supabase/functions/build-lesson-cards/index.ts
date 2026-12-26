@@ -15,7 +15,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { redactSecrets } from '../_shared/guard.ts';
-import { buildJoinedContent, canDiscardCard, factCheckerModel, mergeFindingStatuses, normalizeFactCheck, normalizeOverview, normalizeQuizQuestions, normalizeSections, parseBuilderAction, removeExactQuote, removeQuoteFromOverview, reviewIsCurrent, shouldSkipExisting, sourceContentToRestore, type FactFinding } from '../_shared/lesson-card-builder.ts';
+import { buildJoinedContent, canDiscardCard, factCheckerModel, mergeFindingStatuses, canResolveFinding, normalizeFactCheck, normalizeOverview, normalizeQuizQuestions, normalizeSections, parseBuilderAction, removeExactQuote, removeQuoteFromOverview, reviewIsCurrent, shouldSkipExisting, sourceContentToRestore, type FactFinding } from '../_shared/lesson-card-builder.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -452,11 +452,8 @@ Deno.serve(async (req) => {
       const findings = review.findings as FactFinding[];
       const index = findings.findIndex((finding) => finding.id === input.findingId);
       if (index < 0) return json({ error: 'Fact-check finding not found' }, 404);
-      if (input.operation === 'keep' && findings[index].status !== 'open') {
-        return json({ error: 'Only open findings can be kept' }, 409);
-      }
-      if (input.operation === 'delete' && findings[index].status !== 'open' && findings[index].status !== 'kept') {
-        return json({ error: 'Only open or kept findings can be deleted' }, 409);
+      if (!canResolveFinding(findings[index].status, input.operation as 'keep' | 'delete')) {
+        return json({ error: input.operation === 'keep' ? 'Only open findings can be kept' : 'Only open or kept findings can be deleted' }, 409);
       }
       if (input.operation === 'keep') {
         findings[index] = { ...findings[index], status: 'kept' };

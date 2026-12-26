@@ -1,6 +1,7 @@
 import {
   buildJoinedContent,
   canDiscardCard,
+  canResolveFinding,
   factCheckerModel,
   findingRecommendation,
   hasOpenFindings,

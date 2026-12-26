@@ -149,6 +149,10 @@ export type FindingStatus = "open" | "kept" | "deleted";
 export type FindingAccuracy = "correct" | "doubtful" | "wrong";
 export type FindingValue = "important" | "helpful" | "minor";
 export type FindingRecommendation = "Keep" | "Remove" | "Your call" | "Not rated";
+export function canResolveFinding(status: FindingStatus, operation: "keep" | "delete"): boolean {
+  return operation === "keep" ? status === "open" : status === "open" || status === "kept";
+}
+
 
 export interface FactFinding {
   id: string;
@@ -192,7 +196,7 @@ function optionalRating<T extends string>(value: unknown, allowed: readonly T[])
 function normalizeAdvice(value: unknown): string | null {
   const text = clean(value, 200);
   if (!text) return null;
-  const end = text.search(/[.!?](?:\\s|$)/);
+  const end = text.search(/[.!?](?:\s|$)/);
   return (end >= 0 ? text.slice(0, end + 1) : text).trim() || null;
 }
 
