@@ -867,8 +867,20 @@ No blocking questions. `correct_option` is stored as a zero-based index into the
 - Updated LessonCardsAdmin.tsx: Check facts appears after section generation; findings are highlighted in place, with contradictions and added facts first. Each open finding has Keep and Delete sentence actions. Deleting updates the relevant section or overview and the card's joined content, removes that card's draft quiz, invalidates the checked timestamp and requires a re-check.
 - Approval and quiz generation are now enforced server-side: every subtopic must have a successful check for its current content hash and no open findings. Discard sections is restricted to draft cards/sections, restores saved source content (or the existing card content for pre-Phase-3b drafts), and removes sections, overview, quiz and review. Lesson-card and review writes stay behind the builder function; no direct browser writes were added.
 - Preserved Claude's 2026-12-26 builder/admin fixes, including the corrected study-note slicing and validation behavior. The Phase 3 Gemma-first writer and Gemini fallback remain intact.
+- Follow-up hardening keeps resolved finding history across re-checks, leaves unresolved findings open, and reopens a previously deleted claim if it appears again. Fact-check prompt separators use actual newlines so the source, sections and overview remain clearly separated.
 
-**Test results on code head 08eb8a26b7cb68f51d2f99615d2e10f69c487037**
+**Follow-up fixes and verification on code head 0ea80faf8a0e63e0a98323e7a1b8f3caef933463**
+
+- Preserved finding history across repeated checks: findings still present retain their prior decision, unresolved findings remain open, and a claim that reappears after being deleted is reopened for review.
+- Corrected the fact-check prompt/context separators to use actual newlines (not literal backslash-n text). The checked sections and overview are now passed to the checker as distinct readable blocks.
+- Edge Function security workflow 51991387316: passed — 74 Deno tests across 10 test files, including 14 builder/fact-check tests and 4 migration-safeguard tests; lint on 18 files, formatting on 6 files, and Edge Function type-check passed.
+- Client workflow 51991387323: passed — 86 Vitest tests across 10 files, client-owned check-progression guard, AI V2 type-regression guard, and builds with AI V2 enabled and disabled passed.
+- AI V2 safety workflow 51991387271: passed.
+- The full application TypeScript diagnostic capture continues to report existing errors in unrelated files (including `src/pages/Index.tsx`); the AI V2 regression guard passed. No new Phase 3b admin-page type error was reported.
+- Static migration/RLS safeguards passed. The live transaction-based RLS acceptance SQL remains pending because Claude has not applied the migration.
+
+**Earlier Phase 3b verification on code head 08eb8a26b7cb68f51d2f99615d2e10f69c487037**
+
 - Edge Function security workflow 51990729081: passed — 75 Deno tests across 11 test files (including 14 builder/fact-check tests and 4 migration-safeguard tests), lint on 18 files, formatting check on 6 files, and Edge Function type-check.
 - Client workflow 51990729226: passed — 86 Vitest tests across 10 files, AI V2 type-regression guard, and builds with AI V2 enabled and disabled.
 - AI V2 safety workflow 51990729059: passed.
