@@ -112,6 +112,10 @@ Deno.test("finding decisions survive a re-check and new findings remain open", (
   ], []);
   assertEquals(stillOpen[0].status, "open");
   assertEquals(hasOpenFindings(stillOpen), true);
+  const reappeared = mergeFindingStatuses(previous, [
+    { id: "again-1", section_id: "s1", quote: "A false date.", kind: "added_fact", reason: "The claim reappeared.", status: "open" },
+  ]);
+  assertEquals(reappeared.find(finding => finding.quote === "A false date.")?.status, "open");
 });
 
 Deno.test("fact checker selects the other model from the section writer", () => {

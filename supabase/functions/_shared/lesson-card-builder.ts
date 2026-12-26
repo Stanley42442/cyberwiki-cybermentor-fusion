@@ -198,7 +198,9 @@ export function mergeFindingStatuses(previous: FactFinding[], fresh: FactFinding
   ));
   const merged = fresh.map((finding) => {
     const old = previousByKey.get(finding.section_id + "\u0000" + finding.kind + "\u0000" + finding.quote);
-    return old ? { ...finding, id: old.id, status: old.status } : finding;
+    return old
+      ? { ...finding, id: old.id, status: old.status === "deleted" ? "open" : old.status }
+      : finding;
   });
   for (const old of previous) {
     const key = old.section_id + "\u0000" + old.kind + "\u0000" + old.quote;
