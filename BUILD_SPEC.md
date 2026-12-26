@@ -848,7 +848,7 @@ New edge function `grade-quiz` (JWT required, checks the user's own attempt):
 
 ### Needs deploy (Claude)
 - **Phase 1:** `tutor-v2-next` v3 was already deployed by the owner, per Claude's 2026-12-25 note.
-- **Phase 3:** apply `20261225000000_lesson_card_sections_and_quizzes.sql` first, then deploy the updated `build-lesson-cards` Edge Function. The function depends on the new `overview` column and quiz tables. ChatGPT did not apply the migration or deploy the function.
+- **Phase 3 / 3b:** verify that `20261225000000_lesson_card_sections_and_quizzes.sql` is already applied (Claude's first builder run suggests the Phase 3 schema may already be live). If it is not, apply it first. Then apply the additive `20261226000000_lesson_card_reviews.sql` migration and run its transaction-based RLS acceptance SQL with real test IDs. Only after both schemas are present, deploy the updated `build-lesson-cards` Edge Function. ChatGPT did not apply either migration or deploy the function.
 - **Phase 5:** `grade-quiz` remains a Phase 5 deliverable; it was not started here.
 - Rebuilding the 2 existing topics replaces approved cards: Claude backs them up and gets the owner's OK first.
 
@@ -856,6 +856,33 @@ New edge function `grade-quiz` (JWT required, checks the user's own attempt):
 No blocking questions. `correct_option` is stored as a zero-based index into the four-item `options` array (0–3). The admin page reads answer keys through an authenticated admin session; the table's SELECT policy is admin-only, so student queries return no rows. If the requirement is to deny the authenticated role even a table-level SELECT grant, that would require a separate admin-only read function instead.
 
 ### Report back
+
+#### Phase 3b — completed (ChatGPT, 2026-12-26)
+
+**What changed**
+- Updated the sections action to require the matching study-note slice. The card and that slice jointly define the syllabus, concepts, definitions, key points and teaching order; sibling-card material is excluded. The writer can add general explanations, analogies and explicitly illustrative worked examples, but cannot invent dates, people/products, standards, statistics or factual figures. The target is 1,500–3,500 characters; the hard minimum is 500 and content is never padded.
+- Added the separate check action. It compares the stored sections and overview against the same topic's study-note slice in one model request. The checker chooses the other model from the writer (Gemma ↔ Gemini) when the writer model is known. The chosen writer model is stored with the review baseline.
+- Fact-check results are accepted only when the exact quoted sentence occurs in the specified section or overview. Findings are categorized as added_fact, added_explanation or contradiction, carry an ID and reason, and start as open. Invalid model output or a failed call returns an unchecked result; it is never interpreted as a clean check. Non-matching quotes are counted and shown to the admin.
+- Added the additive migration 20261226000000_lesson_card_reviews.sql, its rollback and database change record. The new lesson_card_reviews table stores the pre-section source_content, findings/statuses, SHA-256 content_hash, checked_at, writer model and unmatched-quote count. RLS permits admin reads and service-role writes; anon and students cannot read it, and authenticated clients cannot write it.
+- Updated LessonCardsAdmin.tsx: Check facts appears after section generation; findings are highlighted in place, with contradictions and added facts first. Each open finding has Keep and Delete sentence actions. Deleting updates the relevant section or overview and the card's joined content, removes that card's draft quiz, invalidates the checked timestamp and requires a re-check.
+- Approval and quiz generation are now enforced server-side: every subtopic must have a successful check for its current content hash and no open findings. Discard sections is restricted to draft cards/sections, restores saved source content (or the existing card content for pre-Phase-3b drafts), and removes sections, overview, quiz and review. Lesson-card and review writes stay behind the builder function; no direct browser writes were added.
+- Preserved Claude's 2026-12-26 builder/admin fixes, including the corrected study-note slicing and validation behavior. The Phase 3 Gemma-first writer and Gemini fallback remain intact.
+
+**Test results on code head 08eb8a26b7cb68f51d2f99615d2e10f69c487037**
+- Edge Function security workflow 51990729081: passed — 75 Deno tests across 11 test files (including 14 builder/fact-check tests and 4 migration-safeguard tests), lint on 18 files, formatting check on 6 files, and Edge Function type-check.
+- Client workflow 51990729226: passed — 86 Vitest tests across 10 files, AI V2 type-regression guard, and builds with AI V2 enabled and disabled.
+- AI V2 safety workflow 51990729059: passed.
+- The full application TypeScript diagnostic capture still contains 28 existing errors in unrelated files; none are in LessonCardsAdmin.tsx. The protected AI V2 type-regression guard passed.
+- Static migration/RLS safeguards passed. The live transaction-based RLS acceptance SQL is documented but was not run because the migration has not been applied.
+
+**What needs deploying**
+- Apply 20261226000000_lesson_card_reviews.sql after confirming the Phase 3 overview/quiz schema is present. Run the RLS acceptance SQL in its database change record with real admin/student/card IDs.
+- Deploy the updated build-lesson-cards Edge Function only after the review table exists. No other Edge Function is changed by Phase 3b.
+- The Vercel development preview was triggered by the push; its status check was still pending at report time. No manual deployment or promotion was performed.
+
+**Questions / handoff**
+- No blocking implementation questions. Claude should confirm whether the Phase 3 migration is already applied before applying Phase 3b; the Phase 3b builder requires both schemas.
+- No migration was applied, no function was deployed, no card-building/check/discard action was run, and no existing cards were changed or rebuilt. Phase 4 and Phase 5 were not started. All changes are on development; main was not changed.
 
 #### Phase 3 — completed (ChatGPT, 2026-12-25)
 
