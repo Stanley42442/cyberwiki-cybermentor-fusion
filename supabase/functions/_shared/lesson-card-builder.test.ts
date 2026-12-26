@@ -2,6 +2,7 @@ import {
   buildJoinedContent,
   canDiscardCard,
   factCheckerModel,
+  findingRecommendation,
   hasOpenFindings,
   mergeFindingStatuses,
   normalizeFactCheck,
@@ -181,4 +182,47 @@ Deno.test("quiz accepts common spellings of the question type and reports unknow
   const result = normalizeQuizQuestions([item("MCQ"), item("multiple_choice"), item("Short answer")], sections);
   assertEquals(result.map((q) => q.type), ["mcq", "mcq", "written"]);
   assertThrows(() => normalizeQuizQuestions([item("true_false")], sections), "TypeError");
+});
+
+Deno.test("fact-check ratings normalize safely and recommendations are computed in code", () => {
+  const target = [{ section_id: "s1", text: "A sentence supported by the source." }];
+  const rated = normalizeFactCheck({
+    findings: [{
+      section_id: "s1", quote: "A sentence supported by the source.", kind: "added_explanation",
+      reason: "It adds context.", accuracy: "correct", value: "important",
+      advice: "This context helps students connect the concept to its use.",
+    }],
+  }, target).findings[0];
+  assertEquals(rated.accuracy, "correct");
+  assertEquals(rated.value, "important");
+  assertEquals(findingRecommendation(rated), "Keep");
+
+  const legacy = normalizeFactCheck({
+    findings: [{
+      section_id: "s1", quote: "A sentence supported by the source.", kind: "added_explanation",
+      reason: "Legacy finding without ratings.",
+    }],
+  }, target).findings[0];
+  assertEquals(legacy.accuracy, null);
+  assertEquals(legacy.value, null);
+  assertEquals(legacy.advice, null);
+  assertEquals(findingRecommendation(legacy), "Not rated");
+
+  const unknown = normalizeFactCheck({
+    findings: [{
+      section_id: "s1", quote: "A sentence supported by the source.", kind: "added_explanation",
+      reason: "Unknown model labels are non-fatal.", accuracy: "excellent", value: "essential",
+      advice: "A".repeat(250),
+    }],
+  }, target).findings[0];
+  assertEquals(unknown.accuracy, null);
+  assertEquals(unknown.value, null);
+  assertEquals(unknown.advice?.length, 200);
+  assertEquals(findingRecommendation(unknown), "Not rated");
+
+  assertEquals(findingRecommendation({ kind: "added_fact", accuracy: "wrong", value: "minor" }), "Remove");
+  assertEquals(findingRecommendation({ kind: "added_fact", accuracy: "doubtful", value: "helpful" }), "Remove");
+  assertEquals(findingRecommendation({ kind: "added_fact", accuracy: "correct", value: "helpful" }), "Keep");
+  assertEquals(findingRecommendation({ kind: "added_fact", accuracy: "correct", value: "minor" }), "Your call");
+  assertEquals(findingRecommendation({ kind: "contradiction", accuracy: "correct", value: "important" }), "Remove");
 });

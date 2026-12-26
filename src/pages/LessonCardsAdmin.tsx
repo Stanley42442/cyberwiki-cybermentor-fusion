@@ -50,6 +50,9 @@ interface Finding {
   kind: 'added_fact' | 'added_explanation' | 'contradiction';
   reason: string;
   status: 'open' | 'kept' | 'deleted';
+  accuracy?: 'correct' | 'doubtful' | 'wrong' | null;
+  value?: 'important' | 'helpful' | 'minor' | null;
+  advice?: string | null;
 }
 interface CardReview {
   card_id: string;
@@ -62,6 +65,15 @@ interface CardReview {
 
 const findingPriority = (kind: Finding['kind']) =>
   kind === 'contradiction' ? 0 : kind === 'added_fact' ? 1 : 2;
+
+const findingRecommendation = (finding: Finding): 'Keep' | 'Remove' | 'Your call' | 'Not rated' => {
+  if (finding.kind === 'contradiction' || finding.accuracy === 'wrong' || finding.accuracy === 'doubtful') return 'Remove';
+  if (finding.accuracy === 'correct') {
+    if (finding.value === 'important' || finding.value === 'helpful') return 'Keep';
+    if (finding.value === 'minor') return 'Your call';
+  }
+  return 'Not rated';
+};
 
 function highlightFindings(text: string, findings: Finding[]): ReactNode {
   const matches = findings
@@ -397,9 +409,15 @@ const LessonCardsAdmin = () => {
                                 </div>
                                 <blockquote className="my-2 border-l-2 pl-3">{finding.quote}</blockquote>
                                 <p className="text-muted-foreground">{finding.reason}</p>
-                                {finding.status === 'open' && card.status === 'draft' && (
+                                <div className="mt-2 grid gap-1 text-xs sm:grid-cols-2">
+                                  <p><strong>Accuracy:</strong> {finding.accuracy ?? 'Not rated'}</p>
+                                  <p><strong>Student value:</strong> {finding.value ?? 'Not rated'}</p>
+                                  <p><strong>Recommendation:</strong> {findingRecommendation(finding)}</p>
+                                  <p className="sm:col-span-2"><strong>Advice:</strong> {finding.advice ?? 'Not rated'}</p>
+                                </div>
+                                {card.status === 'draft' && (finding.status === 'open' || finding.status === 'kept') && (
                                   <div className="mt-2 flex gap-2">
-                                    <button disabled={!!busy} onClick={() => resolveFinding(card.id, finding.id, 'keep')} className="rounded border px-2 py-1 text-xs disabled:opacity-40">Keep</button>
+                                    {finding.status === 'open' && <button disabled={!!busy} onClick={() => resolveFinding(card.id, finding.id, 'keep')} className="rounded border px-2 py-1 text-xs disabled:opacity-40">Keep</button>}
                                     <button disabled={!!busy} onClick={() => resolveFinding(card.id, finding.id, 'delete')} className="rounded border px-2 py-1 text-xs text-destructive disabled:opacity-40">Delete sentence</button>
                                   </div>
                                 )}

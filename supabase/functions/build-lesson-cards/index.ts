@@ -376,12 +376,14 @@ Deno.serve(async (req) => {
         'SECTION ID: ' + section.id + '\nTITLE: ' + section.title + '\nTEXT:\n' + section.content
       ).join('\n\n---\n\n') + '\n\nOVERVIEW (section_id = "overview"):\n' + overviewText(card.overview);
       const system = 'You are a strict source-grounded fact checker. Return only one valid JSON object, with no markdown or commentary.';
-      const user = 'Compare the checked teaching text with the source study-note slice. The study note defines the syllabus and is the only authority for dates, people, products, standards, statistics and factual figures. ' +
-        'Return every sentence in the checked text that is not supported by the source, including a contradiction, a new factual claim, or an added explanation that goes beyond what the source supports. ' +
-        'Use kind "contradiction" when it conflicts with the source, "added_fact" for unsupported specific facts (dates, people, products, standards, statistics, factual figures), and "added_explanation" for added explanatory material, mechanisms, analogies or examples not supported by the source. ' +
-        'Do not flag a sentence merely because it explains a source concept in clearer language; flag only if the claim goes beyond or conflicts with the source. ' +
+      const user = 'Compare the checked teaching text with the source study-note slice. The study note defines the syllabus and is the authority for taught scope and source-specific dates, people, products, standards, statistics and factual figures. ' +
+        'Before flagging a sentence, check whether the same meaning is supported anywhere in the source, including clear paraphrases and equivalent wording. Do not demand verbatim wording from the source. For example, if the source says questions are answered yes or no, calling them "binary yes/no questions" is supported and must not be flagged. Never flag wording the source slice does support. ' +
+        'Return a finding only when at least one factual claim in the sentence is genuinely absent from or conflicts with the source. Do not flag a sentence merely because it explains a source concept in clearer language. ' +
+        'For each genuine finding, rate accuracy from general subject knowledge, not from whether the note mentions it: accuracy is correct, doubtful or wrong. Rate educational value for this student audience as important, helpful or minor. "Not in the note" alone is never a reason to call a claim wrong or recommend removing it. If you cannot confidently rate a dimension, return null for that rating. ' +
+        'Give one concise advice sentence (maximum 200 characters) explaining why a student does or does not need the addition. ' +
+        'Use kind "contradiction" when the sentence conflicts with the source, "added_fact" for an unsupported specific factual claim, and "added_explanation" for an added explanation, mechanism, analogy or example. ' +
         'Each quote must be copied exactly, as one complete sentence from the checked text. section_id must be one of the supplied section UUIDs or the literal "overview". ' +
-        'Return exactly {"findings":[{"section_id":"...","quote":"exact full sentence","kind":"added_fact|added_explanation|contradiction","reason":"why the source does not support it"}]}. Return an empty findings array only when every sentence is supported. ' +
+        'Return exactly {"findings":[{"section_id":"...","quote":"exact full sentence","kind":"added_fact|added_explanation|contradiction","reason":"why the source does not support it","accuracy":"correct|doubtful|wrong|null","value":"important|helpful|minor|null","advice":"one sentence, max 200 chars"}]}. Return an empty findings array only when every claim is supported. ' +
         '\n\nSOURCE STUDY-NOTE SLICE:\n' + source + '\n\nCHECKED SECTIONS AND OVERVIEW:\n' + checkedContent;
       const writerModel = (review as { writer_model?: string | null } | null)?.writer_model ?? 'gemma-4-31b-it';
       const checkerModel = factCheckerModel(writerModel);
@@ -450,7 +452,12 @@ Deno.serve(async (req) => {
       const findings = review.findings as FactFinding[];
       const index = findings.findIndex((finding) => finding.id === input.findingId);
       if (index < 0) return json({ error: 'Fact-check finding not found' }, 404);
-      if (findings[index].status !== 'open') return json({ error: 'This finding has already been resolved' }, 409);
+      if (input.operation === 'keep' && findings[index].status !== 'open') {
+        return json({ error: 'Only open findings can be kept' }, 409);
+      }
+      if (input.operation === 'delete' && findings[index].status !== 'open' && findings[index].status !== 'kept') {
+        return json({ error: 'Only open or kept findings can be deleted' }, 409);
+      }
       if (input.operation === 'keep') {
         findings[index] = { ...findings[index], status: 'kept' };
         const { error } = await sb.from('lesson_card_reviews').update({ findings, updated_at: new Date().toISOString() }).eq('card_id', cardId);

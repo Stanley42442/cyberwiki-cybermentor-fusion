@@ -146,6 +146,10 @@ export function normalizeQuizQuestions(value: unknown, sections: QuizSection[]):
 
 export type FindingKind = "added_fact" | "added_explanation" | "contradiction";
 export type FindingStatus = "open" | "kept" | "deleted";
+export type FindingAccuracy = "correct" | "doubtful" | "wrong";
+export type FindingValue = "important" | "helpful" | "minor";
+export type FindingRecommendation = "Keep" | "Remove" | "Your call" | "Not rated";
+
 export interface FactFinding {
   id: string;
   section_id: string;
@@ -153,6 +157,9 @@ export interface FactFinding {
   kind: FindingKind;
   reason: string;
   status: FindingStatus;
+  accuracy?: FindingAccuracy | null;
+  value?: FindingValue | null;
+  advice?: string | null;
 }
 export interface FactCheckTarget {
   section_id: string;
@@ -161,6 +168,32 @@ export interface FactCheckTarget {
 export interface NormalizedFactCheck {
   findings: FactFinding[];
   unmatched: number;
+}
+
+export function findingRecommendation(
+  finding: Pick<FactFinding, "kind" | "accuracy" | "value">,
+): FindingRecommendation {
+  if (finding.kind === "contradiction" || finding.accuracy === "wrong" || finding.accuracy === "doubtful") {
+    return "Remove";
+  }
+  if (finding.accuracy === "correct") {
+    if (finding.value === "important" || finding.value === "helpful") return "Keep";
+    if (finding.value === "minor") return "Your call";
+  }
+  return "Not rated";
+}
+
+function optionalRating<T extends string>(value: unknown, allowed: readonly T[]): T | null {
+  return typeof value === "string" && (allowed as readonly string[]).includes(value)
+    ? value as T
+    : null;
+}
+
+function normalizeAdvice(value: unknown): string | null {
+  const text = clean(value, 200);
+  if (!text) return null;
+  const end = text.search(/[.!?](?:\\s|$)/);
+  return (end >= 0 ? text.slice(0, end + 1) : text).trim() || null;
 }
 
 export function normalizeFactCheck(value: unknown, targets: FactCheckTarget[]): NormalizedFactCheck {
@@ -191,7 +224,17 @@ export function normalizeFactCheck(value: unknown, targets: FactCheckTarget[]): 
     const identity = section_id + "\u0000" + kind + "\u0000" + quote;
     if (seen.has(identity)) continue;
     seen.add(identity);
-    findings.push({ id: crypto.randomUUID(), section_id, quote, kind, reason, status: "open" });
+    findings.push({
+      id: crypto.randomUUID(),
+      section_id,
+      quote,
+      kind,
+      reason,
+      status: "open",
+      accuracy: optionalRating(finding.accuracy, ["correct", "doubtful", "wrong"] as const),
+      value: optionalRating(finding.value, ["important", "helpful", "minor"] as const),
+      advice: normalizeAdvice(finding.advice),
+    });
   }
   return { findings, unmatched };
 }
