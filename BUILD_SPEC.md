@@ -1078,3 +1078,28 @@ Needs deploy: `build-lesson-cards` (Claude reviews first).
 - A Shannon Entropy written question expected a point its prompt never asked for. Removed from the stored answer key.
 - Quiz prompt now requires every marking point to be asked by the prompt. Keep this rule when editing the prompt.
 - Needs deploy: `build-lesson-cards` (goes out with Phase 3c).
+
+### Phase 4a: structured stage prompts (owner idea 2026-12-27; build with Phase 4)
+Write the core and step rules as compact key/value blocks instead of paragraphs. Shape (teach step):
+
+```yaml
+role: UniPort lecturer, first-year Nigerian undergraduate
+step: teach
+job: restyle the section
+may_change: [voice, clarity, transitions, formatting]
+never_add: [facts, examples, numbers, names, dates, claims]
+scope: current section only
+do_not_repeat: <covered section titles>
+output:
+  first_line: "[RESPONSE_START]"
+  format: markdown headings, short paragraphs, KaTeX, tagged code fences
+  exclude: [quiz, question, verdict, callout, next step]
+```
+
+Rules:
+- Restructure only. Every rule in `core.ts` and `steps/*.ts` today must still be present; list the old-to-new mapping in the report back.
+- Send only the block for the current step. Data (section, covered titles) stays clearly separated from rules.
+- Core plus step must be shorter than today's text.
+- Check in code what code can check, and log failures without blocking the student: marker present, and no number in the reply that is absent from the section (ignore list numbering).
+
+Acceptance: on `tutor-v2-next`, the same 5 sections taught with the old and new prompts, both outputs logged. The owner picks before the new one goes live.
