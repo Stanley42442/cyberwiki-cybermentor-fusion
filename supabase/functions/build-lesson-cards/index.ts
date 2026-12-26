@@ -203,29 +203,6 @@ function overviewText(value: unknown): string {
   return lines.join('\\n');
 }
 
-async function loadStudyNoteSlice(sb: ReturnType<typeof createClient<any>>, card: { course_id: string; topic_id: string }): Promise<string | null> {
-  const [{ data: topics, error: topicError }, { data: note, error: noteError }] = await Promise.all([
-    sb.from('course_topics').select('id, name, source_section').eq('course_id', card.course_id).order('topic_order', { ascending: true }),
-    sb.from('study_notes').select('content').eq('course_id', card.course_id).maybeSingle(),
-  ]);
-  if (topicError || noteError) throw new Error('Could not load study-note material for fact checking');
-  const index = (topics ?? []).findIndex((topic: { id: string }) => topic.id === card.topic_id);
-  if (index < 0 || !note?.content) return null;
-  const topic = topics![index];
-  const next = topics![index + 1] ?? null;
-  return sliceSection(note.content as string, topic.source_section, topic.name, next?.source_section ?? next?.name ?? null);
-}
-
-async function loadReviewCard(sb: ReturnType<typeof createClient<any>>, cardId: string) {
-  const [{ data: card, error: cardError }, { data: sections, error: sectionError }, { data: review, error: reviewError }] = await Promise.all([
-    sb.from('lesson_cards').select('id, course_id, topic_id, level, title, content, overview, status').eq('id', cardId).maybeSingle(),
-    sb.from('lesson_cards').select('id, title, content, key_points, status').eq('parent_id', cardId).eq('level', 'point').order('position'),
-    sb.from('lesson_card_reviews').select('card_id, source_content, findings, content_hash, checked_at, writer_model').eq('card_id', cardId).maybeSingle(),
-  ]);
-  if (cardError || sectionError || reviewError) throw new Error('Could not load the card review state');
-  return { card, sections: sections ?? [], review };
-}
-
 Deno.serve(async (req) => {
   const started = Date.now();
   const requestId = crypto.randomUUID();
@@ -367,11 +344,26 @@ Deno.serve(async (req) => {
 
     if (action === 'check') {
       const cardId = String(input.cardId).trim();
-      const { card, sections, review } = await loadReviewCard(sb, cardId);
+      const [{ data: card, error: cardError }, { data: sections, error: sectionError }, { data: review, error: reviewError }] = await Promise.all([
+        sb.from('lesson_cards').select('id, course_id, topic_id, level, title, content, overview, status').eq('id', cardId).maybeSingle(),
+        sb.from('lesson_cards').select('id, title, content, key_points, status').eq('parent_id', cardId).eq('level', 'point').order('position'),
+        sb.from('lesson_card_reviews').select('card_id, source_content, findings, content_hash, checked_at, writer_model').eq('card_id', cardId).maybeSingle(),
+      ]);
+      if (cardError || sectionError || reviewError) throw new Error('Could not load the card review state');
       if (!card || card.level !== 'subtopic') return json({ error: 'A subtopic lesson card is required' }, 404);
       if (card.status !== 'draft') return json({ error: 'Approved cards are immutable in the fact checker' }, 409);
-      if (!sections.length || !card.overview) return json({ error: 'Build sections and the stored overview before checking facts' }, 409);
-      const source = await loadStudyNoteSlice(sb, card);
+      if (!sections?.length || !card.overview) return json({ error: 'Build sections and the stored overview before checking facts' }, 409);
+      const [{ data: topics, error: topicError }, { data: note, error: noteError }] = await Promise.all([
+        sb.from('course_topics').select('id, name, source_section').eq('course_id', card.course_id).order('topic_order', { ascending: true }),
+        sb.from('study_notes').select('content').eq('course_id', card.course_id).maybeSingle(),
+      ]);
+      if (topicError || noteError) throw new Error('Could not load study-note material for fact checking');
+      const topicIndex = (topics ?? []).findIndex((topic: { id: string }) => topic.id === card.topic_id);
+      const topic = topicIndex < 0 ? null : topics![topicIndex];
+      const nextTopic = topicIndex < 0 ? null : topics![topicIndex + 1] ?? null;
+      const source = topic && note?.content
+        ? sliceSection(note.content as string, topic.source_section, topic.name, nextTopic?.source_section ?? nextTopic?.name ?? null)
+        : null;
       if (!source || source.trim().length < 100) {
         return json({ checked: false, error: 'The study-note slice for this card could not be located; it was not marked checked' }, 422);
       }
@@ -434,8 +426,14 @@ Deno.serve(async (req) => {
 
     if (action === 'resolve') {
       const cardId = String(input.cardId).trim();
-      const { card, sections, review } = await loadReviewCard(sb, cardId);
+      const [{ data: card, error: cardError }, { data: sections, error: sectionError }, { data: review, error: reviewError }] = await Promise.all([
+        sb.from('lesson_cards').select('id, course_id, topic_id, level, title, content, overview, status').eq('id', cardId).maybeSingle(),
+        sb.from('lesson_cards').select('id, title, content, key_points, status').eq('parent_id', cardId).eq('level', 'point').order('position'),
+        sb.from('lesson_card_reviews').select('card_id, source_content, findings, content_hash, checked_at, writer_model').eq('card_id', cardId).maybeSingle(),
+      ]);
+      if (cardError || sectionError || reviewError) throw new Error('Could not load the card review state');
       if (!card || card.level !== 'subtopic') return json({ error: 'A subtopic lesson card is required' }, 404);
+      const cardSections = sections ?? [];
       if (card.status !== 'draft') return json({ error: 'Approved cards are immutable in fact review' }, 409);
       if (!review || !Array.isArray(review.findings)) return json({ error: 'Run Check facts before resolving findings' }, 409);
       const findings = review.findings as FactFinding[];
@@ -451,7 +449,7 @@ Deno.serve(async (req) => {
       }
 
       const finding = findings[index];
-      let updatedSections = sections;
+      let updatedSections = cardSections;
       let updatedOverview = card.overview;
       let removed = false;
       if (finding.section_id === 'overview') {
@@ -459,11 +457,11 @@ Deno.serve(async (req) => {
         updatedOverview = result.overview as typeof card.overview;
         removed = result.removed;
       } else {
-        const sectionIndex = sections.findIndex((section: { id: string }) => section.id === finding.section_id);
+        const sectionIndex = cardSections.findIndex((section: { id: string }) => section.id === finding.section_id);
         if (sectionIndex >= 0) {
-          const updatedText = removeExactQuote(sections[sectionIndex].content, finding.quote);
+          const updatedText = removeExactQuote(cardSections[sectionIndex].content, finding.quote);
           if (updatedText !== null) {
-            updatedSections = sections.map((section: { id: string; content: string }) =>
+            updatedSections = cardSections.map((section: { id: string; content: string }) =>
               section.id === finding.section_id ? { ...section, content: updatedText } : section
             );
             const { error: sectionUpdateError } = await sb.from('lesson_cards')
@@ -494,16 +492,21 @@ Deno.serve(async (req) => {
 
     if (action === 'discard') {
       const cardId = String(input.cardId).trim();
-      const { card, sections, review } = await loadReviewCard(sb, cardId);
+      const [{ data: card, error: cardError }, { data: sections, error: sectionError }, { data: review, error: reviewError }] = await Promise.all([
+        sb.from('lesson_cards').select('id, course_id, topic_id, level, title, content, overview, status').eq('id', cardId).maybeSingle(),
+        sb.from('lesson_cards').select('id, title, content, key_points, status').eq('parent_id', cardId).eq('level', 'point').order('position'),
+        sb.from('lesson_card_reviews').select('card_id, source_content, findings, content_hash, checked_at, writer_model').eq('card_id', cardId).maybeSingle(),
+      ]);
+      if (cardError || sectionError || reviewError) throw new Error('Could not load the card review state');
       if (!card || card.level !== 'subtopic') return json({ error: 'A subtopic lesson card is required' }, 404);
       if (card.status !== 'draft') return json({ error: 'Discard is available only for draft cards; approved cards are never changed' }, 409);
-      if (sections.some((section: { status: string }) => section.status !== 'draft')) {
+      if ((sections ?? []).some((section: { status: string }) => section.status !== 'draft')) {
         return json({ error: 'Discard is blocked because one or more sections are not drafts' }, 409);
       }
       const sourceContent = (review as { source_content?: string } | null)?.source_content ?? card.content;
       const { error: quizError } = await sb.from('quiz_questions').delete().eq('card_id', cardId);
       if (quizError) throw new Error('Could not remove the card quiz: ' + quizError.message);
-      if (sections.length) {
+      if (sections?.length) {
         const { error: sectionError } = await sb.from('lesson_cards').delete().in('id', sections.map((section: { id: string }) => section.id)).eq('status', 'draft');
         if (sectionError) throw new Error('Could not remove draft sections: ' + sectionError.message);
       }
