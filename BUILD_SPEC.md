@@ -876,7 +876,7 @@ No blocking questions. `correct_option` is stored as a zero-based index into the
 - Edge Function security workflow 51991387316: passed — 75 Deno tests across 11 test files, including 14 builder/fact-check tests and 4 migration-safeguard tests; lint on 18 files, formatting on 6 files, and Edge Function type-check passed.
 - Client workflow 51991387323: passed — 86 Vitest tests across 10 files, client-owned check-progression guard, AI V2 type-regression guard, and builds with AI V2 enabled and disabled passed.
 - AI V2 safety workflow 51991387271: passed.
-- The full application TypeScript diagnostic capture continues to report existing errors in unrelated files (including `src/pages/Index.tsx`); the AI V2 regression guard passed. No new Phase 3b admin-page type error was reported.
+- The full application TypeScript diagnostic capture still reports 28 pre-existing errors in unrelated files (including `src/pages/Index.tsx`); the AI V2 regression guard passed, and there are no diagnostics in `LessonCardsAdmin.tsx`.
 - Static migration/RLS safeguards passed. The live transaction-based RLS acceptance SQL remains pending because Claude has not applied the migration.
 
 **What needs deploying**
