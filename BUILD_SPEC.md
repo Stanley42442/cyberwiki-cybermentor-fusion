@@ -1052,3 +1052,24 @@ Phase 2 fix accepted (83 Vitest tests, build). `tutor-v2-next` v3 deployed from 
 - Cause: the quiz prompt never stated the allowed `type` values, so the fallback model used its own and the validator rejected the whole quiz.
 - Fix: the prompt states `"mcq"`/`"written"`; the validator accepts common spellings and reports the bad value; one repair attempt on any validation failure, logged as `builder.rejected` if both fail.
 - Needs deploy: `build-lesson-cards`.
+
+### Phase 3c: rate each fact-check finding (owner decision 2026-12-27)
+The checker must not only say a sentence is missing from the note; it must say whether it is worth keeping. The owner still decides.
+
+Build:
+- `check` returns, per finding: `accuracy` ("correct" | "doubtful" | "wrong"), `value` ("important" | "helpful" | "minor"), `advice` (one sentence, max 200 chars, on why a student does or does not need it).
+- Rate from general subject knowledge, not from the note. "Not in the note" alone is never a reason to remove.
+- Do not flag wording that the note slice does support (seen 2026-12-27: the "binary yes/no questions" sentence was flagged although the note says it).
+- Recommendation is computed in code, not by the model: wrong or doubtful → "Remove"; correct and important/helpful → "Keep"; correct and minor → "Your call". A contradiction of the note → "Remove".
+- Admin panel shows the two ratings, the advice and the recommendation on each finding. No auto-resolve.
+- Kept findings can still be deleted while the card is draft (`resolve` with delete accepts status "kept"; same hash and draft-quiz rules as deleting an open one).
+- Findings saved without ratings still load and resolve. Missing or unknown ratings show "Not rated", and never fail the check.
+- `findings` is jsonb: no migration expected.
+
+Acceptance:
+1. A correct, important addition shows "Keep"; a wrong one shows "Remove".
+2. Old findings without ratings still work.
+3. A kept finding can be deleted; an approved card still cannot be changed.
+4. Deno tests for normalization, recommendation and delete-after-keep; Vitest and build pass.
+
+Needs deploy: `build-lesson-cards` (Claude reviews first).
