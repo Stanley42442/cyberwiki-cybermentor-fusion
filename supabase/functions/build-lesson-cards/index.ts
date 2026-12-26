@@ -15,7 +15,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { redactSecrets } from '../_shared/guard.ts';
-import { buildJoinedContent, factCheckerModel, mergeFindingStatuses, normalizeFactCheck, normalizeOverview, normalizeQuizQuestions, normalizeSections, parseBuilderAction, removeExactQuote, removeQuoteFromOverview, reviewIsCurrent, shouldSkipExisting, type FactFinding } from '../_shared/lesson-card-builder.ts';
+import { buildJoinedContent, canDiscardCard, factCheckerModel, mergeFindingStatuses, normalizeFactCheck, normalizeOverview, normalizeQuizQuestions, normalizeSections, parseBuilderAction, removeExactQuote, removeQuoteFromOverview, reviewIsCurrent, shouldSkipExisting, sourceContentToRestore, type FactFinding } from '../_shared/lesson-card-builder.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -435,6 +435,9 @@ Deno.serve(async (req) => {
       if (!card || card.level !== 'subtopic') return json({ error: 'A subtopic lesson card is required' }, 404);
       const cardSections = sections ?? [];
       if (card.status !== 'draft') return json({ error: 'Approved cards are immutable in fact review' }, 409);
+      if (cardSections.some((section: { status: string }) => section.status !== 'draft')) {
+        return json({ error: 'Finding decisions are blocked because one or more sections are not drafts' }, 409);
+      }
       if (!review || !Array.isArray(review.findings)) return json({ error: 'Run Check facts before resolving findings' }, 409);
       const findings = review.findings as FactFinding[];
       const index = findings.findIndex((finding) => finding.id === input.findingId);
@@ -461,7 +464,7 @@ Deno.serve(async (req) => {
         if (sectionIndex >= 0) {
           const updatedText = removeExactQuote(cardSections[sectionIndex].content, finding.quote);
           if (updatedText !== null) {
-            updatedSections = cardSections.map((section) =>
+            updatedSections = cardSections.map((section: { id: string; content: string }) =>
               section.id === finding.section_id ? { ...section, content: updatedText } : section
             );
             const { error: sectionUpdateError } = await sb.from('lesson_cards')
@@ -499,22 +502,21 @@ Deno.serve(async (req) => {
       ]);
       if (cardError || sectionError || reviewError) throw new Error('Could not load the card review state');
       if (!card || card.level !== 'subtopic') return json({ error: 'A subtopic lesson card is required' }, 404);
-      if (card.status !== 'draft') return json({ error: 'Discard is available only for draft cards; approved cards are never changed' }, 409);
-      if ((sections ?? []).some((section: { status: string }) => section.status !== 'draft')) {
-        return json({ error: 'Discard is blocked because one or more sections are not drafts' }, 409);
+      if (!canDiscardCard(card.status, (sections ?? []).map((section: { status: string }) => section.status))) {
+        return json({ error: 'Discard is available only for draft cards with draft sections; approved content is never changed' }, 409);
       }
-      const sourceContent = (review as { source_content?: string } | null)?.source_content ?? card.content;
-      const { error: quizError } = await sb.from('quiz_questions').delete().eq('card_id', cardId);
-      if (quizError) throw new Error('Could not remove the card quiz: ' + quizError.message);
-      if (sections?.length) {
-        const { error: sectionError } = await sb.from('lesson_cards').delete().in('id', sections.map((section: { id: string }) => section.id)).eq('status', 'draft');
-        if (sectionError) throw new Error('Could not remove draft sections: ' + sectionError.message);
-      }
+      const sourceContent = sourceContentToRestore((review as { source_content?: string } | null)?.source_content, card.content);
       const { error: cardRestoreError } = await sb.from('lesson_cards')
         .update({ content: sourceContent, overview: null, updated_at: new Date().toISOString() }).eq('id', cardId).eq('status', 'draft');
       if (cardRestoreError) throw new Error('Could not restore source card content: ' + cardRestoreError.message);
-      const { error: reviewDeleteError } = await sb.from('lesson_card_reviews').delete().eq('card_id', cardId);
-      if (reviewDeleteError) throw new Error('Card was restored but its review row could not be removed: ' + reviewDeleteError.message);
+      const { error: quizError } = await sb.from('quiz_questions').delete().eq('card_id', cardId);
+      if (quizError) throw new Error('Source text restored, but the card quiz could not be removed: ' + quizError.message);
+      if (sections?.length) {
+        const { error: sectionDeleteError } = await sb.from('lesson_cards').delete().in('id', sections.map((section: { id: string }) => section.id)).eq('status', 'draft');
+        if (sectionDeleteError) throw new Error('Source text restored, but draft sections could not be removed: ' + sectionDeleteError.message);
+      }
+      const { error: reviewError } = await sb.from('lesson_card_reviews').delete().eq('card_id', cardId);
+      if (reviewError) throw new Error('Card was restored but its review row could not be removed: ' + reviewError.message);
       logEvent('builder.completed', { stage: 'discard', sections: sections.length });
       return json({ success: true, action, restored_source: true, sections_removed: sections.length });
     }

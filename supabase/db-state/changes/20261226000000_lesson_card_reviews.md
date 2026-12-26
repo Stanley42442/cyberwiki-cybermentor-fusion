@@ -78,6 +78,8 @@ reset role;
 set local role service_role;
 select count(*) as service_review_rows
 from public.lesson_card_reviews where card_id = '<CARD_UUID>'::uuid; -- expect 1
+select has_table_privilege(current_user, 'public.lesson_card_reviews', 'INSERT') as service_can_insert; -- expect true
+select has_table_privilege(current_user, 'public.lesson_card_reviews', 'UPDATE') as service_can_update; -- expect true
 reset role;
 
 rollback;
