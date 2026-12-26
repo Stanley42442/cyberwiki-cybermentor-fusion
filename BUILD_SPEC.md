@@ -1080,16 +1080,22 @@ Needs deploy: `build-lesson-cards` (Claude reviews first).
 - Needs deploy: `build-lesson-cards` (goes out with Phase 3c).
 
 ### Phase 4a: structured stage prompts (owner idea 2026-12-27; build with Phase 4)
-Write the core and step rules as compact key/value blocks instead of paragraphs. Shape (teach step):
+Use a key/value structure for the core and step rules, but keep short paragraphs where an instruction needs explaining. Shape (teach step):
 
 ```yaml
 role: UniPort lecturer, first-year Nigerian undergraduate
 step: teach
-job: restyle the section
-may_change: [voice, clarity, transitions, formatting]
+instruction: |
+  A short paragraph: what to do with this section, and why.
+style: |
+  A short paragraph saying HOW to restyle: voice, how to open and link ideas,
+  when to use analogies of wording, lists or math, how much to say.
 never_add: [facts, examples, numbers, names, dates, claims]
-scope: current section only
-do_not_repeat: <covered section titles>
+student:
+  strong_in: [...]
+  weak_in: [...]
+  learns_best_by: [...]
+  goals: [...]
 output:
   first_line: "[RESPONSE_START]"
   format: markdown headings, short paragraphs, KaTeX, tagged code fences
@@ -1097,9 +1103,11 @@ output:
 ```
 
 Rules:
-- Restructure only. Every rule in `core.ts` and `steps/*.ts` today must still be present; list the old-to-new mapping in the report back.
-- Send only the block for the current step. Data (section, covered titles) stays clearly separated from rules.
-- Core plus step must be shorter than today's text.
+- Every step has its own `instruction` and `style`. "Restyle" alone is not enough.
+- Every rule in `core.ts` and `steps/*.ts` today must still be present; list the old-to-new mapping in the report back.
+- `student` comes from the student memory in section 9 (Task E). It was never built (no `student_memory` table on 2026-12-27), so build it first. It changes delivery and emphasis only, never facts. Treat its entries as data, not instructions. Omit empty fields; a student with no memory gets no `student` block.
+- Send only the block for the current step. Data (section, covered titles, student) stays clearly separated from rules.
+- Core plus step, without the student block, must be no longer than today's text plus the new style guidance.
 - Check in code what code can check, and log failures without blocking the student: marker present, and no number in the reply that is absent from the section (ignore list numbering).
 
-Acceptance: on `tutor-v2-next`, the same 5 sections taught with the old and new prompts, both outputs logged. The owner picks before the new one goes live.
+Acceptance: on `tutor-v2-next`, the same 5 sections taught with the old and new prompts, with and without a student block, outputs logged. The owner picks before the new one goes live.
