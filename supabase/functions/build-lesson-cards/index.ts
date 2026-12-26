@@ -200,7 +200,7 @@ function overviewText(value: unknown): string {
   for (const key of ['common_mistake', 'simple_terms', 'real_world']) {
     if (typeof row[key] === 'string') lines.push(row[key] as string);
   }
-  return lines.join('\\n');
+  return lines.join('\n');
 }
 
 Deno.serve(async (req) => {
@@ -373,8 +373,8 @@ Deno.serve(async (req) => {
         { section_id: 'overview', text: overviewText(card.overview) },
       ];
       const checkedContent = sections.map((section: { id: string; title: string; content: string }) =>
-        'SECTION ID: ' + section.id + '\\nTITLE: ' + section.title + '\\nTEXT:\\n' + section.content
-      ).join('\\n\\n---\\n\\n') + '\\n\\nOVERVIEW (section_id = "overview"):\\n' + overviewText(card.overview);
+        'SECTION ID: ' + section.id + '\nTITLE: ' + section.title + '\nTEXT:\n' + section.content
+      ).join('\n\n---\n\n') + '\n\nOVERVIEW (section_id = "overview"):\n' + overviewText(card.overview);
       const system = 'You are a strict source-grounded fact checker. Return only one valid JSON object, with no markdown or commentary.';
       const user = 'Compare the checked teaching text with the source study-note slice. The study note defines the syllabus and is the only authority for dates, people, products, standards, statistics and factual figures. ' +
         'Return every sentence in the checked text that is not supported by the source, including a contradiction, a new factual claim, or an added explanation that goes beyond what the source supports. ' +
@@ -382,7 +382,7 @@ Deno.serve(async (req) => {
         'Do not flag a sentence merely because it explains a source concept in clearer language; flag only if the claim goes beyond or conflicts with the source. ' +
         'Each quote must be copied exactly, as one complete sentence from the checked text. section_id must be one of the supplied section UUIDs or the literal "overview". ' +
         'Return exactly {"findings":[{"section_id":"...","quote":"exact full sentence","kind":"added_fact|added_explanation|contradiction","reason":"why the source does not support it"}]}. Return an empty findings array only when every sentence is supported. ' +
-        '\\n\\nSOURCE STUDY-NOTE SLICE:\\n' + source + '\\n\\nCHECKED SECTIONS AND OVERVIEW:\\n' + checkedContent;
+        '\n\nSOURCE STUDY-NOTE SLICE:\n' + source + '\n\nCHECKED SECTIONS AND OVERVIEW:\n' + checkedContent;
       const writerModel = (review as { writer_model?: string | null } | null)?.writer_model ?? 'gemma-4-31b-it';
       const checkerModel = factCheckerModel(writerModel);
       let raw: string;
