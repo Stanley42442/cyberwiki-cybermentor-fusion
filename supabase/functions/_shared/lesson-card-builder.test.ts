@@ -2,7 +2,6 @@ import {
   buildJoinedContent,
   canDiscardCard,
   canResolveFinding,
-  canResolveFinding,
   factCheckerModel,
   findingRecommendation,
   hasOpenFindings,
