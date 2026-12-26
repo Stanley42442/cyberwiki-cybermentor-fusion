@@ -824,7 +824,7 @@ Why: the study notes are too short to teach from alone. Build before Phase 4. Th
 - A student cannot select `lesson_card_reviews` (RLS test).
 - Approve and Build quiz stay locked with an open finding or a stale hash.
 - Discard restores the original card text and never touches approved cards.
-- Check for double-escaped regexes and newlines in every new string (`\\\\s`, `\\\\n`).
+- Check every new string for double-escaped regexes and newlines (`\\s`, `\\n`).
 
 ### Phase 4: client lesson flow
 Parts come from stored sections (remove the planner call for sectioned cards). Topic intro and block list come from card titles. After the last section, render the stored overview (new layout; no callout follow-up call).
