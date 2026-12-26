@@ -203,7 +203,7 @@ function overviewText(value: unknown): string {
   return lines.join('\\n');
 }
 
-async function loadStudyNoteSlice(sb: ReturnType<typeof createClient>, card: { course_id: string; topic_id: string }): Promise<string | null> {
+async function loadStudyNoteSlice(sb: ReturnType<typeof createClient<any>>, card: { course_id: string; topic_id: string }): Promise<string | null> {
   const [{ data: topics, error: topicError }, { data: note, error: noteError }] = await Promise.all([
     sb.from('course_topics').select('id, name, source_section').eq('course_id', card.course_id).order('topic_order', { ascending: true }),
     sb.from('study_notes').select('content').eq('course_id', card.course_id).maybeSingle(),
@@ -216,7 +216,7 @@ async function loadStudyNoteSlice(sb: ReturnType<typeof createClient>, card: { c
   return sliceSection(note.content as string, topic.source_section, topic.name, next?.source_section ?? next?.name ?? null);
 }
 
-async function loadReviewCard(sb: ReturnType<typeof createClient>, cardId: string) {
+async function loadReviewCard(sb: ReturnType<typeof createClient<any>>, cardId: string) {
   const [{ data: card, error: cardError }, { data: sections, error: sectionError }, { data: review, error: reviewError }] = await Promise.all([
     sb.from('lesson_cards').select('id, course_id, topic_id, level, title, content, overview, status').eq('id', cardId).maybeSingle(),
     sb.from('lesson_cards').select('id, title, content, key_points, status').eq('parent_id', cardId).eq('level', 'point').order('position'),
@@ -413,7 +413,7 @@ Deno.serve(async (req) => {
         return json({ checked: false, error: 'Fact checker returned invalid output; this card remains unchecked' }, 502);
       }
       const previous = Array.isArray((review as { findings?: unknown } | null)?.findings)
-        ? (review as { findings: FactFinding[] }).findings
+        ? (review as unknown as { findings: FactFinding[] }).findings
         : [];
       const findings = mergeFindingStatuses(previous, normalized.findings);
       const now = new Date().toISOString();
