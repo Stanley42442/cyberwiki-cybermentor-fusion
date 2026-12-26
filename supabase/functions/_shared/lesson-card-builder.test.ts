@@ -1,5 +1,6 @@
 import {
   buildJoinedContent,
+  canDiscardCard,
   factCheckerModel,
   hasOpenFindings,
   mergeFindingStatuses,
@@ -11,6 +12,7 @@ import {
   removeExactQuote,
   removeQuoteFromOverview,
   reviewIsCurrent,
+  sourceContentToRestore,
   shouldSkipExisting,
 } from "./lesson-card-builder.ts";
 
@@ -128,6 +130,14 @@ Deno.test("sentence removal updates only an exact quote and keeps surrounding te
   const result = removeQuoteFromOverview(overview, "Unsupported date.");
   assertEquals(result.removed, true);
   assertEquals((result.overview as { key_points: string[] }).key_points, ["First point."]);
+});
+
+Deno.test("discard is limited to draft cards and restores the saved source text", () => {
+  assertEquals(canDiscardCard("draft", ["draft", "draft"]), true);
+  assertEquals(canDiscardCard("approved", ["draft"]), false);
+  assertEquals(canDiscardCard("draft", ["draft", "approved"]), false);
+  assertEquals(sourceContentToRestore("Original source card text", "Joined section text"), "Original source card text");
+  assertEquals(sourceContentToRestore(null, "Current draft content"), "Current draft content");
 });
 
 Deno.test("joined card content is deterministic and follows section order", () => {

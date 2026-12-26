@@ -260,6 +260,14 @@ export function removeQuoteFromOverview(value: unknown, quote: string): { overvi
   return { overview: visit(value), removed };
 }
 
+export function canDiscardCard(cardStatus: string, sectionStatuses: readonly string[]): boolean {
+  return cardStatus === "draft" && sectionStatuses.every((status) => status === "draft");
+}
+
+export function sourceContentToRestore(savedSource: string | null | undefined, currentContent: string): string {
+  return savedSource ?? currentContent;
+}
+
 export function buildJoinedContent(sections: Array<{ title: string; content: string }>): string {
   return sections.map((section) => "## " + section.title + "\n\n" + section.content).join("\n\n");
 }

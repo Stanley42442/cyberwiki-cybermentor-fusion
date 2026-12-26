@@ -461,7 +461,7 @@ Deno.serve(async (req) => {
         if (sectionIndex >= 0) {
           const updatedText = removeExactQuote(cardSections[sectionIndex].content, finding.quote);
           if (updatedText !== null) {
-            updatedSections = cardSections.map((section: { id: string; content: string }) =>
+            updatedSections = cardSections.map((section) =>
               section.id === finding.section_id ? { ...section, content: updatedText } : section
             );
             const { error: sectionUpdateError } = await sb.from('lesson_cards')
@@ -510,11 +510,11 @@ Deno.serve(async (req) => {
         const { error: sectionError } = await sb.from('lesson_cards').delete().in('id', sections.map((section: { id: string }) => section.id)).eq('status', 'draft');
         if (sectionError) throw new Error('Could not remove draft sections: ' + sectionError.message);
       }
-      const { error: cardError } = await sb.from('lesson_cards')
+      const { error: cardRestoreError } = await sb.from('lesson_cards')
         .update({ content: sourceContent, overview: null, updated_at: new Date().toISOString() }).eq('id', cardId).eq('status', 'draft');
-      if (cardError) throw new Error('Could not restore source card content: ' + cardError.message);
-      const { error: reviewError } = await sb.from('lesson_card_reviews').delete().eq('card_id', cardId);
-      if (reviewError) throw new Error('Card was restored but its review row could not be removed: ' + reviewError.message);
+      if (cardRestoreError) throw new Error('Could not restore source card content: ' + cardRestoreError.message);
+      const { error: reviewDeleteError } = await sb.from('lesson_card_reviews').delete().eq('card_id', cardId);
+      if (reviewDeleteError) throw new Error('Card was restored but its review row could not be removed: ' + reviewDeleteError.message);
       logEvent('builder.completed', { stage: 'discard', sections: sections.length });
       return json({ success: true, action, restored_source: true, sections_removed: sections.length });
     }
