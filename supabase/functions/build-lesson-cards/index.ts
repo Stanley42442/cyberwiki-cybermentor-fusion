@@ -534,8 +534,8 @@ Deno.serve(async (req) => {
         const { error: sectionDeleteError } = await sb.from('lesson_cards').delete().in('id', sections.map((section: { id: string }) => section.id)).eq('status', 'draft');
         if (sectionDeleteError) throw new Error('Source text restored, but draft sections could not be removed: ' + sectionDeleteError.message);
       }
-      const { error: reviewError } = await sb.from('lesson_card_reviews').delete().eq('card_id', cardId);
-      if (reviewError) throw new Error('Card was restored but its review row could not be removed: ' + reviewError.message);
+      const { error: reviewDeleteError } = await sb.from('lesson_card_reviews').delete().eq('card_id', cardId);
+      if (reviewDeleteError) throw new Error('Card was restored but its review row could not be removed: ' + reviewDeleteError.message);
       logEvent('builder.completed', { stage: 'discard', sections: sections.length });
       return json({ success: true, action, restored_source: true, sections_removed: sections.length });
     }
