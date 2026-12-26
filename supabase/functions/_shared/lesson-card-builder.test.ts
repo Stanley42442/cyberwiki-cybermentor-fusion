@@ -1,9 +1,27 @@
-import { normalizeOverview, normalizeQuizQuestions, normalizeSections, parseBuilderAction, shouldSkipExisting } from "./lesson-card-builder.ts";
+import {
+  buildJoinedContent,
+  factCheckerModel,
+  hasOpenFindings,
+  mergeFindingStatuses,
+  normalizeFactCheck,
+  normalizeOverview,
+  normalizeQuizQuestions,
+  normalizeSections,
+  parseBuilderAction,
+  removeExactQuote,
+  removeQuoteFromOverview,
+  reviewIsCurrent,
+  shouldSkipExisting,
+} from "./lesson-card-builder.ts";
 
 function assertEquals(actual: unknown, expected: unknown): void {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
     throw new Error("Expected " + JSON.stringify(expected) + ", received " + JSON.stringify(actual));
   }
+}
+
+function assert(condition: boolean, message: string): void {
+  if (!condition) throw new Error(message);
 }
 
 function assertThrows(fn: () => unknown, expectedName = "TypeError"): void {
@@ -16,9 +34,11 @@ function assertThrows(fn: () => unknown, expectedName = "TypeError"): void {
   throw new Error("Expected " + expectedName + " to be thrown");
 }
 
-Deno.test("builder action defaults to cards and rejects unknown actions", () => {
+Deno.test("builder action parser accepts Phase 3b operations", () => {
   assertEquals(parseBuilderAction(undefined), "cards");
-  assertEquals(parseBuilderAction("sections"), "sections");
+  for (const action of ["sections", "quiz", "check", "resolve", "discard", "approve"]) {
+    assertEquals(parseBuilderAction(action), action);
+  }
   assertThrows(() => parseBuilderAction("rebuild"));
 });
 
@@ -34,12 +54,11 @@ Deno.test("overview requires all five stored overview fields", () => {
   assertThrows(() => normalizeOverview({ ...overview, terms: [] }), "TypeError");
 });
 
-Deno.test("sections are bounded to one through three complete unique sections", () => {
-  const section = (title: string) => ({ title, content: "x".repeat(1800), key_points: ["One", "Two"] });
-  assertEquals(normalizeSections([section("A"), section("B")]).length, 2);
-  assertThrows(() => normalizeSections([]), "TypeError");
+Deno.test("sections follow the source-dependent 500-character hard minimum", () => {
+  const section = (title: string, size = 1500) => ({ title, content: "x".repeat(size), key_points: ["One", "Two"] });
+  assertEquals(normalizeSections([section("A", 700)]).length, 1);
+  assertThrows(() => normalizeSections([section("A", 499)]), "TypeError");
   assertThrows(() => normalizeSections([section("A"), section("A")]), "TypeError");
-  assertThrows(() => normalizeSections([section("A"), { ...section("B"), content: "x".repeat(499) }]), "TypeError");
 });
 
 Deno.test("quiz validation requires 2-3 MCQs and one standalone written question per section", () => {
@@ -52,6 +71,71 @@ Deno.test("quiz validation requires 2-3 MCQs and one standalone written question
   assertEquals(normalizeQuizQuestions(questions, sections).length, 6);
   assertThrows(() => normalizeQuizQuestions(questions.slice(1), sections), "TypeError");
   assertThrows(() => normalizeQuizQuestions(questions.map((q) => q.type === "mcq" ? { ...q, correct_option: 9 } : q), sections), "TypeError");
+});
+
+Deno.test("fact-check mock reports an invented date and filters quotes not found exactly", () => {
+  const checkedText = "The early design used a mechanical counter. On 17 March 1890, the device entered service.";
+  const mockedModelOutput = {
+    findings: [
+      { section_id: "section-1", quote: "On 17 March 1890, the device entered service.", kind: "added_fact", reason: "The source does not state this date or event." },
+      { section_id: "section-1", quote: "The device entered service in 1890.", kind: "added_fact", reason: "This sentence is not present verbatim." },
+    ],
+  };
+  const result = normalizeFactCheck(mockedModelOutput, [{ section_id: "section-1", text: checkedText }]);
+  assertEquals(result.findings.length, 1);
+  assertEquals(result.findings[0].kind, "added_fact");
+  assertEquals(result.findings[0].quote, "On 17 March 1890, the device entered service.");
+  assertEquals(result.unmatched, 1);
+});
+
+Deno.test("fact-check rejects malformed output instead of treating it as clean", () => {
+  assertThrows(() => normalizeFactCheck({ findings: "none" }, [{ section_id: "s1", text: "text" }]), "TypeError");
+  assertThrows(() => normalizeFactCheck({
+    findings: [{ section_id: "s1", quote: "sentence", kind: "unknown", reason: "reason" }],
+  }, [{ section_id: "s1", text: "sentence" }]), "TypeError");
+});
+
+Deno.test("finding decisions survive a re-check and new findings remain open", () => {
+  const previous = [
+    { id: "keep-1", section_id: "s1", quote: "An analogy.", kind: "added_explanation" as const, reason: "Review this.", status: "kept" as const },
+    { id: "del-1", section_id: "s1", quote: "A false date.", kind: "added_fact" as const, reason: "Unsupported.", status: "deleted" as const },
+  ];
+  const fresh = [
+    { id: "new-1", section_id: "s1", quote: "An analogy.", kind: "added_explanation" as const, reason: "Still noted.", status: "open" as const },
+    { id: "new-2", section_id: "s1", quote: "A new claim.", kind: "added_fact" as const, reason: "Unsupported.", status: "open" as const },
+  ];
+  const merged = mergeFindingStatuses(previous, fresh);
+  assertEquals(merged.map((finding) => finding.status), ["kept", "open", "deleted"]);
+  assertEquals(merged[0].id, "keep-1");
+  assertEquals(hasOpenFindings(merged), true);
+  assertEquals(hasOpenFindings([merged[0], merged[2]]), false);
+});
+
+Deno.test("fact checker selects the other model from the section writer", () => {
+  assertEquals(factCheckerModel("gemma-4-31b-it"), "gemini-3.1-flash-lite");
+  assertEquals(factCheckerModel("gemini-3.1-flash-lite"), "gemma-4-31b-it");
+  assertEquals(factCheckerModel(null), "gemini-3.1-flash-lite");
+});
+
+Deno.test("approval requires a checked current hash and no open findings", () => {
+  const clean = { content_hash: "abc", checked_at: "2026-12-26T00:00:00Z", findings: [] };
+  assertEquals(reviewIsCurrent(clean, "abc"), true);
+  assertEquals(reviewIsCurrent(clean, "changed"), false);
+  assertEquals(reviewIsCurrent({ ...clean, findings: [{ id: "x", section_id: "s1", quote: "x", kind: "added_fact" as const, reason: "r", status: "open" as const }] }, "abc"), false);
+  assertEquals(reviewIsCurrent({ ...clean, checked_at: null }, "abc"), false);
+});
+
+Deno.test("sentence removal updates only an exact quote and keeps surrounding text readable", () => {
+  assertEquals(removeExactQuote("First sentence. Invented date sentence. Last sentence.", "Invented date sentence."), "First sentence. Last sentence.");
+  assertEquals(removeExactQuote("Keep this text.", "missing sentence"), null);
+  const overview = { key_points: ["First point.", "Unsupported date."] };
+  const result = removeQuoteFromOverview(overview, "Unsupported date.");
+  assertEquals(result.removed, true);
+  assertEquals((result.overview as { key_points: string[] }).key_points, ["First point."]);
+});
+
+Deno.test("joined card content is deterministic and follows section order", () => {
+  assertEquals(buildJoinedContent([{ title: "First", content: "A" }, { title: "Second", content: "B" }]), "## First\n\nA\n\n## Second\n\nB");
 });
 
 Deno.test("builder never overwrites an existing phase output", () => {

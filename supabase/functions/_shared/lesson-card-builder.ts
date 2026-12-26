@@ -1,9 +1,11 @@
-export type BuilderAction = "cards" | "sections" | "quiz";
+export type BuilderAction = "cards" | "sections" | "quiz" | "check" | "resolve" | "discard" | "approve";
 
 export function parseBuilderAction(value: unknown): BuilderAction {
   if (value === undefined || value === null || value === "") return "cards";
-  if (value === "cards" || value === "sections" || value === "quiz") return value;
-  throw new TypeError("action must be cards, sections, or quiz");
+  if (value === "cards" || value === "sections" || value === "quiz" ||
+      value === "check" || value === "resolve" || value === "discard" ||
+      value === "approve") return value;
+  throw new TypeError("action must be cards, sections, quiz, check, resolve, discard, or approve");
 }
 
 export interface SectionDraft {
@@ -25,9 +27,8 @@ const clean = (value: unknown, max: number): string =>
 
 const stringList = (value: unknown, min: number, max: number, itemMax = 240): string[] => {
   if (!Array.isArray(value)) return [];
-  return value.map((item) => clean(item, itemMax)).filter(Boolean).slice(0, max).length >= min
-    ? value.map((item) => clean(item, itemMax)).filter(Boolean).slice(0, max)
-    : [];
+  const items = value.map((item) => clean(item, itemMax)).filter(Boolean).slice(0, max);
+  return items.length >= min ? items : [];
 };
 
 export function normalizeOverview(value: unknown): OverviewDraft {
@@ -133,6 +134,134 @@ export function normalizeQuizQuestions(value: unknown, sections: QuizSection[]):
   }
   if (result.length !== value.length) throw new TypeError("not all questions could be validated");
   return result;
+}
+
+export type FindingKind = "added_fact" | "added_explanation" | "contradiction";
+export type FindingStatus = "open" | "kept" | "deleted";
+export interface FactFinding {
+  id: string;
+  section_id: string;
+  quote: string;
+  kind: FindingKind;
+  reason: string;
+  status: FindingStatus;
+}
+export interface FactCheckTarget {
+  section_id: string;
+  text: string;
+}
+export interface NormalizedFactCheck {
+  findings: FactFinding[];
+  unmatched: number;
+}
+
+export function normalizeFactCheck(value: unknown, targets: FactCheckTarget[]): NormalizedFactCheck {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError("fact-check response must be an object");
+  }
+  const row = value as Record<string, unknown>;
+  if (!Array.isArray(row.findings)) throw new TypeError("fact-check response must contain a findings array");
+  const targetById = new Map(targets.map((target) => [target.section_id, target.text]));
+  const findings: FactFinding[] = [];
+  const seen = new Set<string>();
+  let unmatched = 0;
+  for (const item of row.findings.slice(0, 100)) {
+    const finding = item && typeof item === "object" ? item as Record<string, unknown> : {};
+    const section_id = clean(finding.section_id, 100);
+    const quote = clean(finding.quote, 1500);
+    const kind = finding.kind;
+    const reason = clean(finding.reason, 700);
+    const target = targetById.get(section_id);
+    if (!target || !quote || !reason ||
+        (kind !== "added_fact" && kind !== "added_explanation" && kind !== "contradiction")) {
+      throw new TypeError("fact-check finding has an invalid target, quote, kind, or reason");
+    }
+    if (!target.includes(quote)) {
+      unmatched++;
+      continue;
+    }
+    const identity = section_id + "\u0000" + kind + "\u0000" + quote;
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    findings.push({ id: crypto.randomUUID(), section_id, quote, kind, reason, status: "open" });
+  }
+  return { findings, unmatched };
+}
+
+export function mergeFindingStatuses(previous: FactFinding[], fresh: FactFinding[]): FactFinding[] {
+  const previousByKey = new Map(previous.map((finding) => [
+    finding.section_id + "\u0000" + finding.kind + "\u0000" + finding.quote,
+    finding,
+  ]));
+  const freshKeys = new Set(fresh.map((finding) =>
+    finding.section_id + "\u0000" + finding.kind + "\u0000" + finding.quote
+  ));
+  const merged = fresh.map((finding) => {
+    const old = previousByKey.get(finding.section_id + "\u0000" + finding.kind + "\u0000" + finding.quote);
+    return old ? { ...finding, id: old.id, status: old.status } : finding;
+  });
+  for (const old of previous) {
+    const key = old.section_id + "\u0000" + old.kind + "\u0000" + old.quote;
+    if (freshKeys.has(key) || old.status === "deleted") continue;
+    merged.push({ ...old, status: "kept" });
+  }
+  return merged;
+}
+
+export function factCheckerModel(writerModel: string | null | undefined): "gemini-3.1-flash-lite" | "gemma-4-31b-it" {
+  return writerModel === "gemini-3.1-flash-lite" ? "gemma-4-31b-it" : "gemini-3.1-flash-lite";
+}
+
+export function hasOpenFindings(findings: readonly FactFinding[] | null | undefined): boolean {
+  return (findings ?? []).some((finding) => finding.status === "open");
+}
+
+export function reviewIsCurrent(
+  review: { content_hash?: string | null; checked_at?: string | null; findings?: FactFinding[] | null } | null | undefined,
+  currentHash: string,
+): boolean {
+  return !!review?.checked_at && review.content_hash === currentHash && !hasOpenFindings(review.findings);
+}
+
+export function removeExactQuote(text: string, quote: string): string | null {
+  if (!quote) return null;
+  const index = text.indexOf(quote);
+  if (index < 0) return null;
+  const before = text.slice(0, index);
+  const after = text.slice(index + quote.length);
+  return (before + after)
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([,.;!?])/g, "$1")
+    .replace(/([.!?])\s*[.!?]+/g, "$1")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export function removeQuoteFromOverview(value: unknown, quote: string): { overview: unknown; removed: boolean } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { overview: value, removed: false };
+  let removed = false;
+  const visit = (item: unknown): unknown => {
+    if (removed) return item;
+    if (typeof item === "string") {
+      const next = removeExactQuote(item, quote);
+      if (next !== null) {
+        removed = true;
+        return next;
+      }
+      return item;
+    }
+    if (Array.isArray(item)) return item.map(visit).filter((child) => child !== "");
+    if (item && typeof item === "object") {
+      return Object.fromEntries(Object.entries(item as Record<string, unknown>).map(([key, child]) => [key, visit(child)]));
+    }
+    return item;
+  };
+  return { overview: visit(value), removed };
+}
+
+export function buildJoinedContent(sections: Array<{ title: string; content: string }>): string {
+  return sections.map((section) => "## " + section.title + "\n\n" + section.content).join("\n\n");
 }
 
 export function shouldSkipExisting(rows: readonly unknown[] | null | undefined): boolean {

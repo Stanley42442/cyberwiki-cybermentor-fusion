@@ -15,7 +15,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { redactSecrets } from '../_shared/guard.ts';
-import { parseBuilderAction, normalizeOverview, normalizeQuizQuestions, normalizeSections, shouldSkipExisting } from '../_shared/lesson-card-builder.ts';
+import { buildJoinedContent, factCheckerModel, mergeFindingStatuses, normalizeFactCheck, normalizeOverview, normalizeQuizQuestions, normalizeSections, parseBuilderAction, removeExactQuote, removeQuoteFromOverview, reviewIsCurrent, shouldSkipExisting, type FactFinding } from '../_shared/lesson-card-builder.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -174,6 +174,58 @@ async function generateGemmaFirst(system: string, user: string, deadline: number
   throw new Error('Section/quiz generation failed: ' + errs.join(' | '));
 }
 
+
+async function hashCardContent(sections: Array<{ id: string; title: string; content: string; key_points: string[] }>, overview: unknown): Promise<string> {
+  const payload = JSON.stringify({
+    sections: sections.map((section) => ({ id: section.id, title: section.title, content: section.content, key_points: section.key_points ?? [] })),
+    overview,
+  });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+  return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function overviewText(value: unknown): string {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return '';
+  const row = value as Record<string, unknown>;
+  const lines: string[] = [];
+  for (const point of Array.isArray(row.key_points) ? row.key_points : []) {
+    if (typeof point === 'string') lines.push(point);
+  }
+  for (const item of Array.isArray(row.terms) ? row.terms : []) {
+    if (item && typeof item === 'object') {
+      const term = item as Record<string, unknown>;
+      if (typeof term.term === 'string' && typeof term.definition === 'string') lines.push(term.term + ' — ' + term.definition);
+    }
+  }
+  for (const key of ['common_mistake', 'simple_terms', 'real_world']) {
+    if (typeof row[key] === 'string') lines.push(row[key] as string);
+  }
+  return lines.join('\\n');
+}
+
+async function loadStudyNoteSlice(sb: ReturnType<typeof createClient>, card: { course_id: string; topic_id: string }): Promise<string | null> {
+  const [{ data: topics, error: topicError }, { data: note, error: noteError }] = await Promise.all([
+    sb.from('course_topics').select('id, name, source_section').eq('course_id', card.course_id).order('topic_order', { ascending: true }),
+    sb.from('study_notes').select('content').eq('course_id', card.course_id).maybeSingle(),
+  ]);
+  if (topicError || noteError) throw new Error('Could not load study-note material for fact checking');
+  const index = (topics ?? []).findIndex((topic: { id: string }) => topic.id === card.topic_id);
+  if (index < 0 || !note?.content) return null;
+  const topic = topics![index];
+  const next = topics![index + 1] ?? null;
+  return sliceSection(note.content as string, topic.source_section, topic.name, next?.source_section ?? next?.name ?? null);
+}
+
+async function loadReviewCard(sb: ReturnType<typeof createClient>, cardId: string) {
+  const [{ data: card, error: cardError }, { data: sections, error: sectionError }, { data: review, error: reviewError }] = await Promise.all([
+    sb.from('lesson_cards').select('id, course_id, topic_id, level, title, content, overview, status').eq('id', cardId).maybeSingle(),
+    sb.from('lesson_cards').select('id, title, content, key_points, status').eq('parent_id', cardId).eq('level', 'point').order('position'),
+    sb.from('lesson_card_reviews').select('card_id, source_content, findings, content_hash, checked_at, writer_model').eq('card_id', cardId).maybeSingle(),
+  ]);
+  if (cardError || sectionError || reviewError) throw new Error('Could not load the card review state');
+  return { card, sections: sections ?? [], review };
+}
+
 Deno.serve(async (req) => {
   const started = Date.now();
   const requestId = crypto.randomUUID();
@@ -198,7 +250,7 @@ Deno.serve(async (req) => {
     const isCron = !!cronSecret && req.headers.get('x-cron-secret') === cronSecret;
     logEvent('request.started', { cron: isCron, method: req.method });
     let input: Record<string, unknown> = {};
-    let action: 'cards' | 'sections' | 'quiz' = 'cards';
+    let action: 'cards' | 'sections' | 'quiz' | 'check' | 'resolve' | 'discard' | 'approve' = 'cards';
     let courseId = '';
     let topicId = '';
 
@@ -250,12 +302,219 @@ Deno.serve(async (req) => {
         }
         courseId = input.courseId.trim();
         topicId = input.topicId.trim();
-      } else if (typeof input.cardId !== 'string' || !input.cardId.trim()) {
-        return json({ error: 'cardId must be a non-empty string' }, 400);
+      } else if (action === 'approve') {
+        if (typeof input.topicId !== 'string' || !input.topicId.trim()) {
+          return json({ error: 'topicId must be a non-empty string' }, 400);
+        }
+        topicId = input.topicId.trim();
+      } else {
+        if (typeof input.cardId !== 'string' || !input.cardId.trim()) {
+          return json({ error: 'cardId must be a non-empty string' }, 400);
+        }
+        if (action === 'resolve' &&
+            (typeof input.findingId !== 'string' || !input.findingId.trim() ||
+             (input.operation !== 'keep' && input.operation !== 'delete'))) {
+          return json({ error: 'resolve requires findingId and operation keep|delete' }, 400);
+        }
       }
       actionName = action;
     }
     logEvent('builder.started');
+
+
+    if (action === 'approve') {
+      const targetStatus = input.status === 'draft' ? 'draft' : 'approved';
+      if (input.status !== undefined && input.status !== 'draft' && input.status !== 'approved') {
+        return json({ error: 'status must be approved or draft' }, 400);
+      }
+      const { data: topicCards, error: cardsError } = await sb.from('lesson_cards')
+        .select('id, status, overview').eq('topic_id', topicId).eq('level', 'subtopic');
+      if (cardsError) throw new Error('Could not load topic cards for approval: ' + cardsError.message);
+      if (!topicCards?.length) return json({ error: 'This topic has no subtopic cards to approve' }, 409);
+      if (targetStatus === 'draft') {
+        const { error: unapproveError } = await sb.from('lesson_cards')
+          .update({ status: 'draft', updated_at: new Date().toISOString() }).eq('topic_id', topicId);
+        if (unapproveError) throw new Error('Could not move topic cards back to draft: ' + unapproveError.message);
+        logEvent('builder.completed', { stage: 'unapprove', cards: topicCards.length });
+        return json({ success: true, action, cards: topicCards.length, status: 'draft' });
+      }
+      if (topicCards.some((card: { status: string }) => card.status !== 'draft')) {
+        return json({ error: 'Approved cards are immutable; unapprove the topic before changing its cards' }, 409);
+      }
+      const cardIds = topicCards.map((card: { id: string }) => card.id);
+      const [{ data: allSections, error: sectionsError }, { data: reviews, error: reviewsError }] = await Promise.all([
+        sb.from('lesson_cards').select('id, parent_id, title, content, key_points').in('parent_id', cardIds).eq('level', 'point').order('position'),
+        sb.from('lesson_card_reviews').select('card_id, findings, content_hash, checked_at').in('card_id', cardIds),
+      ]);
+      if (sectionsError || reviewsError) throw new Error('Could not load section fact-check state');
+      for (const card of topicCards as Array<{ id: string; overview: unknown }>) {
+        const sections = (allSections ?? []).filter((section: { parent_id: string }) => section.parent_id === card.id);
+        const review = (reviews ?? []).find((item: { card_id: string }) => item.card_id === card.id);
+        if (!sections.length || !card.overview || !review) {
+          return json({ error: 'Every subtopic needs sections, an overview and a completed fact check before approval' }, 409);
+        }
+        const hash = await hashCardContent(sections, card.overview);
+        if (!reviewIsCurrent(review as { content_hash?: string; checked_at?: string | null; findings?: FactFinding[] }, hash)) {
+          return json({ error: 'Fact check is missing, stale, or has open findings. Check and resolve every card before approval.' }, 409);
+        }
+      }
+      const { error: updateError } = await sb.from('lesson_cards')
+        .update({ status: targetStatus, updated_at: new Date().toISOString() }).eq('topic_id', topicId);
+      if (updateError) throw new Error('Could not approve the topic cards: ' + updateError.message);
+      logEvent('builder.completed', { stage: 'approve', cards: topicCards.length });
+      return json({ success: true, action, cards: topicCards.length, status: 'approved' });
+    }
+
+    if (action === 'check') {
+      const cardId = String(input.cardId).trim();
+      const { card, sections, review } = await loadReviewCard(sb, cardId);
+      if (!card || card.level !== 'subtopic') return json({ error: 'A subtopic lesson card is required' }, 404);
+      if (card.status !== 'draft') return json({ error: 'Approved cards are immutable in the fact checker' }, 409);
+      if (!sections.length || !card.overview) return json({ error: 'Build sections and the stored overview before checking facts' }, 409);
+      const source = await loadStudyNoteSlice(sb, card);
+      if (!source || source.trim().length < 100) {
+        return json({ checked: false, error: 'The study-note slice for this card could not be located; it was not marked checked' }, 422);
+      }
+      const contentHash = await hashCardContent(sections, card.overview);
+      const targets = [
+        ...sections.map((section: { id: string; content: string }) => ({ section_id: section.id, text: section.content })),
+        { section_id: 'overview', text: overviewText(card.overview) },
+      ];
+      const checkedContent = sections.map((section: { id: string; title: string; content: string }) =>
+        'SECTION ID: ' + section.id + '\\nTITLE: ' + section.title + '\\nTEXT:\\n' + section.content
+      ).join('\\n\\n---\\n\\n') + '\\n\\nOVERVIEW (section_id = "overview"):\\n' + overviewText(card.overview);
+      const system = 'You are a strict source-grounded fact checker. Return only one valid JSON object, with no markdown or commentary.';
+      const user = 'Compare the checked teaching text with the source study-note slice. The study note defines the syllabus and is the only authority for dates, people, products, standards, statistics and factual figures. ' +
+        'Return every sentence in the checked text that is not supported by the source, including a contradiction, a new factual claim, or an added explanation that goes beyond what the source supports. ' +
+        'Use kind "contradiction" when it conflicts with the source, "added_fact" for unsupported specific facts (dates, people, products, standards, statistics, factual figures), and "added_explanation" for added explanatory material, mechanisms, analogies or examples not supported by the source. ' +
+        'Do not flag a sentence merely because it explains a source concept in clearer language; flag only if the claim goes beyond or conflicts with the source. ' +
+        'Each quote must be copied exactly, as one complete sentence from the checked text. section_id must be one of the supplied section UUIDs or the literal "overview". ' +
+        'Return exactly {"findings":[{"section_id":"...","quote":"exact full sentence","kind":"added_fact|added_explanation|contradiction","reason":"why the source does not support it"}]}. Return an empty findings array only when every sentence is supported. ' +
+        '\\n\\nSOURCE STUDY-NOTE SLICE:\\n' + source + '\\n\\nCHECKED SECTIONS AND OVERVIEW:\\n' + checkedContent;
+      const writerModel = (review as { writer_model?: string | null } | null)?.writer_model ?? 'gemma-4-31b-it';
+      const checkerModel = factCheckerModel(writerModel);
+      let raw: string;
+      try {
+        raw = await callGoogle(checkerModel, system, user, 8192, deadline, 70_000);
+      } catch (error) {
+        logEvent('fact_check.failed', { model: checkerModel, reason: redactSecrets((error as Error).message) });
+        return json({ checked: false, error: 'Fact check failed; this card remains unchecked' }, 502);
+      }
+      const parsed = parseObject(raw);
+      if (!parsed || !Array.isArray(parsed.findings)) {
+        logEvent('fact_check.invalid_output', { model: checkerModel });
+        return json({ checked: false, error: 'Fact checker returned invalid output; this card remains unchecked' }, 502);
+      }
+      let normalized;
+      try {
+        normalized = normalizeFactCheck(parsed, targets);
+      } catch (error) {
+        logEvent('fact_check.invalid_output', { model: checkerModel, reason: (error as Error).message });
+        return json({ checked: false, error: 'Fact checker returned invalid output; this card remains unchecked' }, 502);
+      }
+      const previous = Array.isArray((review as { findings?: unknown } | null)?.findings)
+        ? (review as { findings: FactFinding[] }).findings
+        : [];
+      const findings = mergeFindingStatuses(previous, normalized.findings);
+      const now = new Date().toISOString();
+      const { error: saveError } = await sb.from('lesson_card_reviews').upsert({
+        card_id: cardId,
+        source_content: (review as { source_content?: string } | null)?.source_content ?? card.content,
+        findings,
+        content_hash: contentHash,
+        checked_at: now,
+        unmatched_count: normalized.unmatched,
+        writer_model: (review as { writer_model?: string | null } | null)?.writer_model ?? null,
+        updated_at: now,
+      }, { onConflict: 'card_id' });
+      if (saveError) throw new Error('Could not save fact-check results: ' + saveError.message);
+      logEvent('fact_check.completed', { model: checkerModel, findings: findings.length, open: findings.filter((finding) => finding.status === 'open').length, unmatched: normalized.unmatched });
+      return json({ success: true, checked: true, model: checkerModel, findings, unmatched: normalized.unmatched });
+    }
+
+    if (action === 'resolve') {
+      const cardId = String(input.cardId).trim();
+      const { card, sections, review } = await loadReviewCard(sb, cardId);
+      if (!card || card.level !== 'subtopic') return json({ error: 'A subtopic lesson card is required' }, 404);
+      if (card.status !== 'draft') return json({ error: 'Approved cards are immutable in fact review' }, 409);
+      if (!review || !Array.isArray(review.findings)) return json({ error: 'Run Check facts before resolving findings' }, 409);
+      const findings = review.findings as FactFinding[];
+      const index = findings.findIndex((finding) => finding.id === input.findingId);
+      if (index < 0) return json({ error: 'Fact-check finding not found' }, 404);
+      if (findings[index].status !== 'open') return json({ error: 'This finding has already been resolved' }, 409);
+      if (input.operation === 'keep') {
+        findings[index] = { ...findings[index], status: 'kept' };
+        const { error } = await sb.from('lesson_card_reviews').update({ findings, updated_at: new Date().toISOString() }).eq('card_id', cardId);
+        if (error) throw new Error('Could not save finding decision: ' + error.message);
+        logEvent('fact_check.finding_kept', { finding_id: input.findingId });
+        return json({ success: true, finding_id: input.findingId, status: 'kept' });
+      }
+
+      const finding = findings[index];
+      let updatedSections = sections;
+      let updatedOverview = card.overview;
+      let removed = false;
+      if (finding.section_id === 'overview') {
+        const result = removeQuoteFromOverview(card.overview, finding.quote);
+        updatedOverview = result.overview as typeof card.overview;
+        removed = result.removed;
+      } else {
+        const sectionIndex = sections.findIndex((section: { id: string }) => section.id === finding.section_id);
+        if (sectionIndex >= 0) {
+          const updatedText = removeExactQuote(sections[sectionIndex].content, finding.quote);
+          if (updatedText !== null) {
+            updatedSections = sections.map((section: { id: string; content: string }) =>
+              section.id === finding.section_id ? { ...section, content: updatedText } : section
+            );
+            const { error: sectionUpdateError } = await sb.from('lesson_cards')
+              .update({ content: updatedText, updated_at: new Date().toISOString() }).eq('id', finding.section_id).eq('status', 'draft');
+            if (sectionUpdateError) throw new Error('Could not update the section: ' + sectionUpdateError.message);
+            removed = true;
+          }
+        }
+      }
+      if (!removed) return json({ error: 'The exact quoted sentence is no longer present; re-run Check facts' }, 409);
+      const joinedContent = buildJoinedContent(updatedSections);
+      const { error: cardUpdateError } = await sb.from('lesson_cards')
+        .update({ content: joinedContent, overview: updatedOverview, updated_at: new Date().toISOString() })
+        .eq('id', cardId).eq('status', 'draft');
+      if (cardUpdateError) throw new Error('Could not update the parent card: ' + cardUpdateError.message);
+      const { error: quizDeleteError } = await sb.from('quiz_questions')
+        .delete().eq('card_id', cardId).eq('status', 'draft');
+      if (quizDeleteError) throw new Error('Sentence removed, but draft quiz cleanup failed: ' + quizDeleteError.message);
+      findings[index] = { ...finding, status: 'deleted' };
+      const nextHash = await hashCardContent(updatedSections, updatedOverview);
+      const { error: reviewUpdateError } = await sb.from('lesson_card_reviews').update({
+        findings, content_hash: nextHash, checked_at: null, updated_at: new Date().toISOString(),
+      }).eq('card_id', cardId);
+      if (reviewUpdateError) throw new Error('Sentence removed, but review state could not be updated: ' + reviewUpdateError.message);
+      logEvent('fact_check.sentence_deleted', { finding_id: input.findingId, draft_quiz_removed: true });
+      return json({ success: true, finding_id: input.findingId, status: 'deleted', recheck_required: true, draft_quiz_removed: true });
+    }
+
+    if (action === 'discard') {
+      const cardId = String(input.cardId).trim();
+      const { card, sections, review } = await loadReviewCard(sb, cardId);
+      if (!card || card.level !== 'subtopic') return json({ error: 'A subtopic lesson card is required' }, 404);
+      if (card.status !== 'draft') return json({ error: 'Discard is available only for draft cards; approved cards are never changed' }, 409);
+      if (sections.some((section: { status: string }) => section.status !== 'draft')) {
+        return json({ error: 'Discard is blocked because one or more sections are not drafts' }, 409);
+      }
+      const sourceContent = (review as { source_content?: string } | null)?.source_content ?? card.content;
+      const { error: quizError } = await sb.from('quiz_questions').delete().eq('card_id', cardId);
+      if (quizError) throw new Error('Could not remove the card quiz: ' + quizError.message);
+      if (sections.length) {
+        const { error: sectionError } = await sb.from('lesson_cards').delete().in('id', sections.map((section: { id: string }) => section.id)).eq('status', 'draft');
+        if (sectionError) throw new Error('Could not remove draft sections: ' + sectionError.message);
+      }
+      const { error: cardError } = await sb.from('lesson_cards')
+        .update({ content: sourceContent, overview: null, updated_at: new Date().toISOString() }).eq('id', cardId).eq('status', 'draft');
+      if (cardError) throw new Error('Could not restore source card content: ' + cardError.message);
+      const { error: reviewError } = await sb.from('lesson_card_reviews').delete().eq('card_id', cardId);
+      if (reviewError) throw new Error('Card was restored but its review row could not be removed: ' + reviewError.message);
+      logEvent('builder.completed', { stage: 'discard', sections: sections.length });
+      return json({ success: true, action, restored_source: true, sections_removed: sections.length });
+    }
 
     if (action === 'sections') {
       const cardId = String(input.cardId).trim();
@@ -285,15 +544,19 @@ Deno.serve(async (req) => {
       const material = topic && note?.content
         ? sliceSection(note.content as string, topic.source_section, topic.name, next?.source_section ?? next?.name ?? null)
         : null;
+      if (!material || material.trim().length < 100) {
+        return json({ error: 'Could not locate the study-note slice for this card; sections were not generated' }, 422);
+      }
 
       const system = 'You are a careful curriculum designer. Return only one valid JSON object, without markdown fences or commentary.';
       const user = 'Prepare the sectioned teaching version of this one subtopic card. Return exactly this shape: ' +
         '{"sections":[{"title":"...","content":"...","key_points":["...","..."]}],"overview":{"key_points":["...","...","..."],"terms":[{"term":"...","definition":"..."}],"common_mistake":"...","simple_terms":"...","real_world":"..."}}. ' +
-        'Create 1 to 3 non-overlapping sections in teaching order. Each section is a complete standalone lesson with a precise explanation and any worked example supported by the source. Its length follows the material: up to 3,500 characters, never under 600, and never padded. Use a single section when the material is short. Include 2 to 6 section key points. ' +
+        'Create 1 to 3 non-overlapping sections in teaching order. Each section is a complete standalone lesson. Target 1,500 to 3,500 characters, but follow the material: the hard minimum is 500 characters and you must never pad to reach a target. Use one section when the material is short. Include 2 to 6 section key points. ' +
         'The overview key_points must contain 3 to 6 concise takeaways; terms must contain 3 to 8 term/definition pairs; common_mistake, simple_terms and real_world must each be useful, specific prose. ' +
-        'Use only facts, names, numbers and examples found in the source card or the study material. The card sets the scope: ' +
-        'take extra depth from the study material only where it belongs to this card. Do not cover the sibling cards. ' +
-        'Do not invent facts. Do not write quiz questions here. ' +
+        'The card and its study-note slice together define the syllabus, concepts, definitions, key points and teaching order. The card sets the scope; use the study-note slice for depth only where it belongs to this card. Never cover sibling cards. ' +
+        'You MAY add clear explanations of how something works, why it matters, worked examples with explicitly made-up illustrative values, and analogies. ' +
+        'You MUST NOT add unsupported dates, names of people or products, standards, statistics or factual figures, and you must never contradict the source. Do not present illustrative values as historical or measured facts. ' +
+        'Do not write quiz questions here. ' +
         '\n\nSIBLING CARDS (out of scope): ' + (siblings ?? []).map((s: { title: string }) => s.title).join('; ') +
         '\n\nCARD TITLE: ' + card.title + '\nCARD KEY POINTS: ' + JSON.stringify(card.key_points ?? []) +
         '\n\nSOURCE CARD CONTENT:\n' + String(card.content ?? '').slice(0, 14000) +
@@ -338,14 +601,30 @@ Deno.serve(async (req) => {
         await sb.from('lesson_cards').delete().in('id', insertedSections.map((section: { id: string }) => section.id));
         throw new Error('Could not update the parent card: ' + updateError.message);
       }
-      logEvent('builder.completed', { stage: 'sections', model, sections: insertedSections.length, overview: true });
+      const hash = await hashCardContent(
+        insertedSections.map((section: { id: string; title: string; position: number }) => ({
+          ...sections[section.position],
+          id: section.id,
+        })),
+        overview,
+      );
+      const { error: reviewError } = await sb.from('lesson_card_reviews').upsert({
+        card_id: card.id, source_content: card.content, findings: [], content_hash: hash,
+        checked_at: null, writer_model: model, updated_at: new Date().toISOString(),
+      }, { onConflict: 'card_id' });
+      if (reviewError) {
+        await sb.from('lesson_cards').delete().in('id', insertedSections.map((section: { id: string }) => section.id));
+        await sb.from('lesson_cards').update({ content: card.content, overview: null }).eq('id', card.id).eq('status', 'draft');
+        throw new Error('Could not save the review baseline: ' + reviewError.message);
+      }
+      logEvent('builder.completed', { stage: 'sections', model, sections: insertedSections.length, overview: true, fact_check_required: true });
       return json({ success: true, action, model, card: card.title, sections: insertedSections.length, overview: true });
     }
 
     if (action === 'quiz') {
       const cardId = String(input.cardId).trim();
       const { data: card, error: cardError } = await sb.from('lesson_cards')
-        .select('id, title, level, status').eq('id', cardId).maybeSingle();
+        .select('id, title, level, status, overview').eq('id', cardId).maybeSingle();
       if (cardError) throw new Error('Could not load the selected lesson card: ' + cardError.message);
       if (!card || card.level !== 'subtopic') return json({ error: 'A subtopic lesson card is required' }, 404);
 
@@ -353,6 +632,13 @@ Deno.serve(async (req) => {
         .select('id, title, content, key_points').eq('parent_id', cardId).eq('level', 'point').order('position');
       if (sectionError) throw new Error('Could not load card sections: ' + sectionError.message);
       if (!sections?.length) return json({ error: 'Build and review the card sections before generating its quiz' }, 409);
+      const { data: review, error: reviewError } = await sb.from('lesson_card_reviews')
+        .select('card_id, findings, content_hash, checked_at').eq('card_id', cardId).maybeSingle();
+      if (reviewError) throw new Error('Could not load the card fact-check state: ' + reviewError.message);
+      const currentHash = await hashCardContent(sections, card.overview);
+      if (!reviewIsCurrent(review as { content_hash?: string; checked_at?: string | null; findings?: FactFinding[] }, currentHash)) {
+        return json({ error: 'Check facts, resolve every open finding and re-check after any edits before building the quiz' }, 409);
+      }
 
       const { data: existingQuestions, error: questionReadError } = await sb.from('quiz_questions')
         .select('id').eq('card_id', cardId);

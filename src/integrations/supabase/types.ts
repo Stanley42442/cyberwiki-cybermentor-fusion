@@ -825,6 +825,50 @@ export type Database = {
           },
         ]
       }
+      lesson_card_reviews: {
+        Row: {
+          card_id: string
+          source_content: string
+          findings: Json
+          content_hash: string
+          checked_at: string | null
+          writer_model: string | null
+          unmatched_count: number
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          card_id: string
+          source_content: string
+          findings?: Json
+          content_hash: string
+          checked_at?: string | null
+          writer_model?: string | null
+          unmatched_count?: number
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          card_id?: string
+          source_content?: string
+          findings?: Json
+          content_hash?: string
+          checked_at?: string | null
+          writer_model?: string | null
+          unmatched_count?: number
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lesson_card_reviews_card_id_fkey"
+            columns: ["card_id"]
+            isOneToOne: true
+            referencedRelation: "lesson_cards"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       quiz_questions: {
         Row: {
           id: string
