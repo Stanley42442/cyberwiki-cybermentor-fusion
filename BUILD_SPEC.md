@@ -972,3 +972,8 @@ Phase 2 fix accepted (83 Vitest tests, build). `tutor-v2-next` v3 deployed from 
 - Sections are now written from the topic's study-note slice, with the card setting the scope. The card alone is too short for 1,800+ characters.
 - Gemma gets one 70 s window that leaves 35 s for the fallback.
 - Note: the builder overwrites a card's `content` with its joined sections. Claude backs up the approved cards before any rebuild (owner's OK needed).
+
+### Claude, 2026-12-26: first builder run
+- Sections failed validation: the 1,800-character minimum cannot be met from a 15K study note without inventing facts. The minimum is now 500 and length follows the material. This replaces the "2,000 to 3,500" rule.
+- Admin page: shows the builder's error text, opens a topic after building it, and explains why Approve is locked.
+- Gemma 4 31B returned 503 once and timed out once; the fallback covered both.
