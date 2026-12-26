@@ -1041,3 +1041,9 @@ Phase 2 fix accepted (83 Vitest tests, build). `tutor-v2-next` v3 deployed from 
 - Sections failed validation: the 1,800-character minimum cannot be met from a 15K study note without inventing facts. The minimum is now 500 and length follows the material. This replaces the "2,000 to 3,500" rule.
 - Admin page: shows the builder's error text, opens a topic after building it, and explains why Approve is locked.
 - Gemma 4 31B returned 503 once and timed out once; the fallback covered both.
+
+### Claude review of Phase 3b @ 59bdb54 (2026-12-26): accepted with fixes (done by Claude)
+- `removeExactQuote` reformatted the whole section (code indentation, spaces before dots). It now tidies only the seam.
+- Deleting a sentence no longer forces a re-check when the check was current; removal cannot add claims. This replaces the earlier rule.
+- Open findings whose sentence is gone are closed.
+- The checker falls back to the other model if the first fails.

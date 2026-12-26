@@ -237,7 +237,7 @@ const LessonCardsAdmin = () => {
         const detail = response ? await response.json().catch(() => null) : null;
         throw new Error(detail?.error ?? data?.error ?? error?.message ?? 'Could not save finding decision');
       }
-      toast.success(operation === 'keep' ? 'Finding kept for the review record.' : 'Sentence removed. Run Check facts again before approval or quiz generation.');
+      toast.success(operation === 'keep' ? 'Finding kept for the review record.' : 'Sentence removed. Any draft quiz for this card was removed too.');
       await load();
     } catch (error) {
       toast.error('Finding update failed: ' + (error as Error).message);
@@ -406,7 +406,7 @@ const LessonCardsAdmin = () => {
                               </div>
                             ))}
                           {reviewFor(card.id)?.checked_at && !reviewReadyFor(card.id) && (
-                            <p className="text-xs text-muted-foreground">Resolve every open finding, then re-run Check facts after editing before approving or building a quiz.</p>
+                            <p className="text-xs text-muted-foreground">Keep or delete every open finding before approving or building a quiz.</p>
                           )}
                         </div>
                       )}

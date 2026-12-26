@@ -385,13 +385,19 @@ Deno.serve(async (req) => {
         '\n\nSOURCE STUDY-NOTE SLICE:\n' + source + '\n\nCHECKED SECTIONS AND OVERVIEW:\n' + checkedContent;
       const writerModel = (review as { writer_model?: string | null } | null)?.writer_model ?? 'gemma-4-31b-it';
       const checkerModel = factCheckerModel(writerModel);
-      let raw: string;
-      try {
-        raw = await callGoogle(checkerModel, system, user, 8192, deadline, 70_000);
-      } catch (error) {
-        logEvent('fact_check.failed', { model: checkerModel, reason: redactSecrets((error as Error).message) });
-        return json({ checked: false, error: 'Fact check failed; this card remains unchecked' }, 502);
+      let raw = '';
+      let usedModel: string = checkerModel;
+      const fallbackModel = checkerModel === 'gemma-4-31b-it' ? 'gemini-3.1-flash-lite' : 'gemma-4-31b-it';
+      for (const [model, limit] of [[checkerModel, deadline - 35_000], [fallbackModel, deadline]] as const) {
+        try {
+          raw = await callGoogle(model, system, user, 8192, limit, 70_000);
+          usedModel = model;
+          break;
+        } catch (error) {
+          logEvent('fact_check.failed', { model, reason: redactSecrets((error as Error).message) });
+        }
       }
+      if (!raw) return json({ checked: false, error: 'Fact check failed; this card remains unchecked' }, 502);
       const parsed = parseObject(raw);
       if (!parsed || !Array.isArray(parsed.findings)) {
         logEvent('fact_check.invalid_output', { model: checkerModel });
@@ -407,7 +413,9 @@ Deno.serve(async (req) => {
       const previous = Array.isArray((review as { findings?: unknown } | null)?.findings)
         ? (review as unknown as { findings: FactFinding[] }).findings
         : [];
-      const findings = mergeFindingStatuses(previous, normalized.findings);
+      const findings = mergeFindingStatuses(previous, normalized.findings).filter((finding) =>
+        finding.status !== 'open' || !!targets.find((target) => target.section_id === finding.section_id)?.text.includes(finding.quote)
+      );
       const now = new Date().toISOString();
       const { error: saveError } = await sb.from('lesson_card_reviews').upsert({
         card_id: cardId,
@@ -420,8 +428,8 @@ Deno.serve(async (req) => {
         updated_at: now,
       }, { onConflict: 'card_id' });
       if (saveError) throw new Error('Could not save fact-check results: ' + saveError.message);
-      logEvent('fact_check.completed', { model: checkerModel, findings: findings.length, open: findings.filter((finding) => finding.status === 'open').length, unmatched: normalized.unmatched });
-      return json({ success: true, checked: true, model: checkerModel, findings, unmatched: normalized.unmatched });
+      logEvent('fact_check.completed', { model: usedModel, findings: findings.length, open: findings.filter((finding) => finding.status === 'open').length, unmatched: normalized.unmatched });
+      return json({ success: true, checked: true, model: usedModel, findings, unmatched: normalized.unmatched });
     }
 
     if (action === 'resolve') {
@@ -502,14 +510,22 @@ Deno.serve(async (req) => {
         }
         throw new Error('Could not update the parent card: ' + (cardUpdateError?.message ?? 'card is no longer a draft'));
       }
-      findings[index] = { ...finding, status: 'deleted' };
+      const wasCurrent = review.content_hash === await hashCardContent(cardSections, card.overview);
+      const remainingText = finding.section_id === 'overview'
+        ? overviewText(updatedOverview)
+        : updatedSections.find((section) => section.id === finding.section_id)?.content ?? '';
+      findings.forEach((other, i) => {
+        if (i === index || (other.status === 'open' && other.section_id === finding.section_id && !remainingText.includes(other.quote))) {
+          findings[i] = { ...other, status: 'deleted' };
+        }
+      });
       const nextHash = await hashCardContent(updatedSections, updatedOverview);
       const { error: reviewUpdateError } = await sb.from('lesson_card_reviews').update({
-        findings, content_hash: nextHash, checked_at: null, updated_at: new Date().toISOString(),
+        findings, content_hash: nextHash, checked_at: wasCurrent ? review.checked_at : null, updated_at: new Date().toISOString(),
       }).eq('card_id', cardId);
       if (reviewUpdateError) throw new Error('Sentence removed, but review state could not be updated: ' + reviewUpdateError.message);
       logEvent('fact_check.sentence_deleted', { finding_id: input.findingId, draft_quiz_removed: true });
-      return json({ success: true, finding_id: input.findingId, status: 'deleted', recheck_required: true, draft_quiz_removed: true });
+      return json({ success: true, finding_id: input.findingId, status: 'deleted', recheck_required: !wasCurrent, draft_quiz_removed: true });
     }
 
     if (action === 'discard') {

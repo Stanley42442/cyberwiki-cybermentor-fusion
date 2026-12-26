@@ -165,3 +165,9 @@ Deno.test("quiz section titles match despite spacing differences", () => {
   });
   assertEquals(normalizeQuizQuestions([item("mcq"), item("mcq"), item("written")], [{ id: "s1", title: "Section One" }]).length, 3);
 });
+
+Deno.test("deleting a sentence leaves code indentation and lists elsewhere untouched", () => {
+  const text = "Intro stays.  Remove me.\n\n```\nif x:\n    run  .env\n```\n- Gone.\n- Kept.";
+  assertEquals(removeExactQuote(text, "Remove me."), "Intro stays.\n\n```\nif x:\n    run  .env\n```\n- Gone.\n- Kept.");
+  assertEquals(removeExactQuote(text, "Gone."), "Intro stays.  Remove me.\n\n```\nif x:\n    run  .env\n```\n- Kept.");
+});

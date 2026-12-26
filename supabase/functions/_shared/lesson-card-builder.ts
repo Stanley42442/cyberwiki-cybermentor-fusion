@@ -232,11 +232,12 @@ export function removeExactQuote(text: string, quote: string): string | null {
   if (index < 0) return null;
   const before = text.slice(0, index);
   const after = text.slice(index + quote.length);
-  return (before + after)
-    .replace(/[ \t]{2,}/g, " ")
-    .replace(/\s+([,.;!?])/g, "$1")
-    .replace(/([.!?])\s*[.!?]+/g, "$1")
-    .replace(/[ \t]+\n/g, "\n")
+  // Tidy only the seam: code blocks, indentation and lists elsewhere must stay as written.
+  const head = before.replace(/[ \t]+$/, "");
+  const tail = after.replace(/^[ \t]+/, "");
+  const gap = !head || !tail || head.endsWith("\n") || tail.startsWith("\n") ? "" : " ";
+  return (head + gap + tail)
+    .replace(/^[ \t]*(?:[-*]|\d+\.)[ \t]*(?:\n|$)/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
