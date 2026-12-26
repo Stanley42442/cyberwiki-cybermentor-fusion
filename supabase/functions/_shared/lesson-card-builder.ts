@@ -203,7 +203,8 @@ export function mergeFindingStatuses(previous: FactFinding[], fresh: FactFinding
   for (const old of previous) {
     const key = old.section_id + "\u0000" + old.kind + "\u0000" + old.quote;
     if (freshKeys.has(key)) continue;
-    merged.push({ ...old, status: old.status === "deleted" ? "deleted" : "kept" });
+    // Re-checking must never silently resolve a previously open finding.
+    merged.push({ ...old });
   }
   return merged;
 }

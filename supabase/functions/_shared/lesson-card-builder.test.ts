@@ -107,6 +107,11 @@ Deno.test("finding decisions survive a re-check and new findings remain open", (
   assertEquals(merged[0].id, "keep-1");
   assertEquals(hasOpenFindings(merged), true);
   assertEquals(hasOpenFindings([merged[0], merged[2]]), false);
+  const stillOpen = mergeFindingStatuses([
+    { id: "open-1", section_id: "s1", quote: "Still unsupported.", kind: "added_fact", reason: "Source does not say this.", status: "open" },
+  ], []);
+  assertEquals(stillOpen[0].status, "open");
+  assertEquals(hasOpenFindings(stillOpen), true);
 });
 
 Deno.test("fact checker selects the other model from the section writer", () => {
