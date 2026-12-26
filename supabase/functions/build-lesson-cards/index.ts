@@ -454,6 +454,9 @@ Deno.serve(async (req) => {
       const finding = findings[index];
       let updatedSections = cardSections;
       let updatedOverview = card.overview;
+      let changedSectionId: string | null = null;
+      let originalSectionContent: string | null = null;
+      let updatedSectionContent: string | null = null;
       let removed = false;
       if (finding.section_id === 'overview') {
         const result = removeQuoteFromOverview(card.overview, finding.quote);
@@ -462,27 +465,43 @@ Deno.serve(async (req) => {
       } else {
         const sectionIndex = cardSections.findIndex((section: { id: string }) => section.id === finding.section_id);
         if (sectionIndex >= 0) {
-          const updatedText = removeExactQuote(cardSections[sectionIndex].content, finding.quote);
+          const originalText = cardSections[sectionIndex].content;
+          const updatedText = removeExactQuote(originalText, finding.quote);
           if (updatedText !== null) {
-            updatedSections = cardSections.map((section: { id: string; content: string }) =>
+            updatedSections = cardSections.map((section) =>
               section.id === finding.section_id ? { ...section, content: updatedText } : section
             );
-            const { error: sectionUpdateError } = await sb.from('lesson_cards')
-              .update({ content: updatedText, updated_at: new Date().toISOString() }).eq('id', finding.section_id).eq('status', 'draft');
-            if (sectionUpdateError) throw new Error('Could not update the section: ' + sectionUpdateError.message);
+            changedSectionId = finding.section_id;
+            originalSectionContent = originalText;
+            updatedSectionContent = updatedText;
             removed = true;
           }
         }
       }
       if (!removed) return json({ error: 'The exact quoted sentence is no longer present; re-run Check facts' }, 409);
-      const joinedContent = buildJoinedContent(updatedSections);
-      const { error: cardUpdateError } = await sb.from('lesson_cards')
-        .update({ content: joinedContent, overview: updatedOverview, updated_at: new Date().toISOString() })
-        .eq('id', cardId).eq('status', 'draft');
-      if (cardUpdateError) throw new Error('Could not update the parent card: ' + cardUpdateError.message);
+      // Remove the dependent draft quiz before changing its source text. A failed cleanup
+      // leaves the card and finding untouched so the admin can safely retry.
       const { error: quizDeleteError } = await sb.from('quiz_questions')
         .delete().eq('card_id', cardId).eq('status', 'draft');
-      if (quizDeleteError) throw new Error('Sentence removed, but draft quiz cleanup failed: ' + quizDeleteError.message);
+      if (quizDeleteError) throw new Error('Could not remove the draft quiz; the sentence was not changed: ' + quizDeleteError.message);
+      if (changedSectionId && updatedSectionContent !== null) {
+        const { data: updatedSection, error: sectionUpdateError } = await sb.from('lesson_cards')
+          .update({ content: updatedSectionContent, updated_at: new Date().toISOString() })
+          .eq('id', changedSectionId).eq('status', 'draft').select('id').maybeSingle();
+        if (sectionUpdateError || !updatedSection) {
+          throw new Error('Could not update the draft section: ' + (sectionUpdateError?.message ?? 'section is no longer a draft'));
+        }
+      }
+      const joinedContent = buildJoinedContent(updatedSections);
+      const { data: updatedCard, error: cardUpdateError } = await sb.from('lesson_cards')
+        .update({ content: joinedContent, overview: updatedOverview, updated_at: new Date().toISOString() })
+        .eq('id', cardId).eq('status', 'draft').select('id').maybeSingle();
+      if (cardUpdateError || !updatedCard) {
+        if (changedSectionId && originalSectionContent !== null) {
+          await sb.from('lesson_cards').update({ content: originalSectionContent }).eq('id', changedSectionId).eq('status', 'draft');
+        }
+        throw new Error('Could not update the parent card: ' + (cardUpdateError?.message ?? 'card is no longer a draft'));
+      }
       findings[index] = { ...finding, status: 'deleted' };
       const nextHash = await hashCardContent(updatedSections, updatedOverview);
       const { error: reviewUpdateError } = await sb.from('lesson_card_reviews').update({
