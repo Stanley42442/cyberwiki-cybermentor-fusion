@@ -88,6 +88,14 @@ export interface QuizDraft {
 
 const norm = (value: string) => value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
 
+// Models often name the type their own way ("MCQ", "multiple_choice", "Written answer").
+function questionType(value: unknown): "mcq" | "written" | null {
+  const key = typeof value === "string" ? value.toLowerCase().replace(/[^a-z]/g, "") : "";
+  if (["mcq", "multiplechoice", "multiplechoicequestion", "objective"].includes(key)) return "mcq";
+  if (["written", "writtenquestion", "writtenanswer", "shortanswer", "openended", "theory", "essay"].includes(key)) return "written";
+  return null;
+}
+
 export function normalizeQuizQuestions(value: unknown, sections: QuizSection[]): QuizDraft[] {
   if (!Array.isArray(value) || !sections.length) throw new TypeError("questions and sections are required");
   const sectionByTitle = new Map(sections.map((section) => [norm(section.title), section]));
@@ -99,8 +107,8 @@ export function normalizeQuizQuestions(value: unknown, sections: QuizSection[]):
     const row = entry && typeof entry === "object" ? entry as Record<string, unknown> : {};
     const section = sectionByTitle.get(norm(clean(row.section_title, 160)));
     if (!section) throw new TypeError("every question must name a known section_title");
-    const type = row.type;
-    if (type !== "mcq" && type !== "written") throw new TypeError("question type must be mcq or written");
+    const type = questionType(row.type);
+    if (!type) throw new TypeError(`question type must be mcq or written, got ${JSON.stringify(row.type ?? null).slice(0, 60)}`);
     const prompt = clean(row.prompt, 900);
     const explanation = clean(row.explanation, 1200);
     if (prompt.length < 15) throw new TypeError("question prompt is too short");

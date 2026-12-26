@@ -1047,3 +1047,8 @@ Phase 2 fix accepted (83 Vitest tests, build). `tutor-v2-next` v3 deployed from 
 - Deleting a sentence no longer forces a re-check when the check was current; removal cannot add claims. This replaces the earlier rule.
 - Open findings whose sentence is gone are closed.
 - The checker falls back to the other model if the first fails.
+
+### Review note, 2026-12-27: Build quiz failed (fixed by Claude)
+- Cause: the quiz prompt never stated the allowed `type` values, so the fallback model used its own and the validator rejected the whole quiz.
+- Fix: the prompt states `"mcq"`/`"written"`; the validator accepts common spellings and reports the bad value; one repair attempt on any validation failure, logged as `builder.rejected` if both fail.
+- Needs deploy: `build-lesson-cards`.

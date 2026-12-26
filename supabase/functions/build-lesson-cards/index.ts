@@ -694,20 +694,34 @@ Deno.serve(async (req) => {
       ).join('\n\n---\n\n');
       const system = 'You are an assessment designer. Return only one valid JSON object, without markdown fences or commentary.';
       const user = 'Create the end-of-subtopic quiz for this card. Return {"questions":[...]} where every item has section_title, type, prompt, options, correct_option, explanation, marking_points. ' +
+        'type is exactly the string "mcq" or "written". section_title is copied exactly from SECTION TITLE. ' +
         'For EACH supplied section, create 2 or 3 MCQs and exactly 1 written question. The questions for that section must assess the same ideas covered by that section, without testing facts from other sections. ' +
         'MCQ options must be four distinct plausible strings; correct_option is a zero-based integer from 0 to 3. Include a concise explanation grounded in the section text. ' +
         'For written questions, options must be [], correct_option must be null, and marking_points must contain 2 to 6 specific points found in that section text. ' +
         'The written question must be independently answerable from the section itself; it must not reveal, quote, depend on, or refer to any MCQ answer. Do not include answer hints in the written prompt. ' +
         'Do not invent facts. Return questions grouped by section in the same order as the source sections. ' +
         '\n\nCARD: ' + card.title + '\n\nSOURCE SECTIONS:\n' + sectionContext;
-      const { text: raw, model } = await generateGemmaFirst(system, user, deadline);
-      const parsed = parseObject(raw);
-      if (!parsed || !Array.isArray(parsed.questions)) return json({ error: 'Model returned invalid quiz JSON', model }, 502);
+      const quizSections = sections.map((section: { id: string; title: string }) => ({ id: section.id, title: section.title }));
+      const parseQuiz = (raw: string) => {
+        const questions = parseObject(raw)?.questions;
+        if (!Array.isArray(questions)) throw new TypeError('invalid quiz JSON');
+        return normalizeQuizQuestions(questions, quizSections);
+      };
+      let { text: raw, model } = await generateGemmaFirst(system, user, deadline);
       let normalized;
       try {
-        normalized = normalizeQuizQuestions(parsed.questions, sections.map((section: { id: string; title: string }) => ({ id: section.id, title: section.title })));
-      } catch (e) {
-        return json({ error: 'Model output failed quiz validation: ' + (e as Error).message, model }, 422);
+        normalized = parseQuiz(raw);
+      } catch (first) {
+        const reason = (first as Error).message;
+        console.warn('[build-lesson-cards] quiz from ' + model + ' rejected, retrying once: ' + redactSecrets(reason));
+        try {
+          // One repair attempt that tells the model what was wrong.
+          ({ text: raw, model } = await generate(system, user + '\n\nYour previous answer was rejected: ' + reason + '. Follow every rule above exactly.', deadline));
+          normalized = parseQuiz(raw);
+        } catch (e) {
+          logEvent('builder.rejected', { stage: 'quiz', model, first: redactSecrets(reason), second: redactSecrets((e as Error).message) });
+          return json({ error: 'Model output failed quiz validation: ' + (e as Error).message, model }, 422);
+        }
       }
 
       const questionRows = normalized.map((question: typeof normalized[number]) => ({

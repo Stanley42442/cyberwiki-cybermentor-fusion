@@ -171,3 +171,14 @@ Deno.test("deleting a sentence leaves code indentation and lists elsewhere untou
   assertEquals(removeExactQuote(text, "Remove me."), "Intro stays.\n\n```\nif x:\n    run  .env\n```\n- Gone.\n- Kept.");
   assertEquals(removeExactQuote(text, "Gone."), "Intro stays.  Remove me.\n\n```\nif x:\n    run  .env\n```\n- Kept.");
 });
+
+Deno.test("quiz accepts common spellings of the question type and reports unknown ones", () => {
+  const item = (type: string) => ({
+    section_title: "Section One", type, prompt: "Which statement is correct here?",
+    options: ["a", "b", "c", "d"], correct_option: 0, explanation: "Because.", marking_points: ["point one", "point two"],
+  });
+  const sections = [{ id: "s1", title: "Section One" }];
+  const result = normalizeQuizQuestions([item("MCQ"), item("multiple_choice"), item("Short answer")], sections);
+  assertEquals(result.map((q) => q.type), ["mcq", "mcq", "written"]);
+  assertThrows(() => normalizeQuizQuestions([item("true_false")], sections), "TypeError");
+});
