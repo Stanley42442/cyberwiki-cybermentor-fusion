@@ -120,12 +120,18 @@ const LessonCardsAdmin = () => {
         ? { action, courseId, topicId: targetId }
         : { action, cardId: targetId };
       const { data, error } = await supabase.functions.invoke('build-lesson-cards', { body });
-      if (error || data?.error) throw new Error(data?.error ?? error?.message ?? 'Builder failed');
+      if (error || data?.error) {
+        // On a non-2xx reply the function's message is in the response body, not in error.message.
+        const response = (error as { context?: Response } | null)?.context;
+        const detail = response ? await response.json().catch(() => null) : null;
+        throw new Error(detail?.error ?? data?.error ?? error?.message ?? 'Builder failed');
+      }
       if (data?.skipped) toast.info(data.reason ?? 'This stage already exists; nothing was replaced.');
       else if (action === 'cards') toast.success(data.cards + ' draft cards created (' + data.model + ')');
       else if (action === 'sections') toast.success(data.sections + ' draft sections and overview created (' + data.model + ')');
       else toast.success(data.questions + ' draft quiz questions created (' + data.model + ')');
       await load();
+      if (action === 'cards') setOpen(targetId);
     } catch (error) {
       toast.error('Build failed: ' + (error as Error).message);
     } finally {
@@ -206,7 +212,10 @@ const LessonCardsAdmin = () => {
             return (
               <div key={topic.id} className="rounded-lg border p-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <button className="font-medium text-left flex-1" onClick={() => setOpen(open === topic.id ? null : topic.id)}>{topic.name}</button>
+                  <button className="font-medium text-left flex-1" aria-expanded={open === topic.id} onClick={() => setOpen(open === topic.id ? null : topic.id)}>
+                    {topicCards.length > 0 && <span aria-hidden className="mr-2 inline-block text-muted-foreground">{open === topic.id ? '▾' : '▸'}</span>}
+                    {topic.name}
+                  </button>
                   <span className="text-xs text-muted-foreground">{topicCards.length} cards · {status}</span>
                   {status === 'none'
                     ? <button disabled={!!busy} onClick={() => build('cards', topic.id)} className="rounded border px-2 py-1 text-xs">
@@ -217,6 +226,13 @@ const LessonCardsAdmin = () => {
                           className="rounded bg-primary px-2 py-1 text-xs text-primary-foreground disabled:opacity-40">Approve cards</button>
                       : <button onClick={() => setCardStatus(topic.id, 'draft')} className="rounded border px-2 py-1 text-xs">Unapprove</button>}
                 </div>
+
+                {status === 'draft' && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {open !== topic.id && 'Tap the topic name to view its cards. '}
+                    {!readyToApprove && 'Approve unlocks once every card has sections and an overview.'}
+                  </p>
+                )}
 
                 {open === topic.id && topicCards.map(card => {
                   const sections = sectionsFor(card.id);

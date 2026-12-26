@@ -59,8 +59,8 @@ export function normalizeSections(value: unknown): SectionDraft[] {
     const title = clean(row.title, 160);
     const content = clean(row.content, 5000);
     const key_points = stringList(row.key_points, 2, 8);
-    if (!title || content.length < 1800 || !key_points.length) {
-      throw new TypeError(`section ${index + 1} must have a title, at least 1,800 characters of content, and key points`);
+    if (!title || content.length < 500 || !key_points.length) {
+      throw new TypeError(`section ${index + 1} must have a title, at least 500 characters of content, and key points`);
     }
     return { title, content, key_points };
   });

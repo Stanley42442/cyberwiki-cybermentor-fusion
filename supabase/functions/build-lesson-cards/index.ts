@@ -289,7 +289,7 @@ Deno.serve(async (req) => {
       const system = 'You are a careful curriculum designer. Return only one valid JSON object, without markdown fences or commentary.';
       const user = 'Prepare the sectioned teaching version of this one subtopic card. Return exactly this shape: ' +
         '{"sections":[{"title":"...","content":"...","key_points":["...","..."]}],"overview":{"key_points":["...","...","..."],"terms":[{"term":"...","definition":"..."}],"common_mistake":"...","simple_terms":"...","real_world":"..."}}. ' +
-        'Create 1 to 3 non-overlapping sections in teaching order. Each section is a complete standalone lesson of about 2,000 to 3,500 characters, with a precise explanation and any worked example supported by the source. Include 2 to 6 section key points. ' +
+        'Create 1 to 3 non-overlapping sections in teaching order. Each section is a complete standalone lesson with a precise explanation and any worked example supported by the source. Its length follows the material: up to 3,500 characters, never under 600, and never padded. Use a single section when the material is short. Include 2 to 6 section key points. ' +
         'The overview key_points must contain 3 to 6 concise takeaways; terms must contain 3 to 8 term/definition pairs; common_mistake, simple_terms and real_world must each be useful, specific prose. ' +
         'Use only facts, names, numbers and examples found in the source card or the study material. The card sets the scope: ' +
         'take extra depth from the study material only where it belongs to this card. Do not cover the sibling cards. ' +

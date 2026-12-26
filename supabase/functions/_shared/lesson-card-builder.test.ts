@@ -39,7 +39,7 @@ Deno.test("sections are bounded to one through three complete unique sections", 
   assertEquals(normalizeSections([section("A"), section("B")]).length, 2);
   assertThrows(() => normalizeSections([]), "TypeError");
   assertThrows(() => normalizeSections([section("A"), section("A")]), "TypeError");
-  assertThrows(() => normalizeSections([section("A"), { ...section("B"), content: "short" }]), "TypeError");
+  assertThrows(() => normalizeSections([section("A"), { ...section("B"), content: "x".repeat(499) }]), "TypeError");
 });
 
 Deno.test("quiz validation requires 2-3 MCQs and one standalone written question per section", () => {
