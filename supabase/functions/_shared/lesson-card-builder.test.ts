@@ -2,6 +2,7 @@ import {
   buildJoinedContent,
   canDiscardCard,
   canResolveFinding,
+  canResolveFinding,
   factCheckerModel,
   findingRecommendation,
   hasOpenFindings,
@@ -226,4 +227,14 @@ Deno.test("fact-check ratings normalize safely and recommendations are computed 
   assertEquals(findingRecommendation({ kind: "added_fact", accuracy: "correct", value: "helpful" }), "Keep");
   assertEquals(findingRecommendation({ kind: "added_fact", accuracy: "correct", value: "minor" }), "Your call");
   assertEquals(findingRecommendation({ kind: "contradiction", accuracy: "correct", value: "important" }), "Remove");
+});
+
+Deno.test("a kept finding can be deleted only while its card and sections are drafts", () => {
+  assertEquals(canResolveFinding("draft", ["draft"], "open", "keep"), true);
+  assertEquals(canResolveFinding("draft", ["draft"], "kept", "keep"), false);
+  assertEquals(canResolveFinding("draft", ["draft"], "kept", "delete"), true);
+  assertEquals(canResolveFinding("draft", ["draft"], "open", "delete"), true);
+  assertEquals(canResolveFinding("draft", ["draft"], "deleted", "delete"), false);
+  assertEquals(canResolveFinding("approved", ["draft"], "kept", "delete"), false);
+  assertEquals(canResolveFinding("draft", ["approved"], "kept", "delete"), false);
 });

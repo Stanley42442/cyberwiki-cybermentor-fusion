@@ -149,8 +149,16 @@ export type FindingStatus = "open" | "kept" | "deleted";
 export type FindingAccuracy = "correct" | "doubtful" | "wrong";
 export type FindingValue = "important" | "helpful" | "minor";
 export type FindingRecommendation = "Keep" | "Remove" | "Your call" | "Not rated";
-export function canResolveFinding(status: FindingStatus, operation: "keep" | "delete"): boolean {
-  return operation === "keep" ? status === "open" : status === "open" || status === "kept";
+export function canResolveFinding(
+  cardStatus: string,
+  sectionStatuses: readonly string[],
+  findingStatus: FindingStatus,
+  operation: "keep" | "delete",
+): boolean {
+  if (cardStatus !== "draft" || sectionStatuses.some((status) => status !== "draft")) return false;
+  return operation === "keep"
+    ? findingStatus === "open"
+    : findingStatus === "open" || findingStatus === "kept";
 }
 
 

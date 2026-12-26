@@ -452,7 +452,7 @@ Deno.serve(async (req) => {
       const findings = review.findings as FactFinding[];
       const index = findings.findIndex((finding) => finding.id === input.findingId);
       if (index < 0) return json({ error: 'Fact-check finding not found' }, 404);
-      if (!canResolveFinding(findings[index].status, input.operation as 'keep' | 'delete')) {
+      if (!canResolveFinding(card.status, cardSections.map((section: { status: string }) => section.status), findings[index].status, input.operation as 'keep' | 'delete')) {
         return json({ error: input.operation === 'keep' ? 'Only open findings can be kept' : 'Only open or kept findings can be deleted' }, 409);
       }
       if (input.operation === 'keep') {
