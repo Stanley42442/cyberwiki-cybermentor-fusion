@@ -1073,3 +1073,8 @@ Acceptance:
 4. Deno tests for normalization, recommendation and delete-after-keep; Vitest and build pass.
 
 Needs deploy: `build-lesson-cards` (Claude reviews first).
+
+### Review note, 2026-12-27: unasked marking point (fixed by Claude)
+- A Shannon Entropy written question expected a point its prompt never asked for. Removed from the stored answer key.
+- Quiz prompt now requires every marking point to be asked by the prompt. Keep this rule when editing the prompt.
+- Needs deploy: `build-lesson-cards` (goes out with Phase 3c).
