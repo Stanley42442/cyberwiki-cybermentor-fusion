@@ -20,10 +20,6 @@ function assertEquals(actual: unknown, expected: unknown): void {
   }
 }
 
-function assert(condition: boolean, message: string): void {
-  if (!condition) throw new Error(message);
-}
-
 function assertThrows(fn: () => unknown, expectedName = "TypeError"): void {
   try {
     fn();
