@@ -793,6 +793,39 @@ Migration (follow section 13; additive only):
 - Per section: 2 to 3 MCQs and 1 written question covering the same ideas. The written question must not reveal or depend on any MCQ answer. Marking points come only from the section text.
 - Admin review must show answers and marking points before approval.
 
+### Phase 3b: enriched sections with a fact check (Claude, 2026-12-26; owner approved)
+Why: the study notes are too short to teach from alone. Build before Phase 4. This changes the builder only; the teach step stays restyle-only.
+
+**Writing (`sections` action)**
+- The study-note slice and card are the syllabus: they decide topics, definitions, points and order. Never cover sibling cards.
+- The writer MAY add explanation from general knowledge: how it works, why it matters, worked examples (with made-up illustrative values), analogies.
+- The writer must NOT add dates, names of people or products, standards, statistics or factual figures that are not in the source. It must not contradict the source.
+- Target 1,500 to 3,500 characters per section. The hard minimum stays 500. Never pad.
+
+**Checking (new `check` action, its own request)**
+- One model call compares the sections and overview with the study-note slice. Use a different model from the writer when one is available.
+- It returns every sentence the source does not support: `{section_id | "overview", quote, kind: "added_fact" | "added_explanation" | "contradiction", reason}`.
+- The server keeps a finding only if `quote` occurs exactly in the checked text. Count the others as unmatched and show that count to the admin.
+- Invalid or failed output means "not checked". Never treat it as clean.
+
+**Storage (additive migration; Claude applies)**
+- `lesson_card_reviews`: `card_id` (PK, FK, cascade), `source_content` (the card text before sections overwrote it), `findings jsonb` (each with `id` and `status` open|kept|deleted), `content_hash`, `checked_at`. Admin read, service-role write, no student access.
+
+**Admin page**
+- Button order per card: Build sections, Check facts, Build quiz.
+- Highlight each finding in place, `contradiction` and `added_fact` first. Each has **Keep** and **Delete sentence**. Deleting updates the section (or overview field) and the card's joined `content`.
+- "Approve cards" needs every card checked, the hash current, and no open findings. "Build quiz" needs the same.
+- Deleting a sentence after the quiz exists removes that card's draft quiz.
+- **Discard sections** (draft cards only): removes sections, overview, quiz and review, and restores `source_content`. For draft cards built before this phase, keep the current `content` as the source.
+- Writes to lesson cards and reviews go through the builder function, not straight from the browser, so the hash stays correct.
+
+**Acceptance**
+- A test source with one invented date in a section produces a finding (mocked model output, plus the exact-quote filter test).
+- A student cannot select `lesson_card_reviews` (RLS test).
+- Approve and Build quiz stay locked with an open finding or a stale hash.
+- Discard restores the original card text and never touches approved cards.
+- Check for double-escaped regexes and newlines in every new string (`\\\\s`, `\\\\n`).
+
 ### Phase 4: client lesson flow
 Parts come from stored sections (remove the planner call for sectioned cards). Topic intro and block list come from card titles. After the last section, render the stored overview (new layout; no callout follow-up call).
 
