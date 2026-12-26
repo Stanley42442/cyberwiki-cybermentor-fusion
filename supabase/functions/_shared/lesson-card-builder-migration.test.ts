@@ -72,7 +72,7 @@ Deno.test("Phase 3b review migration is additive and admin-only", async () => {
 });
 
 Deno.test("Phase 3b rollback removes only the new review table", async () => {
-  const sql = (await Deno.readTextFile(reviewRollbackPath)).toLowerCase().trim();
+  const sql = (await Deno.readTextFile(reviewRollbackPath)).toLowerCase().replace(/^--.*$/gm, "").trim();
   if (sql !== "drop table if exists public.lesson_card_reviews;") {
     throw new Error("Phase 3b rollback must only drop lesson_card_reviews");
   }
