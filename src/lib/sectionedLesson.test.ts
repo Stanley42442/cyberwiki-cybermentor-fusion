@@ -20,3 +20,40 @@ describe("sectioned lesson helpers", () => {
     });
   });
 });
+
+import { buildSectionedLessonState, formatApprovedSectionsMaterial, shouldAppendUnderstandingPrompt } from "./sectionedLesson";
+
+describe("sectioned lesson completion safeguards", () => {
+  it("does not append the understanding prompt after the stored overview marks the flow done", () => {
+    expect(shouldAppendUnderstandingPrompt("teach")).toBe(true);
+    expect(shouldAppendUnderstandingPrompt("done")).toBe(false);
+  });
+
+  it("keeps the finished-block instruction in the sectioned lesson state", () => {
+    const state = buildSectionedLessonState({
+      blockName: "Binary numbers",
+      phase: "done",
+      sectioned: {
+        currentSection: 1,
+        sectionIds: ["s1", "s2"],
+        sectionTitles: ["Representation", "Arithmetic"],
+        previousReplyExcerpt: "Last section excerpt",
+        stage: "overview",
+      },
+    }, "Answer only questions about Binary numbers. Never teach another block.");
+    expect(state).toContain("LESSON STAGE: overview");
+    expect(state).toContain("FINISHED BLOCK INSTRUCTION:");
+    expect(state).toContain("Never teach another block");
+  });
+
+  it("formats every approved section for questions after the overview", () => {
+    const material = formatApprovedSectionsMaterial([
+      { title: "Representation", content: "Bits represent values." },
+      { title: "Arithmetic", content: "Binary addition uses carries." },
+    ]);
+    expect(material).toContain("APPROVED SECTION 1: Representation");
+    expect(material).toContain("Bits represent values.");
+    expect(material).toContain("APPROVED SECTION 2: Arithmetic");
+    expect(material).toContain("Binary addition uses carries.");
+  });
+});
