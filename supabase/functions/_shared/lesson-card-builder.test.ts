@@ -221,6 +221,15 @@ Deno.test("fact-check ratings normalize safely and recommendations are computed 
   assertEquals(unknown.advice?.length, 200);
   assertEquals(findingRecommendation(unknown), "Not rated");
 
+  const oneSentence = normalizeFactCheck({
+    findings: [{
+      section_id: "s1", quote: "A sentence supported by the source.", kind: "added_explanation",
+      reason: "Advice is one sentence.", accuracy: "correct", value: "minor",
+      advice: "First sentence. Second sentence should not be shown.",
+    }],
+  }, target).findings[0];
+  assertEquals(oneSentence.advice, "First sentence.");
+
   assertEquals(findingRecommendation({ kind: "added_fact", accuracy: "wrong", value: "minor" }), "Remove");
   assertEquals(findingRecommendation({ kind: "added_fact", accuracy: "doubtful", value: "helpful" }), "Remove");
   assertEquals(findingRecommendation({ kind: "added_fact", accuracy: "correct", value: "helpful" }), "Keep");
