@@ -25,18 +25,18 @@ import AIMessageCounter, { type AIUsage } from '@/components/AIMessageCounter';
 import { useUsageEscalation } from '@/hooks/useUsageEscalation';
 import UsageLimitModal from '@/components/UsageLimitModal';
 import { useLearnerProfile } from '@/lib/learner-profile';
-import { renderStudentProfile, renderStructuredStudentProfile, queueStudentMemoryUpdate, useStudentMemory } from '@/lib/studentMemory';
+import { renderStudentProfile, renderStructuredStudentProfile, queueStudentMemoryUpdate, studentMemoryRequestUserId, useStudentMemory } from '@/lib/studentMemory';
 import { log } from '@/lib/logger';
-import { AI_V2 } from '@/lib/featureFlags';
+import { AI_V2, STRUCTURED_PROMPTS } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchTopicOutline, fetchLessonBlockContext, fetchApprovedSectionedCard, fetchApprovedSection } from '@/lib/tutorV2';
 import { canonicalizeTopicBlockList, orientationOverride, resolveLessonMaterial } from '@/lib/lessonCardContext';
 import { buildCourseTutorPriority, buildTutorV2RequestPayload } from '@/lib/tutorV2Payload';
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
-import { buildFinishedBlockInstruction, buildLessonInstruction, buildSupplementaryTeachingCardPrompt, selectLessonPrompt } from '@/lib/ai/prompts';
+import { buildCheckRegenerationInstruction, buildFinishedBlockInstruction, buildLessonInstruction, buildSupplementaryTeachingCardPrompt, selectLessonPrompt } from '@/lib/ai/prompts';
 import { buildStructuredStagePrompt } from '@/lib/ai/prompts/structured';
-import { renderStoredOverview, validateSectionedTeachingReply } from '@/lib/sectionedLesson';
+import { buildSectionedLessonState, formatApprovedSectionsMaterial, renderStoredOverview, shouldAppendUnderstandingPrompt, validateSectionedTeachingReply } from '@/lib/sectionedLesson';
 import { isActualTutorSafetyBlock } from '@/lib/ai/tutorSafety';
-import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, resolveTopicBlocks, type LessonFlowState } from '@/lib/lessonFlow';
+import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, resolveTopicBlocks, buildAdaptiveLessonPlannerContext, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -1090,7 +1090,7 @@ export default function CourseTutorPage() {
   const navigate = useNavigate();
   const { courses } = useCourses();
   const { profileContext, maybeUpdateProfile } = useLearnerProfile(user?.id);
-  const { data: studentMemory } = useStudentMemory(user?.id);
+  const { data: studentMemory } = useStudentMemory(studentMemoryRequestUserId(AI_V2, user?.id));
 
   // Sidebar
   const [sidebarOpen,    setSidebarOpen]    = useState(false);
@@ -2161,13 +2161,12 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
               'Plan a concise lesson using the supplied card. Return ONLY JSON in this shape: {"parts":[{"title":"...","ideas":["..."]}]}. Choose 1 part for 1–2 distinct ideas, 2 parts for 3–4 ideas, and 3 parts only for 5+ distinct ideas or a multi-step mechanism that genuinely needs separate worked examples. Never exceed 3. Group related ideas without overlap; every idea must appear in exactly one part.',
               [{
                 role: 'user',
-                content: [
-                  'Block: ' + readyMatch,
-                  'Topic: ' + activeTopic.name,
-                  'Lesson card content: ' + (cardContext?.content || '(no lesson card content available)'),
-                  'Lesson card key points: ' + (fallbackIdeas.length ? fallbackIdeas.join('; ') : '(none available)'),
-                  'Plan 1, 2, or 3 appropriately sized teaching parts. Each part must include its own title and a list of the distinct ideas it will teach.',
-                ].join('\n  \n  '),
+                content: buildAdaptiveLessonPlannerContext({
+                  block: readyMatch,
+                  topic: activeTopic.name,
+                  cardContent: cardContext?.content ?? '',
+                  keyPoints: fallbackIdeas,
+                }),
               }],
               await getToken(), setAiUsage,
             );
@@ -2330,12 +2329,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         : null;
       if (isSectionedFlow && !sectionedSection) throw new Error('The current approved lesson section is unavailable. Reload the lesson before continuing.');
       const sectionedState = isSectionedFlow && flowForCall?.sectioned
-        ? [
-            `CARD: ${flowForCall.blockName}`,
-            `CURRENT SECTION ${flowForCall.sectioned.currentSection + 1} OF ${flowForCall.sectioned.sectionIds.length}: ${flowForCall.sectioned.sectionTitles[flowForCall.sectioned.currentSection]}`,
-            `ALREADY COVERED: ${flowForCall.sectioned.sectionTitles.slice(0, flowForCall.sectioned.currentSection).join('; ') || 'None'}`,
-            `PREVIOUS SECTION CONTINUITY (last 400 characters only): ${flowForCall.sectioned.currentSection > 0 ? flowForCall.sectioned.previousReplyExcerpt ?? 'None' : 'None'}`,
-          ].join('\n')
+        ? buildSectionedLessonState(flowForCall, blockFinished ? buildFinishedBlockInstruction(flowForCall) : '')
         : flowInstruction;
       const requestKind = lessonIntent === 'question' || blockFinished ? 'ask' : lessonIntent ?? (askMode ? 'ask' : 'teach');
       // Once a block is selected, every teach/check/evaluate/ask call receives only
@@ -2348,8 +2342,18 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       const fullCardMaterial = AI_V2 && !cardContext
         ? await fetchCardContext(activeCourseId, activeTopic.name).catch(() => '')
         : cardContext;
+      const completedSectionRows = isSectionedFlow && flowForCall?.sectioned?.stage === 'overview'
+        ? await Promise.all(flowForCall.sectioned.sectionIds.map(sectionId =>
+            fetchApprovedSection(flowForCall!.sectioned!.cardId, sectionId)
+          ))
+        : null;
+      if (completedSectionRows && completedSectionRows.some(section => !section)) {
+        throw new Error('One or more approved lesson sections are unavailable. Reload the lesson before continuing.');
+      }
       const lessonMaterial = isSectionedFlow && sectionedSection
-        ? `CURRENT APPROVED SECTION: ${sectionedSection.title}\n\n${sectionedSection.content}`
+        ? completedSectionRows
+          ? formatApprovedSectionsMaterial(completedSectionRows)
+          : `CURRENT APPROVED SECTION: ${sectionedSection.title}\n\n${sectionedSection.content}`
         : resolveLessonMaterial(selectedCard, fullCardMaterial, studyNote.slice(0, 4000));
       const extras: V2Extras | undefined = !AI_V2 ? undefined : {
         v2: {
@@ -2378,9 +2382,15 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           setStreamingContent(insertCallouts(teachingSoFar, callouts));
         },
       };
-      const systemPrompt = isSectionedFlow
+      const legacyPrompt = getPrompt(mode, true);
+      const structuredPrompt = STRUCTURED_PROMPTS
         ? buildStructuredStagePrompt(requestKind === 'ask' ? 'ask' : 'teach')
-        : getPrompt(mode, true);
+        : null;
+      const systemPrompt = selectLessonPrompt(
+        legacyPrompt,
+        structuredPrompt,
+        isSectionedFlow ? flowForCall?.sectioned?.sectionIds : null,
+      );
       let reply = await callAIStream(systemPrompt, modelHistory, (partial) => {
         if (partial === '') {
           // Reset signal from server — model failed after already streaming content.
@@ -2415,6 +2425,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         setStreamingContent('');
         const retryDrain = startDrain();
         const retryInstruction = getPrompt(mode, true);
+        const retryLessonState = buildCheckRegenerationInstruction(targetFlow, blockedTerms, taughtMaterial);
         const replacement = await callAIStream(
           retryInstruction,
           [{ role: 'user', content: 'Generate the replacement Logic Check question only.' }],
@@ -2425,7 +2436,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
               mode: 'teach',
               kind: 'check',
               priority: buildCourseTutorPriority(
-            sectionedState,
+            retryLessonState,
             requestStudentProfileBlock,
             lessonMaterial,
             [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n'),
@@ -2551,6 +2562,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         }
       }
       if ((lessonIntent === 'teach' || lessonIntent === 'question') &&
+          shouldAppendUnderstandingPrompt(flowForCall?.phase) &&
           !/Did that make sense\? Continue, or ask me anything about this part\.?$/i.test(teachingReply.trim())) {
         teachingReply = teachingReply.trim() + '\n\nDid that make sense? Continue, or ask me anything about this part.';
       }
