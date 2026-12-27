@@ -1,4 +1,4 @@
-// deno-lint-ignore no-import-prefix
+// deno-lint-ignore-file no-import-prefix
 import {
   assert,
   assertEquals,
