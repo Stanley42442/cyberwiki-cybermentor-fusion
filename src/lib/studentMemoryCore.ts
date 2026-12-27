@@ -70,3 +70,8 @@ export function renderStructuredStudentProfile(value: unknown, courseId: string 
   }
   return lines.length > 1 ? [header, ...lines].join("\n") : "";
 }
+
+/** Prevent the optional memory hook from receiving a user ID when AI V2 is disabled. */
+export function studentMemoryRequestUserId(aiV2Enabled: boolean, userId: string | undefined): string | undefined {
+  return aiV2Enabled ? userId : undefined;
+}
