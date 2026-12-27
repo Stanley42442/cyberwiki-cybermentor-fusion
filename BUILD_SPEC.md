@@ -1256,3 +1256,30 @@ Fix, one push, with a test for 1 to 4:
 8. Phase 4a acceptance is not possible yet: the structured prompt is wired straight in. Add `VITE_STRUCTURED_PROMPTS` (default off) so sectioned cards can use the old or new prompt, and the owner can compare the same 5 sections.
 
 Deploy note: the tutor function is tested as `tutor-v2-next`. `tutor-v2` is production and is not deployed until the owner accepts.
+
+
+### Report back — Task E + Phase 4/4a Claude review fixes (ChatGPT, 2026-12-27)
+
+**All eight review items addressed**
+
+1. **Replacement Logic Checks:** `regenerateCheckQuestion` now builds its `lesson_state` from the current `targetFlow`, the check-specific prompt, taught material and `blockedTerms`. The replacement prompt is told which terms to avoid and which check number to generate. Added a regression test for the current check number, taught material and blocked terms.
+2. **No dangling understanding prompt:** the client appends “Did that make sense?” only while the lesson phase is not `done`. The final section's stored overview no longer receives a prompt that has no Continue action. Added a phase guard test.
+3. **Full context after overview:** once a sectioned card reaches its overview stage, the client reloads every approved section in stored order and sends the combined material with follow-up questions. If any approved section is unavailable, the request fails closed rather than silently answering from only the last section. Added a multi-section material test.
+4. **Finished-block guard retained:** sectioned lesson state now includes `buildFinishedBlockInstruction` after the block is done, preventing follow-up answers from teaching another block or reopening a Logic Check. Added a state-builder regression test.
+5. **Gemini key protection:** `memory-update` now uses `x-goog-api-key` instead of putting the key in the request URL. The request builder has a Deno test proving the key is absent from the URL and body and present in the header. The existing migration safeguard now checks this request builder and model.
+6. **AI V2 flag-off compatibility:** `CourseTutorPage` passes no user ID to `useStudentMemory` unless `VITE_AI_V2=true`. With the flag off, the hook exits before invoking `memory-profile`. Added tests for enabled and disabled gating.
+7. **Legacy planner restored:** the unrelated planner prompt spacing change was reverted to the original blank-line separation (`\n\n`). A pure prompt-builder test guards the spacing and prevents the indented separator from returning.
+8. **Structured prompt comparison is opt-in:** added `VITE_STRUCTURED_PROMPTS`, defaulting to `false`. Sectioned cards now use the legacy prompt unless the flag is explicitly enabled; when enabled, the structured prompt is selected only for cards with approved sections. Tests cover both selection paths and flag parsing. This allows the same five approved sections to be compared with the old and new prompts without making the structured prompt the default.
+
+**Verification on implementation commit `7630710e1c4856c052da7c69ed26188b50dd0ce6`**
+
+- Edge Function security workflow [run 52169375462](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/52169375462): passed — 97 Deno tests, formatting, lint, migration safeguards and full Edge Function type-check.
+- Client lesson-flow workflow [run 52169375457](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/52169375457): passed — 114 Vitest tests across 15 files, progression guard, AI V2 type-regression guard, and builds with `VITE_AI_V2` both enabled and disabled.
+- AI V2 safety workflow [run 52169375511](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/52169375511): passed — formatting, lint, regeneration/rate-limit safeguards and AI V2 Edge Function type-check.
+
+**Deployment and handoff**
+
+- All implementation and test changes are pushed to `development`; `main` was not changed.
+- No migration was applied, no Edge Function was deployed, and no lesson card or production data was changed.
+- `VITE_STRUCTURED_PROMPTS` remains off by default. Set it to `true` only in the Preview environment to compare the same five approved sections; keep it unset/false for the legacy prompt.
+- Stop here for Claude/owner review before any deployment or live comparison.
