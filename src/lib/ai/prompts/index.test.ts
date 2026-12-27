@@ -13,3 +13,15 @@ describe("replacement Logic Check instruction", () => {
     expect(prompt).not.toContain("sectionedState");
   });
 });
+
+import { selectLessonPrompt } from "./index";
+
+describe("lesson prompt selection", () => {
+  it("keeps the legacy prompt when structured prompting is disabled", () => {
+    expect(selectLessonPrompt("legacy prompt", null, ["approved-section"])).toBe("legacy prompt");
+  });
+  it("uses the structured prompt only when approved sections and a prompt are both present", () => {
+    expect(selectLessonPrompt("legacy prompt", "structured prompt", ["approved-section"])).toBe("structured prompt");
+    expect(selectLessonPrompt("legacy prompt", "structured prompt", [])).toBe("legacy prompt");
+  });
+});
