@@ -75,6 +75,7 @@ describe('lesson flow', () => {
         sectionTitles: ['Binary representation', 'Arithmetic'],
         currentSection: 0,
         overview: { key_points: ['Bits represent values.'] },
+        previousReplyExcerpt: 'x'.repeat(450),
         stage: 'teaching' as const,
       },
     };
@@ -86,6 +87,7 @@ describe('lesson flow', () => {
     expect(done.phase).toBe('done');
     expect(done.sectioned?.stage).toBe('overview');
     expect(restoreLessonFlow(sectioned)?.sectioned?.sectionIds).toEqual(['section-1', 'section-2']);
+    expect(restoreLessonFlow(sectioned)?.sectioned?.previousReplyExcerpt).toHaveLength(400);
     expect(hasReusableLessonPlan(sectioned, 'Binary numbers')).toBe(true);
   });
 
