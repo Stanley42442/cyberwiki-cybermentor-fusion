@@ -15,7 +15,7 @@ describe("student memory rendering", () => {
     expect(renderStudentProfile(profile, "OTHER")).not.toContain("Logic gates");
   });
   it("caps at 500 characters by dropping whole trailing sections", () => {
-    const large = { v: 1, global: { teaching_style: Array(8).fill("x".repeat(60)), examples: Array(8).fill("y".repeat(60)), pace: Array(8).fill("z".repeat(60)) }, courses: {} };
+    const large = { v: 1, global: { teaching_style: Array.from({ length: 6 }, (_, i) => "x".repeat(45) + i), examples: Array.from({ length: 6 }, (_, i) => "y".repeat(45) + i), pace: Array.from({ length: 6 }, (_, i) => "z".repeat(45) + i) }, courses: {} };
     const rendered = renderStudentProfile(large, null);
     expect(rendered.length).toBeLessThanOrEqual(500);
     expect(rendered).not.toContain("examples {"); expect(rendered).not.toContain("pace {");
