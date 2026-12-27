@@ -2334,7 +2334,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             `CARD: ${flowForCall.blockName}`,
             `CURRENT SECTION ${flowForCall.sectioned.currentSection + 1} OF ${flowForCall.sectioned.sectionIds.length}: ${flowForCall.sectioned.sectionTitles[flowForCall.sectioned.currentSection]}`,
             `ALREADY COVERED: ${flowForCall.sectioned.sectionTitles.slice(0, flowForCall.sectioned.currentSection).join('; ') || 'None'}`,
-            `PREVIOUS SECTION CONTINUITY (last 400 characters only): ${flowForCall.sectioned.currentSection > 0 ? (messages.filter(message => message.role === 'assistant' && !message.isInternal && !message.isSummary).slice(-1)[0]?.content ?? '').slice(-400) : 'None'}`,
+            `PREVIOUS SECTION CONTINUITY (last 400 characters only): ${flowForCall.sectioned.currentSection > 0 ? flowForCall.sectioned.previousReplyExcerpt ?? 'None' : 'None'}`,
           ].join('\n')
         : flowInstruction;
       const requestKind = lessonIntent === 'question' || blockFinished ? 'ask' : lessonIntent ?? (askMode ? 'ask' : 'teach');
@@ -2479,10 +2479,18 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         const validation = validateSectionedTeachingReply(reply, sectionedSection.content);
         if (!validation.markerPresent) console.warn('[sectioned-lesson] response missing [RESPONSE_START] marker');
         if (validation.numbersAbsentFromSection.length) console.warn('[sectioned-lesson] response contains numbers absent from current section', validation.numbersAbsentFromSection);
-        if (flowForCall.sectioned && flowForCall.sectioned.currentSection === flowForCall.sectioned.sectionIds.length - 1) {
-          const overview = renderStoredOverview(flowForCall.sectioned.overview);
-          if (overview) teachingReply = teachingReply.trim() + '\n\n' + overview;
-          flowForCall = { ...flowForCall, phase: 'done', sectioned: { ...flowForCall.sectioned, stage: 'overview' } };
+        if (flowForCall.sectioned) {
+          const sectionedState = {
+            ...flowForCall.sectioned,
+            previousReplyExcerpt: teachingReply.trim().slice(-400),
+          };
+          if (sectionedState.currentSection === sectionedState.sectionIds.length - 1) {
+            const overview = renderStoredOverview(sectionedState.overview);
+            if (overview) teachingReply = teachingReply.trim() + '\n\n' + overview;
+            flowForCall = { ...flowForCall, phase: 'done', sectioned: { ...sectionedState, stage: 'overview' } };
+          } else {
+            flowForCall = { ...flowForCall, sectioned: sectionedState };
+          }
         }
       }
       if (lessonIntent === 'evaluate' && flowForCall) {

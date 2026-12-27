@@ -14,6 +14,7 @@ export interface SectionedLessonState {
   sectionTitles: string[];
   currentSection: number;
   overview: unknown;
+  previousReplyExcerpt?: string;
   stage: 'teaching' | 'overview';
 }
 
@@ -428,6 +429,7 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
           sectionTitles: rawSectioned.sectionTitles as string[],
           currentSection: rawSectioned.currentSection as number,
           overview: rawSectioned.overview,
+          previousReplyExcerpt: typeof rawSectioned.previousReplyExcerpt === 'string' ? rawSectioned.previousReplyExcerpt.slice(-400) : undefined,
           stage: rawSectioned.stage === 'overview' ? 'overview' : 'teaching',
         }
       : undefined;
