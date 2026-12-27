@@ -16,7 +16,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { redactSecrets } from '../_shared/guard.ts';
 import { forModel } from '../_shared/gemini-models.ts';
-import { buildJoinedContent, canDiscardCard, factCheckerModel, mergeFindingStatuses, canResolveFinding, findingsToRate, applyRatings, shuffleMcqOptions, quizForVerification, applyVerification, type QuizDraft, normalizeFactCheck, normalizeOverview, normalizeQuizQuestions, normalizeSections, parseBuilderAction, removeExactQuote, removeQuoteFromOverview, reviewIsCurrent, shouldSkipExisting, sourceContentToRestore, type FactFinding } from '../_shared/lesson-card-builder.ts';
+import { buildJoinedContent, canDiscardCard, factCheckerModel, mergeFindingStatuses, canResolveFinding, findingsToRate, applyRatings, shuffleMcqOptions, buildCheckUnits, findingsFromEvidence, quizForVerification, applyVerification, type QuizDraft, normalizeFactCheck, normalizeOverview, normalizeQuizQuestions, normalizeSections, parseBuilderAction, removeExactQuote, removeQuoteFromOverview, reviewIsCurrent, shouldSkipExisting, sourceContentToRestore, type FactFinding } from '../_shared/lesson-card-builder.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -358,19 +358,14 @@ Deno.serve(async (req) => {
         ...sections.map((section: { id: string; content: string }) => ({ section_id: section.id, text: section.content })),
         { section_id: 'overview', text: overviewText(card.overview) },
       ];
-      const checkedContent = sections.map((section: { id: string; title: string; content: string }) =>
-        'SECTION ID: ' + section.id + '\nTITLE: ' + section.title + '\nTEXT:\n' + section.content
-      ).join('\n\n---\n\n') + '\n\nOVERVIEW (section_id = "overview"):\n' + overviewText(card.overview);
+      const units = buildCheckUnits(sections, card.overview);
       const system = 'You are a strict source-grounded fact checker. Return only one valid JSON object, with no markdown or commentary.';
-      const user = 'Compare the checked teaching text with the source study-note slice. The study note defines the syllabus and is the authority for taught scope and source-specific dates, people, products, standards, statistics and factual figures. ' +
-        'Before flagging a sentence, check whether the same meaning is supported anywhere in the source, including clear paraphrases and equivalent wording. Do not demand verbatim wording from the source. For example, if the source says questions are answered yes or no, calling them "binary yes/no questions" is supported and must not be flagged. Never flag wording the source slice does support. ' +
-        'Return a finding only when at least one factual claim in the sentence is genuinely absent from or conflicts with the source. Do not flag a sentence merely because it explains a source concept in clearer language. ' +
-        'For each genuine finding, rate accuracy from general subject knowledge, not from whether the note mentions it: accuracy is correct, doubtful or wrong. Rate educational value for this student audience as important, helpful or minor. "Not in the note" alone is never a reason to call a claim wrong or recommend removing it. If you cannot confidently rate a dimension, return null for that rating. ' +
-        'Give one concise advice sentence (maximum 200 characters) explaining why a student does or does not need the addition. ' +
-        'Use kind "contradiction" when the sentence conflicts with the source, "added_fact" for an unsupported specific factual claim, and "added_explanation" for an added explanation, mechanism, analogy or example. ' +
-        'Each quote must be copied exactly, as one complete sentence from the checked text. section_id must be one of the supplied section UUIDs or the literal "overview". ' +
-        'Return exactly {"findings":[{"section_id":"...","quote":"exact full sentence","kind":"added_fact|added_explanation|contradiction","reason":"why the source does not support it","accuracy":"correct|doubtful|wrong|null","value":"important|helpful|minor|null","advice":"one sentence, max 200 chars"}]}. Return an empty findings array only when every claim is supported. ' +
-        '\n\nSOURCE STUDY-NOTE SLICE:\n' + source + '\n\nCHECKED SECTIONS AND OVERVIEW:\n' + checkedContent;
+      const user = 'For EVERY numbered sentence, copy into "evidence" the exact words from the study note that state the same claim (at least three consecutive words, copied character for character). ' +
+        'Different wording is fine when the note says the same thing. A line that is merely about the same subject is NOT evidence. ' +
+        'Use "" when the note does not say it: this includes added examples, analogies, consequences, benefits and advice. ' +
+        'Set "contradicts" to true only when the note says otherwise. ' +
+        'Return exactly {"results":[{"n":0,"evidence":"...","contradicts":false}]} with one entry for every sentence.' +
+        '\n\nSTUDY NOTE:\n' + source + '\n\nSENTENCES:\n' + JSON.stringify(units.map((unit, n) => ({ n, sentence: unit.sentence })));
       const writerModel = (review as { writer_model?: string | null } | null)?.writer_model ?? 'gemma-4-31b-it';
       const checkerModel = factCheckerModel(writerModel);
       let raw = '';
@@ -388,13 +383,13 @@ Deno.serve(async (req) => {
       }
       if (!raw) return json({ checked: false, error: 'Fact check failed; this card remains unchecked' }, 502);
       const parsed = parseObject(raw);
-      if (!parsed || !Array.isArray(parsed.findings)) {
+      if (!parsed || !Array.isArray(parsed.results)) {
         logEvent('fact_check.invalid_output', { model: checkerModel });
         return json({ checked: false, error: 'Fact checker returned invalid output; this card remains unchecked' }, 502);
       }
       let normalized;
       try {
-        normalized = normalizeFactCheck(parsed, targets);
+        normalized = normalizeFactCheck(findingsFromEvidence(units, parsed, source), targets);
       } catch (error) {
         logEvent('fact_check.invalid_output', { model: checkerModel, reason: (error as Error).message });
         return json({ checked: false, error: 'Fact checker returned invalid output; this card remains unchecked' }, 502);

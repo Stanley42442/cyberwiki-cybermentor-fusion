@@ -252,31 +252,26 @@ export function normalizeFactCheck(value: unknown, targets: FactCheckTarget[]): 
 }
 
 export function mergeFindingStatuses(previous: FactFinding[], fresh: FactFinding[]): FactFinding[] {
-  const previousByKey = new Map(previous.map((finding) => [
-    finding.section_id + "\u0000" + finding.kind + "\u0000" + finding.quote,
-    finding,
-  ]));
-  const freshKeys = new Set(fresh.map((finding) =>
-    finding.section_id + "\u0000" + finding.kind + "\u0000" + finding.quote
-  ));
+  // One sentence is one decision, whatever kind a later check gives it.
+  const key = (finding: FactFinding) => finding.section_id + "\u0000" + finding.quote;
+  const previousByKey = new Map(previous.map((finding) => [key(finding), finding]));
+  const freshKeys = new Set(fresh.map(key));
   const merged = fresh.map((finding) => {
-    const old = previousByKey.get(finding.section_id + "\u0000" + finding.kind + "\u0000" + finding.quote);
-    return old
-      ? {
-        ...finding,
-        id: old.id,
-        status: old.status === "deleted" ? "open" : old.status,
-        accuracy: finding.accuracy ?? old.accuracy ?? null,
-        value: finding.value ?? old.value ?? null,
-        advice: finding.advice ?? old.advice ?? null,
-      }
-      : finding;
+    const old = previousByKey.get(key(finding));
+    if (!old) return finding;
+    const newContradiction = finding.kind === "contradiction" && old.kind !== "contradiction";
+    return {
+      ...finding,
+      id: old.id,
+      status: old.status === "deleted" || newContradiction ? "open" as const : old.status,
+      accuracy: finding.accuracy ?? old.accuracy ?? null,
+      value: finding.value ?? old.value ?? null,
+      advice: finding.advice ?? old.advice ?? null,
+    };
   });
+  // Re-checking must never silently resolve a previously open finding.
   for (const old of previous) {
-    const key = old.section_id + "\u0000" + old.kind + "\u0000" + old.quote;
-    if (freshKeys.has(key)) continue;
-    // Re-checking must never silently resolve a previously open finding.
-    merged.push({ ...old });
+    if (!freshKeys.has(key(old))) merged.push({ ...old });
   }
   return merged;
 }
@@ -461,5 +456,88 @@ export function applyVerification(drafts: QuizDraft[], value: unknown): QuizVeri
     return bad.length ? { ...draft, marking_points } : draft;
   });
   return { drafts: checked, problems, answersChanged, pointsRemoved };
+}
+
+// ── Sentence-by-sentence source check ────────────────────────────────────────
+// Asking "what is unsupported?" let the checker answer "nothing". Instead it must
+// show the words of the study note behind every sentence, and code verifies them.
+export interface CheckUnit {
+  section_id: string;
+  sentence: string;
+}
+
+export function splitSentences(text: string): string[] {
+  const out: string[] = [];
+  let inCode = false;
+  for (const rawLine of text.split("\n")) {
+    if (rawLine.trim().startsWith("```")) {
+      inCode = !inCode;
+      continue;
+    }
+    if (inCode || /^\s*#/.test(rawLine)) continue;
+    const line = rawLine.replace(/^\s*(?:[-*]|\d+\.)\s+/, "").trim();
+    // Break after . ! ? only when a new sentence clearly starts, so "e.g. a" and 0.5 stay whole.
+    for (const part of line.split(/(?<=[.!?]["'”’)]?)\s+(?=["'“‘(]?[A-Z])/)) {
+      const sentence = part.trim();
+      if (sentence.length >= 20 && sentence.split(/\s+/).length >= 4) out.push(sentence);
+    }
+  }
+  return out;
+}
+
+export function buildCheckUnits(
+  sections: ReadonlyArray<{ id: string; content: string }>,
+  overview: unknown,
+): CheckUnit[] {
+  const units: CheckUnit[] = [];
+  const add = (section_id: string, text: unknown) => {
+    if (typeof text !== "string") return;
+    for (const sentence of splitSentences(text)) units.push({ section_id, sentence });
+  };
+  for (const section of sections) add(section.id, section.content);
+  const row = overview && typeof overview === "object" ? overview as Record<string, unknown> : {};
+  for (const point of Array.isArray(row.key_points) ? row.key_points : []) add("overview", point);
+  for (const term of Array.isArray(row.terms) ? row.terms : []) {
+    add("overview", (term as { definition?: unknown } | null)?.definition);
+  }
+  for (const field of ["common_mistake", "simple_terms", "real_world"]) add("overview", row[field]);
+  return units;
+}
+
+const plain = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+export function evidenceInSource(evidence: unknown, source: string): boolean {
+  if (typeof evidence !== "string") return false;
+  // The model may join two places with "..."; every piece has to be real.
+  const pieces = evidence.split(/\.{3}|…/).map(plain).filter(Boolean);
+  const haystack = ` ${plain(source)} `;
+  return pieces.length > 0 && pieces.every((piece) =>
+    piece.split(" ").length >= 3 && haystack.includes(` ${piece} `)
+  );
+}
+
+export function findingsFromEvidence(units: CheckUnit[], value: unknown, source: string) {
+  const rows = value && typeof value === "object" ? (value as { results?: unknown }).results : null;
+  if (!Array.isArray(rows)) throw new TypeError("fact-check response must contain a results array");
+  const byNumber = new Map<number, Record<string, unknown>>();
+  for (const row of rows) {
+    if (row && typeof row === "object") byNumber.set(Number((row as { n?: unknown }).n), row as Record<string, unknown>);
+  }
+  const findings = units.flatMap((unit, n) => {
+    const row = byNumber.get(n);
+    // A skipped sentence must not count as supported.
+    if (!row) throw new TypeError("the checker skipped a sentence");
+    const contradiction = row.contradicts === true;
+    if (!contradiction && evidenceInSource(row.evidence, source)) return [];
+    return [{
+      section_id: unit.section_id,
+      quote: unit.sentence,
+      kind: contradiction ? "contradiction" : /\d/.test(unit.sentence) ? "added_fact" : "added_explanation",
+      reason: contradiction
+        ? "This conflicts with the study note."
+        : "No words in the study note were found that state this.",
+    }];
+  });
+  return { findings };
 }
 

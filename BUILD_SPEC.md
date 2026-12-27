@@ -1157,3 +1157,10 @@ Acceptance: on `tutor-v2-next`, the same 5 sections taught with the old and new 
 ### Claude, 2026-12-27: fact check missed additions (fixed by Claude)
 - OS Fundamentals returned 0 findings although the printer example, translator analogy and portability claim are not in the note. The checker ran with minimal reasoning; it now reasons first. Not yet confirmed on a live run.
 - Needs deploy: `build-lesson-cards`.
+
+### Claude, 2026-12-27: fact check still found nothing (fixed by Claude)
+- Reasoning alone did not help (version 12: 0 findings twice on OS Fundamentals).
+- The checker now answers for every sentence with the note's exact words; code verifies them. No verified words means a finding. A skipped sentence fails the check.
+- One sentence keeps one decision even if a later check changes its `kind`.
+- Expect more findings per card than before. Not yet confirmed on a live run.
+- Needs deploy: `build-lesson-cards`.

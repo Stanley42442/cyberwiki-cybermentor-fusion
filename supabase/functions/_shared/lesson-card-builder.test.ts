@@ -10,6 +10,9 @@ import {
   normalizeOverview,
   normalizeQuizQuestions,
   applyRatings,
+  buildCheckUnits,
+  findingsFromEvidence,
+  splitSentences,
   applyVerification,
   quizForVerification,
   findingsToRate,
@@ -284,5 +287,22 @@ Deno.test("answer check is blind, fixes wrong answers and reports unfixable ques
   const bad = applyVerification([mcq, written], { results: [{ n: 0, correct: [1, 2] }, { n: 1, bad_points: [0, 1] }] });
   assertEquals(bad.problems.length, 2);
   assertThrows(() => applyVerification([mcq], { results: [] }), "TypeError");
+});
+
+Deno.test("sentences without real evidence in the note become findings", () => {
+  const source = "The Operating System (OS) provides hardware abstraction and resource management.";
+  const units = buildCheckUnits(
+    [{ id: "s1", content: "## Heading\nThe OS provides hardware abstraction to programs. You simply click Print and the printer works." }],
+    { key_points: [], real_world: "Think of the OS as a friendly translator." },
+  );
+  assertEquals(units.length, 3);
+  const { findings } = findingsFromEvidence(units, { results: [
+    { n: 0, evidence: "provides hardware abstraction" },
+    { n: 1, evidence: "clicking print works everywhere" },
+    { n: 2, evidence: "" },
+  ] }, source);
+  assertEquals(findings.map((f) => f.quote), ["You simply click Print and the printer works.", "Think of the OS as a friendly translator."]);
+  assertThrows(() => findingsFromEvidence(units, { results: [{ n: 0, evidence: "" }] }, source), "TypeError");
+  assertEquals(splitSentences("A coin, e.g. a fair one, gives 0.5 each. It is 1 bit of entropy.").length, 2);
 });
 
