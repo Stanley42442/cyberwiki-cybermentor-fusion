@@ -9,6 +9,9 @@ import {
   normalizeFactCheck,
   normalizeOverview,
   normalizeQuizQuestions,
+  applyRatings,
+  findingsToRate,
+  shuffleMcqOptions,
   normalizeSections,
   parseBuilderAction,
   removeExactQuote,
@@ -246,3 +249,23 @@ Deno.test("a kept finding can be deleted only while its card and sections are dr
   assertEquals(canResolveFinding("approved", ["draft"], "kept", "delete"), false);
   assertEquals(canResolveFinding("draft", ["approved"], "kept", "delete"), false);
 });
+
+Deno.test("earlier unrated findings are picked up and rated", () => {
+  const old = { id: "a", section_id: "overview", quote: "Entropy is used in data compression.", kind: "added_fact" as const, reason: "r", status: "kept" as const };
+  assertEquals(findingsToRate([old]).length, 1);
+  const rated = applyRatings([old], { ratings: [{ id: "a", accuracy: "correct", value: "important", advice: "Core use of entropy." }] });
+  assertEquals([rated[0].accuracy, rated[0].value, rated[0].status], ["correct", "important", "kept"]);
+  assertEquals(findingsToRate(rated).length, 0);
+  assertEquals(applyRatings([old], null)[0].accuracy, undefined);
+});
+
+Deno.test("MCQ shuffle keeps the right answer and spreads positions", () => {
+  const draft = { section_id: "s", type: "mcq" as const, position: 1, prompt: "p", options: ["w1", "right", "w2", "w3"], correct_option: 1, explanation: "e", marking_points: [] };
+  const out = shuffleMcqOptions([draft, draft, draft, draft]);
+  for (const q of out) {
+    assertEquals(q.options[q.correct_option!], "right");
+    assertEquals([...q.options].sort(), ["right", "w1", "w2", "w3"]);
+  }
+  assertEquals(out.map((q) => q.correct_option).sort(), [0, 1, 2, 3]);
+});
+

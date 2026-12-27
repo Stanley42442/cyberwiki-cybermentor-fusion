@@ -15,7 +15,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { redactSecrets } from '../_shared/guard.ts';
-import { buildJoinedContent, canDiscardCard, factCheckerModel, mergeFindingStatuses, canResolveFinding, normalizeFactCheck, normalizeOverview, normalizeQuizQuestions, normalizeSections, parseBuilderAction, removeExactQuote, removeQuoteFromOverview, reviewIsCurrent, shouldSkipExisting, sourceContentToRestore, type FactFinding } from '../_shared/lesson-card-builder.ts';
+import { buildJoinedContent, canDiscardCard, factCheckerModel, mergeFindingStatuses, canResolveFinding, findingsToRate, applyRatings, shuffleMcqOptions, normalizeFactCheck, normalizeOverview, normalizeQuizQuestions, normalizeSections, parseBuilderAction, removeExactQuote, removeQuoteFromOverview, reviewIsCurrent, shouldSkipExisting, sourceContentToRestore, type FactFinding } from '../_shared/lesson-card-builder.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -415,9 +415,25 @@ Deno.serve(async (req) => {
       const previous = Array.isArray((review as { findings?: unknown } | null)?.findings)
         ? (review as unknown as { findings: FactFinding[] }).findings
         : [];
-      const findings = mergeFindingStatuses(previous, normalized.findings).filter((finding) =>
+      let findings = mergeFindingStatuses(previous, normalized.findings).filter((finding) =>
         finding.status !== 'open' || !!targets.find((target) => target.section_id === finding.section_id)?.text.includes(finding.quote)
       );
+      const unrated = findingsToRate(findings);
+      if (unrated.length) {
+        try {
+          const { text: ratingRaw } = await generate(
+            'You rate additions to teaching notes. Return only one valid JSON object.',
+            'Each sentence below was added to lesson text and is not in the study note. Rate accuracy from general subject knowledge (correct, doubtful or wrong) and value to a first-year student (important, helpful or minor). ' +
+              'Give one advice sentence (maximum 200 characters) on why a student does or does not need it. Return exactly {"ratings":[{"id":"...","accuracy":"...","value":"...","advice":"..."}]} with one entry per sentence.\n\nSENTENCES:\n' +
+              JSON.stringify(unrated.map((finding) => ({ id: finding.id, sentence: finding.quote }))),
+            deadline,
+          );
+          findings = applyRatings(findings, parseObject(ratingRaw));
+        } catch (error) {
+          // Ratings are advice only: a failure leaves "Not rated" and never fails the check.
+          logEvent('fact_check.rating_failed', { reason: redactSecrets((error as Error).message) });
+        }
+      }
       const now = new Date().toISOString();
       const { error: saveError } = await sb.from('lesson_card_reviews').upsert({
         card_id: cardId,
@@ -702,7 +718,7 @@ Deno.serve(async (req) => {
       const user = 'Create the end-of-subtopic quiz for this card. Return {"questions":[...]} where every item has section_title, type, prompt, options, correct_option, explanation, marking_points. ' +
         'type is exactly the string "mcq" or "written". section_title is copied exactly from SECTION TITLE. ' +
         'For EACH supplied section, create 2 or 3 MCQs and exactly 1 written question. The questions for that section must assess the same ideas covered by that section, without testing facts from other sections. ' +
-        'MCQ options must be four distinct plausible strings; correct_option is a zero-based integer from 0 to 3. Include a concise explanation grounded in the section text. ' +
+        'Never use "all of the above", "none of the above" or options that refer to other options by position. MCQ options must be four distinct plausible strings; correct_option is a zero-based integer from 0 to 3. Include a concise explanation grounded in the section text. ' +
         'For written questions, options must be [], correct_option must be null, and marking_points must contain 2 to 6 specific points found in that section text. ' +
         'Every marking point must be something the written prompt itself asks for: a student who fully answers the prompt as worded must earn all of them. Never add a point the prompt does not ask about; fewer points are better than an unasked one. ' +
         'The written question must be independently answerable from the section itself; it must not reveal, quote, depend on, or refer to any MCQ answer. Do not include answer hints in the written prompt. ' +
@@ -731,6 +747,7 @@ Deno.serve(async (req) => {
         }
       }
 
+      normalized = shuffleMcqOptions(normalized);
       const questionRows = normalized.map((question: typeof normalized[number]) => ({
         card_id: cardId,
         section_id: question.section_id,

@@ -1142,3 +1142,8 @@ Acceptance: on `tutor-v2-next`, the same 5 sections taught with the old and new 
 - Deleting a section sentence removed only draft quiz questions. An approved quiz on a draft card survived, built on the old text, and blocked a rebuild. A changed section now removes all of the card's questions.
 - Note for later: a re-check that gives the same sentence a different `kind` adds a second finding beside the decided one.
 - Needs deploy: `build-lesson-cards`.
+
+### Claude, 2026-12-27: owner test of 3c (fixed by Claude)
+- Re-check did not rate earlier findings the checker stopped flagging. Unrated findings now get their own rating call.
+- MCQ correct answers clustered (IEEE 754: all option B). Options are now shuffled in code when saved.
+- Needs deploy: `build-lesson-cards`.

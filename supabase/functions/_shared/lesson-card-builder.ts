@@ -262,7 +262,14 @@ export function mergeFindingStatuses(previous: FactFinding[], fresh: FactFinding
   const merged = fresh.map((finding) => {
     const old = previousByKey.get(finding.section_id + "\u0000" + finding.kind + "\u0000" + finding.quote);
     return old
-      ? { ...finding, id: old.id, status: old.status === "deleted" ? "open" : old.status }
+      ? {
+        ...finding,
+        id: old.id,
+        status: old.status === "deleted" ? "open" : old.status,
+        accuracy: finding.accuracy ?? old.accuracy ?? null,
+        value: finding.value ?? old.value ?? null,
+        advice: finding.advice ?? old.advice ?? null,
+      }
       : finding;
   });
   for (const old of previous) {
@@ -341,4 +348,51 @@ export function buildJoinedContent(sections: Array<{ title: string; content: str
 
 export function shouldSkipExisting(rows: readonly unknown[] | null | undefined): boolean {
   return (rows?.length ?? 0) > 0;
+}
+
+// A re-check does not have to flag an earlier sentence again, so those findings
+// keep no ratings unless they are rated on their own.
+export function findingsToRate(findings: FactFinding[]): FactFinding[] {
+  return findings.filter((finding) => finding.status !== "deleted" && (!finding.accuracy || !finding.value));
+}
+
+export function applyRatings(findings: FactFinding[], value: unknown): FactFinding[] {
+  const rows = value && typeof value === "object" ? (value as { ratings?: unknown }).ratings : null;
+  if (!Array.isArray(rows)) return findings;
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const row of rows) {
+    if (row && typeof row === "object") byId.set(String((row as { id?: unknown }).id), row as Record<string, unknown>);
+  }
+  return findings.map((finding) => {
+    const row = byId.get(finding.id);
+    if (!row) return finding;
+    return {
+      ...finding,
+      accuracy: optionalRating(row.accuracy, ["correct", "doubtful", "wrong"] as const) ?? finding.accuracy ?? null,
+      value: optionalRating(row.value, ["important", "helpful", "minor"] as const) ?? finding.value ?? null,
+      advice: normalizeAdvice(row.advice) ?? finding.advice ?? null,
+    };
+  });
+}
+
+// Models put the correct option in the same place again and again. Positions are
+// dealt from a shuffled deck so a card's answers spread over all four.
+export function shuffleMcqOptions(drafts: QuizDraft[], random: () => number = Math.random): QuizDraft[] {
+  const shuffle = <T>(items: T[]): T[] => {
+    const out = [...items];
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  };
+  let deck: number[] = [];
+  return drafts.map((draft) => {
+    if (draft.type !== "mcq" || draft.correct_option === null) return draft;
+    if (!deck.length) deck = shuffle([0, 1, 2, 3]);
+    const target = deck.pop()!;
+    const options = shuffle(draft.options.filter((_, index) => index !== draft.correct_option));
+    options.splice(target, 0, draft.options[draft.correct_option]);
+    return { ...draft, options, correct_option: target };
+  });
 }
