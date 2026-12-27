@@ -437,3 +437,20 @@ describe('resolveTopicBlocks', () => {
     expect(resolveTopicBlocks('The First Programmer', [], undefined, saved)).toEqual(saved);
   });
 });
+
+
+import { buildAdaptiveLessonPlannerContext } from "./lessonFlow";
+
+describe("adaptive lesson planner context", () => {
+  it("keeps the legacy blank-line separation without adding indentation", () => {
+    const prompt = buildAdaptiveLessonPlannerContext({
+      block: "Early Mechanical Calculation",
+      topic: "Genesis of Computation",
+      cardContent: "The abacus uses beads.",
+      keyPoints: ["Abacus", "Place value"],
+    });
+    expect(prompt).toContain("Block: Early Mechanical Calculation\n\nTopic: Genesis of Computation");
+    expect(prompt).toContain("Lesson card content: The abacus uses beads.\n\nLesson card key points:");
+    expect(prompt).not.toContain("\n  \n  ");
+  });
+});
