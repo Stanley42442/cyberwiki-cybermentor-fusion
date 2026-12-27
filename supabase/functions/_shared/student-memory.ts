@@ -54,13 +54,22 @@ export function seedStudentMemory(prefs: unknown): StudentMemoryData {
   const result = emptyStudentMemory();
   if (!isRecord(prefs)) return result;
   const labels: Record<string, string> = {
-    foundation: "From the basics", standard: "Standard depth", deep: "Go deep",
+    concise: "Concise", brief: "Concise", detailed: "Detailed", comprehensive: "Detailed",
+    foundation: "From the basics", beginner: "From the basics", standard: "Standard depth", deep: "Go deep",
     lecturer: "Lecturer tone", friendly: "Friendly tone", direct: "Straight to the point",
+    straight_to_the_point: "Straight to the point", conversational: "Conversational tone", formal: "Formal tone",
     nigerian: "Nigerian examples", everyday: "Everyday examples", technical: "Hands-on examples",
+    real_world: "Real-world examples", practical: "Practical examples",
   };
-  const depth = typeof prefs.depth === "string" ? labels[prefs.depth] : undefined;
-  const tone = typeof prefs.tone === "string" ? labels[prefs.tone] : undefined;
-  const example = typeof prefs.example_style === "string" ? labels[prefs.example_style] : undefined;
+  const toEntry = (value: unknown): string | undefined => {
+    if (typeof value !== "string" || !value.trim()) return undefined;
+    const raw = value.trim().toLocaleLowerCase();
+    const mapped = labels[raw] ?? raw.replace(/[_-]+/g, " ").replace(/\\b\\w/g, letter => letter.toLocaleUpperCase());
+    return validateStudentMemoryEntry(mapped) ?? undefined;
+  };
+  const depth = toEntry(prefs.depth);
+  const tone = toEntry(prefs.tone);
+  const example = toEntry(prefs.example_style);
   result.global.teaching_style = [depth, tone].filter((x): x is string => !!x);
   result.global.examples = example ? [example] : [];
   return result;

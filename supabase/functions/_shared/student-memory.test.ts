@@ -32,3 +32,9 @@ Deno.test("legacy preferences seed deterministic structured entries", () => {
   assertEquals(data.global.examples, ["Nigerian examples"]);
   assertEquals(data.global.pace, []);
 });
+
+Deno.test("seeding maps the documented concise value and preserves unknown non-empty preferences safely", () => {
+  const data = seedStudentMemory({ depth: "concise", tone: "straight_to_the_point", example_style: "hands_on_lab" });
+  assertEquals(data.global.teaching_style, ["Concise", "Straight to the point"]);
+  assertEquals(data.global.examples, ["Hands On Lab"]);
+});
