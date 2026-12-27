@@ -66,6 +66,29 @@ describe('lesson flow', () => {
     }, 3)).toHaveLength(3);
   });
 
+  it('advances through approved sections without opening Logic Checks and restores section state', () => {
+    const sectioned = {
+      ...createLessonFlow(2, 1, ['Binary representation', 'Arithmetic'], 'Binary numbers'),
+      sectioned: {
+        cardId: 'card-1',
+        sectionIds: ['section-1', 'section-2'],
+        sectionTitles: ['Binary representation', 'Arithmetic'],
+        currentSection: 0,
+        overview: { key_points: ['Bits represent values.'] },
+        stage: 'teaching' as const,
+      },
+    };
+    const next = continueLesson(sectioned);
+    expect(next.part).toBe(2);
+    expect(next.sectioned?.currentSection).toBe(1);
+    expect(next.phase).toBe('teach');
+    const done = continueLesson(next);
+    expect(done.phase).toBe('done');
+    expect(done.sectioned?.stage).toBe('overview');
+    expect(restoreLessonFlow(sectioned)?.sectioned?.sectionIds).toEqual(['section-1', 'section-2']);
+    expect(hasReusableLessonPlan(sectioned, 'Binary numbers')).toBe(true);
+  });
+
   it('splits evaluation feedback from the next Logic Check label', () => {
     expect(splitCheckReply('Correct. The answer identifies the mechanism.\n\nLogic Check:\nWhat changes when the input doubles?')).toEqual({
       feedback: 'Correct. The answer identifies the mechanism.',

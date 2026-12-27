@@ -8,6 +8,15 @@ export interface LessonPartPlan {
   ideas: string[];
 }
 
+export interface SectionedLessonState {
+  cardId: string;
+  sectionIds: string[];
+  sectionTitles: string[];
+  currentSection: number;
+  overview: unknown;
+  stage: 'teaching' | 'overview';
+}
+
 export type PendingLessonAction = {
   /** Stable id reused for every retry of this logical operation. */
   id: string;
@@ -42,6 +51,7 @@ export interface LessonFlowState {
   blockCount?: number | null;
   nextBlockName?: string | null;
   topicBlocks?: string[];
+  sectioned?: SectionedLessonState;
   part: number;
   parts: number;
   partPlan: LessonPartPlan[];
@@ -308,10 +318,9 @@ export function createLessonFlow(parts: number, checks = LOGIC_CHECKS_PER_BLOCK,
 
 /** A persisted adaptive plan is reusable when retrying the same block-start action. */
 export function hasReusableLessonPlan(state: LessonFlowState | null | undefined, blockName: string): state is LessonFlowState {
-  return !!state &&
-    state.phase === 'teach' &&
-    state.blockName.trim().toLocaleLowerCase() === blockName.trim().toLocaleLowerCase() &&
-    state.partPlan.length === state.parts &&
+  if (!state || state.phase !== 'teach' || state.blockName.trim().toLocaleLowerCase() !== blockName.trim().toLocaleLowerCase()) return false;
+  if (state.sectioned) return state.sectioned.sectionIds.length === state.parts && state.sectioned.sectionTitles.length === state.parts;
+  return state.partPlan.length === state.parts &&
     state.partPlan.length > 0 &&
     state.partPlan.every(part => typeof part.title === 'string' && !!part.title.trim() && Array.isArray(part.ideas) && part.ideas.length > 0);
 }
@@ -324,6 +333,18 @@ export function shouldStartChecksAfterTeachingReply(state: LessonFlowState, inte
 /** Advances teaching only; the last part opens check 1 without asking it in the same reply. */
 export function continueLesson(state: LessonFlowState): LessonFlowState {
   if (state.phase !== 'teach') return state;
+  if (state.sectioned) {
+    if (state.part < state.parts) {
+      const nextPart = state.part + 1;
+      return {
+        ...state,
+        part: nextPart,
+        partIdeas: [],
+        sectioned: { ...state.sectioned, currentSection: nextPart - 1 },
+      };
+    }
+    return { ...state, phase: 'done', sectioned: { ...state.sectioned, stage: 'overview' } };
+  }
   if (state.part < state.parts) {
     const nextPart = state.part + 1;
     return { ...state, part: nextPart, partIdeas: state.partPlan[nextPart - 1]?.ideas ?? [] };
@@ -386,6 +407,30 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
   const pending = v.pendingAction && typeof v.pendingAction === 'object'
     ? v.pendingAction as Partial<PendingLessonAction>
     : null;
+  const rawSectioned = v.sectioned && typeof v.sectioned === 'object'
+    ? v.sectioned as Partial<SectionedLessonState>
+    : null;
+  const sectioned: SectionedLessonState | undefined = rawSectioned &&
+    typeof rawSectioned.cardId === 'string' &&
+    Array.isArray(rawSectioned.sectionIds) &&
+    Array.isArray(rawSectioned.sectionTitles) &&
+    rawSectioned.sectionIds.length >= 1 &&
+    rawSectioned.sectionIds.length <= 3 &&
+    rawSectioned.sectionIds.length === rawSectioned.sectionTitles.length &&
+    rawSectioned.sectionIds.every(id => typeof id === 'string') &&
+    rawSectioned.sectionTitles.every(title => typeof title === 'string') &&
+    Number.isInteger(rawSectioned.currentSection) &&
+    (rawSectioned.currentSection as number) >= 0 &&
+    (rawSectioned.currentSection as number) < rawSectioned.sectionIds.length
+      ? {
+          cardId: rawSectioned.cardId,
+          sectionIds: rawSectioned.sectionIds as string[],
+          sectionTitles: rawSectioned.sectionTitles as string[],
+          currentSection: rawSectioned.currentSection as number,
+          overview: rawSectioned.overview,
+          stage: rawSectioned.stage === 'overview' ? 'overview' : 'teaching',
+        }
+      : undefined;
   const pendingAction: PendingLessonAction | null = pending &&
     typeof pending.id === 'string' &&
     (pending.kind === 'retry_response' || pending.kind === 'continue_part' ||
@@ -411,6 +456,7 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
     blockCount: Number.isInteger(v.blockCount) ? v.blockCount as number : null,
     nextBlockName: typeof v.nextBlockName === 'string' ? v.nextBlockName : null,
     topicBlocks: Array.isArray(v.topicBlocks) ? v.topicBlocks.filter((name): name is string => typeof name === 'string').slice(0, 100) : [],
+    ...(sectioned ? { sectioned } : {}),
     part: v.part as number,
     parts: v.parts as number,
     check: v.check as number,
