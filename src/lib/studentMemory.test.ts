@@ -68,7 +68,7 @@ describe("student memory feature gating", () => {
     expect(studentMemoryRequestUserId(false, "student-1")).toBeUndefined();
   });
   it("requests the signed-in profile only when AI V2 is enabled", async () => {
-    const { studentMemoryRequestUserId } = await import("./studentMemory");
+    const { studentMemoryRequestUserId } = await import("./studentMemoryCore");
     expect(studentMemoryRequestUserId(true, "student-1")).toBe("student-1");
   });
 });
