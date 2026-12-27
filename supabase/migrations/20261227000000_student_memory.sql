@@ -24,6 +24,9 @@ create table if not exists public.student_memory_update_limits (
   primary key (user_id, day)
 );
 alter table public.student_memory_update_limits enable row level security;
+drop policy if exists student_memory_update_limits_deny_clients on public.student_memory_update_limits;
+create policy student_memory_update_limits_deny_clients on public.student_memory_update_limits
+  for all to anon, authenticated using (false) with check (false);
 revoke all on table public.student_memory_update_limits from anon, authenticated;
 grant all on table public.student_memory_update_limits to service_role;
 
@@ -35,6 +38,9 @@ create table if not exists public.student_memory_update_cursors (
   primary key (user_id, chat_key)
 );
 alter table public.student_memory_update_cursors enable row level security;
+drop policy if exists student_memory_update_cursors_deny_clients on public.student_memory_update_cursors;
+create policy student_memory_update_cursors_deny_clients on public.student_memory_update_cursors
+  for all to anon, authenticated using (false) with check (false);
 revoke all on table public.student_memory_update_cursors from anon, authenticated;
 grant all on table public.student_memory_update_cursors to service_role;
 

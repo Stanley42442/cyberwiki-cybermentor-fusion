@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useCourses } from "@/lib/courses-context";
-import { useStudentMemory, type StudentMemoryData } from "@/lib/studentMemory";
+import { useStudentMemory, validateStudentMemoryText, type StudentMemoryData } from "@/lib/studentMemory";
 const GLOBAL = [["teaching_style", "Teaching style"], ["examples", "Examples"], ["pace", "Pace"]] as const;
 const COURSE = [["strengths", "Strengths"], ["weak_areas", "Areas to work on"], ["goals", "Learning goals"]] as const;
 export default function StudentMemorySettings({ userId }: { userId: string }) {
@@ -17,10 +17,13 @@ export default function StudentMemorySettings({ userId }: { userId: string }) {
     catch (cause) { toast.error((cause as Error).message || "Could not remove this entry."); } finally { setSaving(false); }
   };
   const add = async (event: React.FormEvent) => {
-    event.preventDefault(); if (!entry.trim()) return; setSaving(true);
+    event.preventDefault(); if (!entry.trim()) return;
+    const validated = validateStudentMemoryText(entry);
+    if (!validated) { toast.error("Use a learning-related note of up to 60 characters. Contact details and URLs are not allowed."); return; }
+    setSaving(true);
     try {
-      if (editing) await update({ remove: [editing], add: [{ scope, section, text: entry }] });
-      else await update({ add: [{ scope, section, text: entry }] });
+      if (editing) await update({ remove: [editing], add: [{ scope, section, text: validated }] });
+      else await update({ add: [{ scope, section, text: validated }] });
       setEntry(""); setEditing(null); toast.success(editing ? "Learning note updated." : "Learning note saved.");
     }
     catch (cause) { toast.error((cause as Error).message || "Use a short learning-related note of up to 60 characters."); } finally { setSaving(false); }

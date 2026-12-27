@@ -14,6 +14,8 @@ Deno.test("Task E migration creates only additive private memory and service-onl
     "grant all on table public.student_memory to service_role",
     "create table if not exists public.student_memory_update_limits",
     "create table if not exists public.student_memory_update_cursors",
+    "create policy student_memory_update_limits_deny_clients",
+    "create policy student_memory_update_cursors_deny_clients",
     "call_count < 20",
     "interval '2 minutes'",
     "security definer",
