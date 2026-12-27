@@ -378,7 +378,8 @@ Deno.serve(async (req) => {
       const otherFlash = checkerModel === 'gemini-3.1-flash-lite' ? 'gemini-3.5-flash-lite' : 'gemini-3.1-flash-lite';
       for (const model of [checkerModel, otherFlash, 'gemma-4-31b-it']) {
         try {
-          raw = await callGoogle(model, system, user, 8192, deadline);
+          // The checker reasons before answering; without it, clear additions were missed.
+          raw = await callGoogle(model, system, user, 8192, deadline, 45_000, true);
           usedModel = model;
           break;
         } catch (error) {

@@ -1153,3 +1153,7 @@ Acceptance: on `tutor-v2-next`, the same 5 sections taught with the old and new 
 - The fact checker is the other Flash-Lite model (3.1 or 3.5), never the writer.
 - New quiz answer check: a second model answers without seeing the marked answer. A differing single answer replaces it; unasked or false marking points are removed; a question with zero or several correct options triggers one rebuild. If the check itself fails, the admin is told the quiz was not checked.
 - Needs deploy: `build-lesson-cards`.
+
+### Claude, 2026-12-27: fact check missed additions (fixed by Claude)
+- OS Fundamentals returned 0 findings although the printer example, translator analogy and portability claim are not in the note. The checker ran with minimal reasoning; it now reasons first. Not yet confirmed on a live run.
+- Needs deploy: `build-lesson-cards`.
