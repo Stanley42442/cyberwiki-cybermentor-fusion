@@ -1241,3 +1241,18 @@ Acceptance: on `tutor-v2-next`, the same 5 sections taught with the old and new 
 
 ### Claude fix (2026-12-27): copied sentences were being flagged
 The checker model sometimes returned no evidence for a sentence copied word for word from the note (seen on Two's Complement). Code now treats a sentence of 8+ words found verbatim in the note as supported. Needs deploy: build-lesson-cards (also covers a1b489f).
+
+### Claude review of Task E + Phase 4/4a @ 77af969 (2026-12-27): fix before deploy
+103 tests and the AI V2 build pass. Migration applied by Claude; RLS checked (own row only; no client writes, RPCs or limit reads). No function deployed yet.
+
+Fix, one push, with a test for 1 to 4:
+1. `regenerateCheckQuestion` (legacy flow) now sends `sectionedState` instead of the check instruction. `targetFlow` and `blockedTerms` are unused, so the replacement question is never told which terms to avoid. Restore the previous `lesson_state` text.
+2. Last section of a sectioned card: "Did that make sense? Continue, or ask me anything about this part." is appended after the overview, with no Continue button. Do not append it when the phase is `done`.
+3. After the overview, questions only receive the last section (`lessonMaterial`), so a question about section 1 cannot be answered. Send all the card's approved sections once the card is done.
+4. After the overview, `buildFinishedBlockInstruction` is dropped for sectioned cards. Keep it in the lesson state.
+5. `memory-update`: send the Gemini key in the `x-goog-api-key` header, not in the URL.
+6. Flag off must change nothing: `useStudentMemory` calls `memory-profile` even with `VITE_AI_V2` off.
+7. Revert the unrelated `.join('\n\n')` -> `.join('\n  \n  ')` change in the legacy planner prompt.
+8. Phase 4a acceptance is not possible yet: the structured prompt is wired straight in. Add `VITE_STRUCTURED_PROMPTS` (default off) so sectioned cards can use the old or new prompt, and the owner can compare the same 5 sections.
+
+Deploy note: the tutor function is tested as `tutor-v2-next`. `tutor-v2` is production and is not deployed until the owner accepts.
