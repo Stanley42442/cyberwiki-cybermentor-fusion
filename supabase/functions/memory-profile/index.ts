@@ -19,7 +19,7 @@ Deno.serve(async (req) => {
   if (req.method !== "GET" && req.method !== "PATCH") return json({ error: "GET or PATCH only" }, 405);
   try {
     const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-    const token = req.headers.get("Authorization")?.replace(/^Bearer\\s+/i, "") ?? "";
+    const token = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
     const { data: { user }, error: authError } = await sb.auth.getUser(token);
     if (authError || !user) return json({ error: "Unauthorised" }, 401);
     if (req.method === "GET") return json({ profile: await readOrSeed(sb, user.id) });

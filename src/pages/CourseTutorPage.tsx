@@ -1832,8 +1832,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // "AI unavailable" 503s during a Google flash-lite outage.
       let reply: string;
       if (AI_V2 && mode === 'learn' && topicOutline?.titles.length) {
-        reply = `[RESPONSE_START]\\n## ${activeTopic.name}\\n\\nWe will work through these stored subtopics in order:\\n\\n### Blocks we will cover in this topic\\n` +
-          topicOutline.titles.map(title => `- **${title}**`).join('\\n');
+        reply = `[RESPONSE_START]\n## ${activeTopic.name}\n\nWe will work through these stored subtopics in order:\n\n### Blocks we will cover in this topic\n` +
+          topicOutline.titles.map(title => `- **${title}**`).join('\n');
       } else if (AI_V2) {
         // v2: stream the intro through tutor-v2 so the first words appear in 1-2s instead of
         // waiting for the whole reply (the old non-streaming call took 70s in testing).
@@ -2331,7 +2331,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             `CARD: ${flowForCall.blockName}`,
             `CURRENT SECTION ${flowForCall.sectioned.currentSection + 1} OF ${flowForCall.sectioned.sectionIds.length}: ${flowForCall.sectioned.sectionTitles[flowForCall.sectioned.currentSection]}`,
             `ALREADY COVERED: ${flowForCall.sectioned.sectionTitles.slice(0, flowForCall.sectioned.currentSection).join('; ') || 'None'}`,
-          ].join('\\n')
+          ].join('\n')
         : flowInstruction;
       const requestKind = lessonIntent === 'question' || blockFinished ? 'ask' : lessonIntent ?? (askMode ? 'ask' : 'teach');
       // Once a block is selected, every teach/check/evaluate/ask call receives only
@@ -2345,7 +2345,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         ? await fetchCardContext(activeCourseId, activeTopic.name).catch(() => '')
         : cardContext;
       const lessonMaterial = isSectionedFlow && sectionedSection
-        ? `CURRENT APPROVED SECTION: ${sectionedSection.title}\\n\\n${sectionedSection.content}`
+        ? `CURRENT APPROVED SECTION: ${sectionedSection.title}\n\n${sectionedSection.content}`
         : resolveLessonMaterial(selectedCard, fullCardMaterial, studyNote.slice(0, 4000));
       const extras: V2Extras | undefined = !AI_V2 ? undefined : {
         v2: {
@@ -2485,7 +2485,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         if (validation.numbersAbsentFromSection.length) console.warn('[sectioned-lesson] response contains numbers absent from current section', validation.numbersAbsentFromSection);
         if (flowForCall.sectioned && flowForCall.sectioned.currentSection === flowForCall.sectioned.sectionIds.length - 1) {
           const overview = renderStoredOverview(flowForCall.sectioned.overview);
-          if (overview) teachingReply = teachingReply.trim() + '\\n\\n' + overview;
+          if (overview) teachingReply = teachingReply.trim() + '\n\n' + overview;
           flowForCall = { ...flowForCall, phase: 'done', sectioned: { ...flowForCall.sectioned, stage: 'overview' } };
         }
       }
