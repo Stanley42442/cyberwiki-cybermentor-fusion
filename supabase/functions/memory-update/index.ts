@@ -9,10 +9,10 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
   const started = Date.now();
   let userId = "";
-  let sb: ReturnType<typeof createClient> | null = null;
+  let sb: ReturnType<typeof createClient<any>> | null = null;
   let locked = false;
   try {
-    sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    sb = createClient<any>(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
     const token = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
     const { data: { user }, error: authError } = await sb.auth.getUser(token);
     if (authError || !user) return json({ error: "Unauthorised" }, 401);
