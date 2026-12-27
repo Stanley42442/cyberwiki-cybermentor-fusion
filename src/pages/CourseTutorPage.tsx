@@ -2378,7 +2378,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         },
       };
       const systemPrompt = isSectionedFlow
-        ? buildStructuredStagePrompt(lessonIntent === 'question' ? 'ask' : 'teach')
+        ? buildStructuredStagePrompt(requestKind === 'ask' ? 'ask' : 'teach')
         : getPrompt(mode, true);
       let reply = await callAIStream(systemPrompt, modelHistory, (partial) => {
         if (partial === '') {
@@ -2615,7 +2615,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           courseId: activeCourseId,
           chatKey,
           studentTurnCount: studentTurns,
-          messages: final.filter(message => !message.isInternal).slice(-12),
+          messages: final.filter(message => !message.isInternal && !message.isSummary).slice(-12),
           force: flowForCall?.phase === 'done',
         }).catch(() => {});
       }
