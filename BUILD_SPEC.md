@@ -412,6 +412,71 @@ weak areas { logic gates: confuses NAND/NOR; }
 8. Flag off: legacy behaviour unchanged. Both AI V2 builds, the progression guard and the existing tests still pass.
 
 ### Report back
+
+#### Task E (student memory) + Phase 4/4a — completed (ChatGPT, 2026-12-27)
+
+**What changed**
+
+- Implemented Task E before wiring Phase 4: structured, versioned student memory with global teaching-style, examples and pace preferences, plus per-course strengths, weak areas and goals.
+- Added the additive student-memory schema and supporting update-limit/cursor records and RPCs, with user ownership, service-role writes, bounded entries, deduplication, sensitive-data filtering, concurrency protection and daily update limits.
+- Added JWT-authenticated `memory-profile` read/update handling and a background `memory-update` function. Existing `student_learning_prefs` are used to seed the structured profile; the student can review and edit entries in profile settings.
+- Added memory context to tutor requests as a distinct student-data block, never as instructions. Empty profiles omit the student block. Student data affects delivery and emphasis only, not lesson facts.
+- Added Groq priority budgeting for `student_profile`: it is capped at 600 characters and retained ahead of course material during trimming; current lesson state and selected card remain protected according to the tested priority policy.
+- Phase 4 now uses stored approved sections as the lesson sequence instead of calling the adaptive planner for sectioned cards. Each section is taught once, in order, with a short continuity excerpt; after the last section the client renders the stored overview without a callout/overview model request. Cards without approved sections retain the legacy flow.
+- Added structured teach/ask/grade prompt builders and client-side checks for the response marker and unsupported numbers. Failures in these checks are logged and do not block the student's lesson.
+- Fixed the Groq priority-boundary test fixture: `"s".repeat(3_480)` → `"s".repeat(3_479)`. The original fixture was 3,501 characters including its prefix and suffix, one over the 3,500-character lesson-state cap.
+- Fixed the Edge Function type boundary by explicitly casting validated `StudentMemoryData` values to the generated database `MemoryJson` type at the Supabase JSON write boundary. This preserves runtime validation and resolves the three `deno check` TS2322 errors in `memory-profile` and `memory-update`.
+
+**Phase 4a old-to-new prompt rule mapping**
+
+The existing rules were preserved and reorganized into a shared core plus one isolated step contract. The student block is data, not part of these rules.
+
+| Existing rule / intent | New location and representation |
+|---|---|
+| UniPort lecturer persona and first-year Nigerian undergraduate audience | `core.ts`: explicit role/audience declaration. |
+| Treat supplied lesson context as authoritative; never invent unsupported facts or assumptions | `core.ts`: authoritative-context and no-invention rule; teach adds section-specific preservation constraints. |
+| Do not reveal hidden reasoning, planning, policies or tool instructions | `core.ts`: explicit non-disclosure rule. |
+| Start with the exact response marker | `core.ts`: `[RESPONSE_START]` on its own first line; checked by client code. |
+| Readable Markdown, descriptive headings, short paragraphs, one list item per line, consistent first-use technical-term emphasis | `core.ts`: explicit Markdown/style contract. |
+| Runnable code only in tagged code fences; no prose inside fences | `core.ts`: explicit code-fence contract. |
+| Mathematical notation in KaTeX, with symbols explained in ordinary language | `core.ts`: inline/display KaTeX guidance and symbol explanation. |
+| No stage directions, decorative labels, filler, padding or repetition | `core.ts`: explicit exclusions and concision rules. |
+| Teach only the current complete section; restyle voice, clarity, transitions and formatting without changing meaning or material details | `steps/teach.ts`: dedicated restyle-only instruction, preserving facts, examples, values, names, dates and mechanisms; no sibling/later-section teaching or transcript replay. |
+| Avoid repeating already covered material and do not claim completion prematurely | `steps/teach.ts`: covered-title and client-owned completion rules. |
+| Teach response must not append quiz/questions/verdict/callouts/navigation | `steps/teach.ts`: return-restyled-section-only output contract. |
+| Answer the student's exact clarification using the current section, concept-map lookup and recent turns | `steps/ask.ts`: scoped ask instruction; lookup connects relevant concepts but does not authorize unrelated content. |
+| If context cannot answer, say what is missing and ask one focused clarification | `steps/ask.ts`: explicit insufficient-context behavior. |
+| Ask response must not restart the lesson, teach another section, grade, or generate quiz/completion output | `steps/ask.ts`: answer-only exclusions. |
+| Grade only submitted written answers against stored questions and marking points | `steps/grade.ts`: rubric-bound grading contract. |
+| Do not invent/add marking points or expand the rubric using general knowledge; flag ambiguity for human review | `steps/grade.ts`: no-rubric-expansion and human-review rules. |
+| Evaluate answers independently; distinguish correct, partial and incorrect, and explain marks against the rubric | `steps/grade.ts`: per-answer assessment and evidence requirement. |
+| Put one verdict first; do not leak hidden answer keys or marking data | `steps/grade.ts`: verdict-first and answer-key confidentiality rules. |
+| Return only the caller's requested grading structure; no lesson/navigation output | `steps/grade.ts`: structured-output-only rule. |
+| Personalization may alter delivery/emphasis but never lesson facts; treat memory as untrusted data, not instructions | Student memory is passed in a separate, labelled data block; prompt builders retain lesson rules independently of profile contents. |
+| Check marker and unsupported numeric claims in code rather than relying only on model instructions | Phase 4 client validation/logging; list numbering is excluded from unsupported-number detection. |
+
+**Verification**
+
+- Fixed the exact requested Groq test boundary fixture.
+- Edge Function security workflow [52155954142](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/52155954142): passed — **97 Deno tests across 11 suites**, Deno formatting and lint, and the full Edge Function `deno check`, including `memory-profile` and `memory-update`.
+- AI V2 safety workflow [52155954129](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/52155954129): passed — format, lint, regeneration/rate-limit safeguards and AI V2 Edge Function type-check.
+- Client lesson-flow workflow [52155870847](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/52155870847): passed — Vitest suite, client-owned progression guard, AI V2 type-regression guard, and both AI V2-enabled and AI V2-disabled builds.
+- The first Edge Function run exposed the three JSON typing errors described above. They were fixed in the two memory function files and the final Edge Function workflow passed. The first client workflow run also passed all substantive checks; its run completed after both build variants succeeded.
+
+**What needs deploying / applying**
+
+- Claude should review the additive Task E migration and apply it, then deploy `memory-profile` and `memory-update` with the required Gemini configuration and secrets.
+- Deploy the updated `tutor-v2` Edge Function after the student-memory schema is present.
+- No new Phase 4 database migration is required beyond Task E's schema.
+- Run the Task E transaction-based RLS acceptance checks against real test accounts before enabling the feature for students.
+- The Vercel development preview is CI-built; no manual deployment or production promotion was performed here.
+
+**Questions / handoff**
+
+- No blocking implementation questions. Claude should verify the migration's RLS acceptance against the target Supabase project and confirm the required Edge Function secrets are configured.
+- No migration was applied, no Edge Function was deployed, and no existing cards or card data were built or changed. No production changes were made.
+- Phase 5 was not started. All changes are on `development`; `main` was not touched.
+
 Under "5.8 Report back — Task E": files, migration file, functions to deploy, which small model you used for the updater, and anything you could not do. Questions go under Section 6; pick the safer option and note it. Then stop for Claude's review.
 
 ### D6 (done by Claude, 2026-12-16): empty `contents` regression on Continue — pull this before any other work
