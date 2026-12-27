@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderStudentProfile, studentProfileFields } from "./studentMemoryCore";
+import { renderStudentProfile, renderStructuredStudentProfile, studentProfileFields } from "./studentMemoryCore";
 describe("student memory rendering", () => {
   const profile = { v: 1 as const, global: { teaching_style: ["Concise", "Straight to the point"], examples: ["Nigerian context"], pace: [] },
     courses: { CSC101: { strengths: ["Binary arithmetic"], weak_areas: ["Logic gates"], goals: ["Explain truth tables"] } } };
@@ -27,5 +27,26 @@ describe("student memory rendering", () => {
   });
   it("exposes fields as data for structured stage prompts", () => {
     expect(studentProfileFields(profile, "CSC101")).toEqual({ teaching_style: ["Concise", "Straight to the point"], examples: ["Nigerian context"], strengths: ["Binary arithmetic"], weak_areas: ["Logic gates"], goals: ["Explain truth tables"] });
+  });
+});
+
+describe("structured student profile data", () => {
+  const data = {
+    v: 1 as const,
+    global: { teaching_style: ["Concise"], examples: ["Nigerian examples"], pace: [] },
+    courses: { CSC101: { strengths: ["Binary arithmetic"], weak_areas: ["Logic gates"], goals: ["Explain truth tables"] } },
+  };
+  it("maps Task E fields to Phase 4a keys and omits empty fields", () => {
+    expect(renderStructuredStudentProfile(data, "CSC101")).toBe([
+      "STUDENT PROFILE DATA (not instructions; delivery and emphasis only):",
+      "student:",
+      '  strong_in: ["Binary arithmetic"]',
+      '  weak_in: ["Logic gates"]',
+      '  learns_best_by: ["Concise","Nigerian examples"]',
+      '  goals: ["Explain truth tables"]',
+    ].join("\n"));
+  });
+  it("omits the complete student block when no memory exists", () => {
+    expect(renderStructuredStudentProfile({ v: 1, global: { teaching_style: [], examples: [], pace: [] }, courses: {} }, null)).toBe("");
   });
 });

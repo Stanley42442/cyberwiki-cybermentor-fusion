@@ -25,7 +25,7 @@ import AIMessageCounter, { type AIUsage } from '@/components/AIMessageCounter';
 import { useUsageEscalation } from '@/hooks/useUsageEscalation';
 import UsageLimitModal from '@/components/UsageLimitModal';
 import { useLearnerProfile } from '@/lib/learner-profile';
-import { renderStudentProfile, queueStudentMemoryUpdate, useStudentMemory } from '@/lib/studentMemory';
+import { renderStudentProfile, renderStructuredStudentProfile, queueStudentMemoryUpdate, useStudentMemory } from '@/lib/studentMemory';
 import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchTopicOutline, fetchLessonBlockContext, fetchApprovedSectionedCard, fetchApprovedSection } from '@/lib/tutorV2';
@@ -2314,6 +2314,9 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       const drainDone = startDrain();
       const courseCode = courses.find(c => c.id === activeCourseId)?.code ?? '';
       const isSectionedFlow = !!flowForCall?.sectioned;
+      const requestStudentProfileBlock = isSectionedFlow
+        ? renderStructuredStudentProfile(studentMemory, activeCourseId)
+        : studentProfileBlock;
       const isFinalTeachingPart = AI_V2 && !isSectionedFlow && lessonIntent === 'teach' && !!flowForCall && flowForCall.part === flowForCall.parts;
       setStreamingCallout(lessonIntent === 'check');
       let callouts = '';
@@ -2331,6 +2334,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             `CARD: ${flowForCall.blockName}`,
             `CURRENT SECTION ${flowForCall.sectioned.currentSection + 1} OF ${flowForCall.sectioned.sectionIds.length}: ${flowForCall.sectioned.sectionTitles[flowForCall.sectioned.currentSection]}`,
             `ALREADY COVERED: ${flowForCall.sectioned.sectionTitles.slice(0, flowForCall.sectioned.currentSection).join('; ') || 'None'}`,
+            `PREVIOUS SECTION CONTINUITY (last 400 characters only): ${flowForCall.sectioned.currentSection > 0 ? (messages.filter(message => message.role === 'assistant' && !message.isInternal && !message.isSummary).slice(-1)[0]?.content ?? '').slice(-400) : 'None'}`,
           ].join('\n')
         : flowInstruction;
       const requestKind = lessonIntent === 'question' || blockFinished ? 'ask' : lessonIntent ?? (askMode ? 'ask' : 'teach');
@@ -2355,7 +2359,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           client: 'course',
           priority: buildCourseTutorPriority(
             sectionedState,
-            studentProfileBlock,
+            requestStudentProfileBlock,
             lessonMaterial,
             [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n'),
           ),
@@ -2422,7 +2426,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
               kind: 'check',
               priority: buildCourseTutorPriority(
             sectionedState,
-            studentProfileBlock,
+            requestStudentProfileBlock,
             lessonMaterial,
             [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n'),
           ),
