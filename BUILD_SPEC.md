@@ -1173,3 +1173,6 @@ Acceptance: on `tutor-v2-next`, the same 5 sections taught with the old and new 
 ### Claude, 2026-12-27: unreadable fact-check answers (fixed by Claude)
 - Two checks failed with invalid output and the owner had to press again. Flash calls now require JSON, and an unreadable or incomplete answer moves to the next model.
 - Needs deploy: `build-lesson-cards`.
+
+### Claude fix (2026-12-27): copied sentences were being flagged
+The checker model sometimes returned no evidence for a sentence copied word for word from the note (seen on Two's Complement). Code now treats a sentence of 8+ words found verbatim in the note as supported. Needs deploy: build-lesson-cards (also covers a1b489f).

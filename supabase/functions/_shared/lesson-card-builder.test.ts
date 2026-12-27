@@ -321,3 +321,11 @@ Deno.test("overview repeats of a section sentence are not flagged twice", () => 
   assertEquals(findings[0].reason, "The note does not call it a layer.");
 });
 
+
+Deno.test('a sentence copied from the note is never flagged', () => {
+  const sentence = 'This system is efficient because it treats the most significant bit as a sign indicator.';
+  const units = [{ section_id: 's1', sentence }, { section_id: 's1', sentence: 'It is used by every modern processor in the world today.' }];
+  const results = { results: [{ n: 0, evidence: '' }, { n: 1, evidence: '' }] };
+  const { findings } = findingsFromEvidence(units, results, 'Intro text. ' + sentence + ' More text.');
+  if (findings.length !== 1 || findings[0].quote !== units[1].sentence) throw new Error('copied sentence was flagged');
+});

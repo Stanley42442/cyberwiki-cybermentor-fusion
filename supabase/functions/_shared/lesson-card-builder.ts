@@ -516,6 +516,13 @@ export function evidenceInSource(evidence: unknown, source: string): boolean {
   );
 }
 
+// Short lines can occur inside an unrelated or opposite sentence, so only a
+// longer run of words counts as copied.
+function quotedFromSource(sentence: string, source: string): boolean {
+  const words = plain(sentence);
+  return words.split(" ").length >= 8 && ` ${plain(source)} `.includes(` ${words} `);
+}
+
 export function findingsFromEvidence(units: CheckUnit[], value: unknown, source: string) {
   const rows = value && typeof value === "object" ? (value as { results?: unknown }).results : null;
   if (!Array.isArray(rows)) throw new TypeError("fact-check response must contain a results array");
@@ -527,6 +534,9 @@ export function findingsFromEvidence(units: CheckUnit[], value: unknown, source:
     const row = byNumber.get(n);
     // A skipped sentence must not count as supported.
     if (!row) throw new TypeError("the checker skipped a sentence");
+    // A sentence copied from the note is supported whatever the model answered:
+    // it sometimes returns no evidence for text that is there word for word.
+    if (quotedFromSource(unit.sentence, source)) return [];
     const contradiction = row.contradicts === true;
     if (!contradiction && evidenceInSource(row.evidence, source)) return [];
     // An overview line that only restates a section sentence is decided there, once.
