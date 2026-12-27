@@ -1,9 +1,10 @@
 // deno-lint-ignore no-import-prefix
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { applyStudentMemoryPatch, normalizeStudentMemory, seedStudentMemory } from "../_shared/student-memory.ts";
+import type { MemoryDatabase } from "../_shared/memory-database.ts";
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "GET, PATCH, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
-async function readOrSeed(sb: ReturnType<typeof createClient<any>>, userId: string) {
+async function readOrSeed(sb: ReturnType<typeof createClient<MemoryDatabase>>, userId: string) {
   const { data: existing, error: readError } = await sb.from("student_memory").select("data").eq("user_id", userId).maybeSingle();
   if (readError) throw readError;
   if (existing) return normalizeStudentMemory(existing.data);
@@ -19,7 +20,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "GET" && req.method !== "PATCH") return json({ error: "GET or PATCH only" }, 405);
   try {
-    const sb = createClient<any>(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const sb = createClient<MemoryDatabase>(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
     const token = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
     const { data: { user }, error: authError } = await sb.auth.getUser(token);
     if (authError || !user) return json({ error: "Unauthorised" }, 401);

@@ -1,6 +1,7 @@
 // deno-lint-ignore no-import-prefix
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { applyStudentMemoryPatch, normalizeStudentMemory, seedStudentMemory } from "../_shared/student-memory.ts";
+import type { MemoryDatabase } from "../_shared/memory-database.ts";
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 const MODEL = "gemini-3.1-flash-lite";
@@ -9,10 +10,10 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
   const started = Date.now();
   let userId = "";
-  let sb: ReturnType<typeof createClient<any>> | null = null;
+  let sb: ReturnType<typeof createClient<MemoryDatabase>> | null = null;
   let locked = false;
   try {
-    sb = createClient<any>(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    sb = createClient<MemoryDatabase>(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
     const token = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
     const { data: { user }, error: authError } = await sb.auth.getUser(token);
     if (authError || !user) return json({ error: "Unauthorised" }, 401);
