@@ -53,3 +53,21 @@ export function selectLessonPrompt(
     ? sectionedPrompt
     : legacyPrompt;
 }
+
+
+/** Rebuild an invalid check using the target flow's current check number and blocked terms. */
+export function buildCheckRegenerationInstruction(
+  flow: LessonFlowState,
+  blockedTerms: string[],
+  taughtMaterial: string,
+): string {
+  const rules = buildLessonInstruction(flow, "check", taughtMaterial);
+  const avoid = blockedTerms.length
+    ? "Do not use these untaught terms or close variants: " + blockedTerms.join(", ") + "."
+    : "";
+  return [
+    rules,
+    avoid,
+    "Output only one replacement Logic Check question. Do not give a verdict, answer, feedback, or teaching.",
+  ].filter(Boolean).join("\n\n");
+}
