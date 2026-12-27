@@ -50,6 +50,60 @@ export async function fetchTopicOutline(courseId: string, topicName: string): Pr
   return formatTopicOutline(overview, cards);
 }
 
+
+export interface ApprovedSectionedCardContext {
+  id: string;
+  title: string;
+  overview: unknown;
+  sections: Array<{ id: string; title: string; content: string; position: number }>;
+}
+
+/** Sectioned flow is enabled only when the parent card and every selected section are approved. */
+export async function fetchApprovedSectionedCard(
+  courseId: string,
+  topicName: string,
+  blockName: string,
+): Promise<ApprovedSectionedCardContext | null> {
+  const { data: topic } = await supabase.from('course_topics')
+    .select('id').eq('course_id', courseId).eq('name', topicName).maybeSingle();
+  if (!topic?.id) return null;
+  const { data: cards, error: cardError } = await supabase.from('lesson_cards')
+    .select('id, title, overview, status, level')
+    .eq('topic_id', topic.id).eq('level', 'subtopic').eq('status', 'approved');
+  if (cardError || !cards?.length) return null;
+  const normalize = (value: string) => value.trim().toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ');
+  const wanted = normalize(blockName);
+  const card = cards.find(row => normalize(row.title) === wanted)
+    ?? cards.find(row => normalize(row.title).includes(wanted) || wanted.includes(normalize(row.title)));
+  if (!card || card.status !== 'approved') return null;
+  const { data: sections, error } = await supabase.from('lesson_cards')
+    .select('id, title, content, position, status, level, parent_id')
+    .eq('parent_id', card.id).eq('level', 'point').eq('status', 'approved')
+    .order('position', { ascending: true });
+  if (error || !sections?.length || sections.length > 3) return null;
+  return {
+    id: card.id,
+    title: card.title,
+    overview: card.overview,
+    sections: sections.map(section => ({
+      id: section.id,
+      title: section.title,
+      content: typeof section.content === 'string' ? section.content : '',
+      position: section.position,
+    })),
+  };
+}
+
+/** Re-read the current approved section at call time; stale or unapproved rows fail closed. */
+export async function fetchApprovedSection(cardId: string, sectionId: string) {
+  const { data, error } = await supabase.from('lesson_cards')
+    .select('id, title, content, status, level, parent_id, position')
+    .eq('id', sectionId).eq('parent_id', cardId).eq('level', 'point').eq('status', 'approved')
+    .maybeSingle();
+  if (error || !data || typeof data.content !== 'string' || !data.content.trim()) return null;
+  return { id: data.id, title: data.title, content: data.content, position: data.position };
+}
+
 export type { LessonBlockContext } from './lessonCardContext';
 
 /** Reads the selected lesson card so the adaptive planner can use its full content and key points. */
