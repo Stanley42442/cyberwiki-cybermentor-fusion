@@ -1169,3 +1169,7 @@ Acceptance: on `tutor-v2-next`, the same 5 sections taught with the old and new 
 - An overview line that restates a section sentence is no longer flagged separately.
 - The checker names each finding as fact or explanation and says what the note lacks.
 - Needs deploy: `build-lesson-cards`.
+
+### Claude, 2026-12-27: unreadable fact-check answers (fixed by Claude)
+- Two checks failed with invalid output and the owner had to press again. Flash calls now require JSON, and an unreadable or incomplete answer moves to the next model.
+- Needs deploy: `build-lesson-cards`.

@@ -54,7 +54,7 @@ async function callGoogle(modelId: string, system: string, user: string, maxToke
           generationConfig: {
             maxOutputTokens: Math.min(maxTokens, 8192), // Google hard ceiling for these models
             temperature: 0.3,
-            ...(isFlash ? { thinkingConfig: { thinkingBudget: think ? 512 : 0 } } : {}),
+            ...(isFlash ? { thinkingConfig: { thinkingBudget: think ? 512 : 0 }, responseMimeType: 'application/json' } : {}),
           },
         })),
         signal: AbortSignal.timeout(Math.min(attemptMs, left)),
@@ -370,32 +370,23 @@ Deno.serve(async (req) => {
         '\n\nSTUDY NOTE:\n' + source + '\n\nSENTENCES:\n' + JSON.stringify(units.map((unit, n) => ({ n, part: unit.section_id === 'overview' ? 'overview' : 'section', sentence: unit.sentence })));
       const writerModel = (review as { writer_model?: string | null } | null)?.writer_model ?? 'gemma-4-31b-it';
       const checkerModel = factCheckerModel(writerModel);
-      let raw = '';
+      // A model that cannot be reached, returns unreadable JSON or skips a sentence
+      // hands over to the next one.
+      let normalized: ReturnType<typeof normalizeFactCheck> | null = null;
       let usedModel: string = checkerModel;
       const otherFlash = checkerModel === 'gemini-3.1-flash-lite' ? 'gemini-3.5-flash-lite' : 'gemini-3.1-flash-lite';
       for (const model of [checkerModel, otherFlash, 'gemma-4-31b-it']) {
         try {
           // The checker reasons before answering; without it, clear additions were missed.
-          raw = await callGoogle(model, system, user, 8192, deadline, 45_000, true);
+          const raw = await callGoogle(model, system, user, 8192, deadline, 45_000, true);
+          normalized = normalizeFactCheck(findingsFromEvidence(units, parseObject(raw), source), targets);
           usedModel = model;
           break;
         } catch (error) {
           logEvent('fact_check.failed', { model, reason: redactSecrets((error as Error).message) });
         }
       }
-      if (!raw) return json({ checked: false, error: 'Fact check failed; this card remains unchecked' }, 502);
-      const parsed = parseObject(raw);
-      if (!parsed || !Array.isArray(parsed.results)) {
-        logEvent('fact_check.invalid_output', { model: checkerModel });
-        return json({ checked: false, error: 'Fact checker returned invalid output; this card remains unchecked' }, 502);
-      }
-      let normalized;
-      try {
-        normalized = normalizeFactCheck(findingsFromEvidence(units, parsed, source), targets);
-      } catch (error) {
-        logEvent('fact_check.invalid_output', { model: checkerModel, reason: (error as Error).message });
-        return json({ checked: false, error: 'Fact checker returned invalid output; this card remains unchecked' }, 502);
-      }
+      if (!normalized) return json({ checked: false, error: 'Fact check failed; this card remains unchecked. Try again.' }, 502);
       const previous = Array.isArray((review as { findings?: unknown } | null)?.findings)
         ? (review as unknown as { findings: FactFinding[] }).findings
         : [];
