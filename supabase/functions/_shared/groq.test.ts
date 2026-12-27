@@ -196,7 +196,7 @@ Deno.test("Groq reports each HTTP continuation with the exact request and partia
   assert(JSON.stringify(calls[1].contents).includes("Continue exactly where you stopped"));
 });
 
-Deno.test("Groq trims every memory block before touching lesson state or course material", () => {
+Deno.test("Groq trims lower-priority blocks first and preserves student profile ahead of course material", () => {
   const built = buildGroqSystem("CORE-RULES", [
     { kind: "lesson_state", text: "STATE-START-" + "s".repeat(3_480) + "STATE-END" },
     { kind: "memory", text: "STUDENT-PROFILE-START-" + "p".repeat(560) + "STUDENT-PROFILE-END" },
@@ -204,9 +204,9 @@ Deno.test("Groq trims every memory block before touching lesson state or course 
     { kind: "memory", text: "EARLIER-MEMORY-START-" + "m".repeat(560) + "EARLIER-MEMORY-END" },
   ]);
   assert(built.system.includes("CURRENT-CARD-START-"));
-  assert(built.system.includes("CURRENT-CARD-END"));
+  assert(!built.system.includes("CURRENT-CARD-END"));
   assert(built.system.includes("STATE-END"));
-  assert(!built.system.includes("STUDENT-PROFILE-END"));
+  assert(built.system.includes("STUDENT-PROFILE-END"));
   assert(!built.system.includes("EARLIER-MEMORY-END"));
   assert(built.system.length <= GROQ_SYSTEM_BUDGET_DEFAULT);
 });

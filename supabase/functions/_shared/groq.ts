@@ -49,14 +49,14 @@ export function buildGroqSystem(
   const priorityBudget = Math.max(0, safeBudget - safeSuffix.length - separatorCost - Math.min(2_000, Math.max(0, safeBudget - safeSuffix.length - separatorCost)));
   let priorityChars = capped.reduce((n, block) => n + block.text.length, 0);
   let excess = Math.max(0, priorityChars - priorityBudget);
-  for (const kind of ["memory", "lesson_state", "course_material"] as const) {
-    for (const block of capped.filter(item => item.kind === kind)) {
-      if (!excess) break;
-      const remove = Math.min(excess, block.text.length);
-      block.text = block.text.slice(0, block.text.length - remove);
-      excess -= remove;
-    }
-    if (!excess) break;
+  // The priority array is ordered highest-to-lowest. Trim from the end so
+  // earlier-topic memory goes first, then course material, then student profile,
+  // and lesson state last.
+  for (let index = capped.length - 1; index >= 0 && excess > 0; index -= 1) {
+    const block = capped[index];
+    const remove = Math.min(excess, block.text.length);
+    block.text = block.text.slice(0, block.text.length - remove);
+    excess -= remove;
   }
   const priorityText = capped.map(block => block.text);
   priorityChars = priorityText.reduce((n, value) => n + value.length, 0);
