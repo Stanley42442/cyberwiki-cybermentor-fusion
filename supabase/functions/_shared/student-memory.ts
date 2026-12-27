@@ -18,7 +18,10 @@ export function validateStudentMemoryEntry(value: unknown): string | null {
   if (!raw || /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(raw)) return null;
   if (/(?:https?:\/\/|www\.)\S+/i.test(raw)) return null;
   if (/(?:\+?\d[\d\s().-]{7,}\d)/.test(raw)) return null;
-  const clean = raw.replace(/[;{}]/g, "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
+  const clean = raw.replace(/[;{}]/g, "").split("").map((character) => {
+    const code = character.charCodeAt(0);
+    return code < 32 || (code >= 127 && code <= 159) ? " " : character;
+  }).join("").replace(/\s+/g, " ").trim();
   return clean.length > 0 && clean.length <= 60 ? clean : null;
 }
 function cleanSection(value: unknown, allowed: readonly string[]): Record<string, string[]> {

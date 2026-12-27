@@ -1,3 +1,4 @@
+// deno-lint-ignore no-import-prefix
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { applyStudentMemoryPatch, emptyStudentMemory, normalizeStudentMemory, seedStudentMemory, validateStudentMemoryEntry } from "./student-memory.ts";
 Deno.test("unknown keys and sections are dropped", () => {
