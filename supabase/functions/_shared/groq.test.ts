@@ -198,7 +198,7 @@ Deno.test("Groq reports each HTTP continuation with the exact request and partia
 
 Deno.test("Groq trims lower-priority blocks first and preserves student profile ahead of course material", () => {
   const built = buildGroqSystem("CORE-RULES", [
-    { kind: "lesson_state", text: "STATE-START-" + "s".repeat(3_480) + "STATE-END" },
+    { kind: "lesson_state", text: "STATE-START-" + "s".repeat(3_479) + "STATE-END" },
     { kind: "student_profile", text: "STUDENT-PROFILE-START-" + "p".repeat(559) + "STUDENT-PROFILE-END" },
     { kind: "course_material", text: "CURRENT-CARD-START-" + "c".repeat(5_960) + "CURRENT-CARD-END" },
     { kind: "memory", text: "EARLIER-MEMORY-START-" + "m".repeat(560) + "EARLIER-MEMORY-END" },
