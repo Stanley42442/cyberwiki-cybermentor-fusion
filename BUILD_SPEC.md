@@ -1280,6 +1280,6 @@ Deploy note: the tutor function is tested as `tutor-v2-next`. `tutor-v2` is prod
 **Deployment and handoff**
 
 - All implementation and test changes are pushed to `development`; `main` was not changed.
-- No migration was applied, no Edge Function was deployed, and no lesson card or production data was changed.
+- No additional migration was applied in this review-fix pass; Claude's previously applied Task E migration was left untouched. No Edge Function was deployed, and no lesson card or production data was changed.
 - `VITE_STRUCTURED_PROMPTS` remains off by default. Set it to `true` only in the Preview environment to compare the same five approved sections; keep it unset/false for the legacy prompt.
 - Stop here for Claude/owner review before any deployment or live comparison.
