@@ -11,14 +11,7 @@ export interface StudentMemoryPatch {
 const GLOBAL = [["teaching_style", "Teaching style"], ["examples", "Examples"], ["pace", "Pace"]] as const;
 const COURSE = [["strengths", "Strengths"], ["weak_areas", "Weak areas"], ["goals", "Goals"]] as const;
 export function validateStudentMemoryText(value: string): string | null {
-  const raw = value.trim();
-  if (!raw || /[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i.test(raw) ||
-      /(?:https?:\\/\\/|www\\.)\\S+/i.test(raw) || /(?:\\+?\\d[\\d\\s().-]{7,}\\d)/.test(raw)) return null;
-  const clean = raw.replace(/[;{}]/g, "").split("").map(character => {
-    const code = character.charCodeAt(0);
-    return code < 32 || (code >= 127 && code <= 159) ? " " : character;
-  }).join("").replace(/\\s+/g, " ").trim();
-  return clean && clean.length <= 60 ? clean : null;
+  return safeEntries([value])[0] ?? null;
 }
 function safeEntries(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
