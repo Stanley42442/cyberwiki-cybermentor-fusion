@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderStudentProfile, studentProfileFields } from "./studentMemory";
+import { renderStudentProfile, studentProfileFields } from "./studentMemoryCore";
 describe("student memory rendering", () => {
   const profile = { v: 1 as const, global: { teaching_style: ["Concise", "Straight to the point"], examples: ["Nigerian context"], pace: [] },
     courses: { CSC101: { strengths: ["Binary arithmetic"], weak_areas: ["Logic gates"], goals: ["Explain truth tables"] } } };
