@@ -201,6 +201,8 @@ const LessonCardsAdmin = () => {
       else if (action === 'sections') toast.success(data.sections + ' draft sections and overview created (' + data.model + ')');
       else if (action === 'check') toast.success('Fact check complete: ' + (data.findings?.length ?? 0) + ' findings, ' + (data.unmatched ?? 0) + ' unmatched quotes.');
       else if (action === 'discard') toast.success('Draft sections, quiz and review removed; original card text restored.');
+      else if (action === 'quiz' && data.verified === false) toast.warning(data.questions + ' draft quiz questions created, but the answers were NOT checked. Review them before approving.');
+      else if (action === 'quiz') toast.success(data.questions + ' draft quiz questions created. Answer check changed ' + (data.answersChanged ?? 0) + ' answer(s) and removed ' + (data.pointsRemoved ?? 0) + ' marking point(s).');
       else toast.success(data.questions + ' draft quiz questions created (' + data.model + ')');
       await load();
       if (action === 'cards') setOpen(targetId);

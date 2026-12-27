@@ -9,13 +9,14 @@
 //   - Reads study_notes/course_topics; writes only newly generated draft card and quiz data.
 //
 // Cards, one-card sections/overview, and one-card quizzes are separate requests. Gemma 4 31B
-// is preferred for sections and quiz generation; each request has its own time budget.
+// is the last resort for background generation; each request has its own time budget.
 //
 // Scheduled runs: send header x-cron-secret (= CRON_SECRET) to build ONE topic that has no cards.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { redactSecrets } from '../_shared/guard.ts';
-import { buildJoinedContent, canDiscardCard, factCheckerModel, mergeFindingStatuses, canResolveFinding, findingsToRate, applyRatings, shuffleMcqOptions, normalizeFactCheck, normalizeOverview, normalizeQuizQuestions, normalizeSections, parseBuilderAction, removeExactQuote, removeQuoteFromOverview, reviewIsCurrent, shouldSkipExisting, sourceContentToRestore, type FactFinding } from '../_shared/lesson-card-builder.ts';
+import { forModel } from '../_shared/gemini-models.ts';
+import { buildJoinedContent, canDiscardCard, factCheckerModel, mergeFindingStatuses, canResolveFinding, findingsToRate, applyRatings, shuffleMcqOptions, quizForVerification, applyVerification, type QuizDraft, normalizeFactCheck, normalizeOverview, normalizeQuizQuestions, normalizeSections, parseBuilderAction, removeExactQuote, removeQuoteFromOverview, reviewIsCurrent, shouldSkipExisting, sourceContentToRestore, type FactFinding } from '../_shared/lesson-card-builder.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -30,7 +31,7 @@ function geminiKeys(): string[] {
   return (Deno.env.get('GEMINI_API_KEYS') ?? '').split(',').map(k => k.trim()).filter(Boolean);
 }
 
-async function callGoogle(modelId: string, system: string, user: string, maxTokens: number, deadline: number, attemptMs = 45_000): Promise<string> {
+async function callGoogle(modelId: string, system: string, user: string, maxTokens: number, deadline: number, attemptMs = 45_000, think = false): Promise<string> {
   const keys = geminiKeys();
   if (!keys.length) throw new Error('No Gemini API keys configured');
   const isFlash = modelId.includes('flash');
@@ -47,15 +48,15 @@ async function callGoogle(modelId: string, system: string, user: string, maxToke
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify({
+        body: JSON.stringify(forModel(modelId, {
           system_instruction: { parts: [{ text: system }] },
           contents: [{ role: 'user', parts: [{ text: user }] }],
           generationConfig: {
             maxOutputTokens: Math.min(maxTokens, 8192), // Google hard ceiling for these models
             temperature: 0.3,
-            ...(isFlash ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+            ...(isFlash ? { thinkingConfig: { thinkingBudget: think ? 512 : 0 } } : {}),
           },
-        }),
+        })),
         signal: AbortSignal.timeout(Math.min(attemptMs, left)),
       },
     );
@@ -74,7 +75,7 @@ async function callGoogle(modelId: string, system: string, user: string, maxToke
 
 async function generate(system: string, user: string, deadline: number): Promise<{ text: string; model: string }> {
   const errs: string[] = [];
-  for (const model of ['gemini-3.1-flash-lite', 'gemma-4-31b-it']) {
+  for (const model of ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemma-4-31b-it']) {
     try {
       return { text: await callGoogle(model, system, user, 8192, deadline), model };
     } catch (e) {
@@ -159,21 +160,6 @@ type Sub = { title?: string; content?: string; key_points?: string[] };
 
 type Concept = { label?: string; summary?: string };
 type Edge = { from?: string; to?: string; relation?: string };
-
-async function generateGemmaFirst(system: string, user: string, deadline: number): Promise<{ text: string; model: string }> {
-  const errs: string[] = [];
-  // Gemma gets one long window that ends 35 s early, so the fallback can still finish.
-  for (const [model, limit] of [['gemma-4-31b-it', deadline - 35_000], ['gemini-3.1-flash-lite', deadline]] as const) {
-    try {
-      return { text: await callGoogle(model, system, user, 8192, limit, 70_000), model };
-    } catch (e) {
-      errs.push((e as Error).message);
-      console.warn('[build-lesson-cards] ' + model + ' failed: ' + redactSecrets((e as Error).message));
-    }
-  }
-  throw new Error('Section/quiz generation failed: ' + errs.join(' | '));
-}
-
 
 async function hashCardContent(sections: Array<{ id: string; title: string; content: string; key_points: string[] }>, overview: unknown): Promise<string> {
   const payload = JSON.stringify({
@@ -389,10 +375,10 @@ Deno.serve(async (req) => {
       const checkerModel = factCheckerModel(writerModel);
       let raw = '';
       let usedModel: string = checkerModel;
-      const fallbackModel = checkerModel === 'gemma-4-31b-it' ? 'gemini-3.1-flash-lite' : 'gemma-4-31b-it';
-      for (const [model, limit] of [[checkerModel, deadline - 35_000], [fallbackModel, deadline]] as const) {
+      const otherFlash = checkerModel === 'gemini-3.1-flash-lite' ? 'gemini-3.5-flash-lite' : 'gemini-3.1-flash-lite';
+      for (const model of [checkerModel, otherFlash, 'gemma-4-31b-it']) {
         try {
-          raw = await callGoogle(model, system, user, 8192, limit, 70_000);
+          raw = await callGoogle(model, system, user, 8192, deadline);
           usedModel = model;
           break;
         } catch (error) {
@@ -623,7 +609,7 @@ Deno.serve(async (req) => {
         '\n\nCARD TITLE: ' + card.title + '\nCARD KEY POINTS: ' + JSON.stringify(card.key_points ?? []) +
         '\n\nSOURCE CARD CONTENT:\n' + String(card.content ?? '').slice(0, 14000) +
         (material ? '\n\nSTUDY MATERIAL FOR THE TOPIC:\n' + material : '');
-      const { text: raw, model } = await generateGemmaFirst(system, user, deadline);
+      const { text: raw, model } = await generate(system, user, deadline);
       const parsed = parseObject(raw);
       if (!parsed) return json({ error: 'Model returned invalid section/overview JSON', model }, 502);
       let sections;
@@ -730,22 +716,49 @@ Deno.serve(async (req) => {
         if (!Array.isArray(questions)) throw new TypeError('invalid quiz JSON');
         return normalizeQuizQuestions(questions, quizSections);
       };
-      let { text: raw, model } = await generateGemmaFirst(system, user, deadline);
-      let normalized;
-      try {
-        normalized = parseQuiz(raw);
-      } catch (first) {
-        const reason = (first as Error).message;
-        console.warn('[build-lesson-cards] quiz from ' + model + ' rejected, retrying once: ' + redactSecrets(reason));
+      // A second model answers the quiz blind. A failed check never blocks the quiz,
+      // but the admin is told it was not checked.
+      const verify = async (drafts: QuizDraft[], writer: string) => {
+        const checker = writer === 'gemini-3.5-flash-lite' ? 'gemini-3.1-flash-lite' : 'gemini-3.5-flash-lite';
         try {
-          // One repair attempt that tells the model what was wrong.
-          ({ text: raw, model } = await generate(system, user + '\n\nYour previous answer was rejected: ' + reason + '. Follow every rule above exactly.', deadline));
-          normalized = parseQuiz(raw);
+          const reply = await callGoogle(checker,
+            'You check quiz questions. Return only one valid JSON object.',
+            'For each MCQ, work out which options are correct and list every correct index. For each written question, list the indexes of marking points that are false or that the question does not ask for. ' +
+              'Return exactly {"results":[{"n":0,"correct":[1],"reason":"one sentence"},{"n":1,"bad_points":[]}]} with one entry per question.\n\nQUESTIONS:\n' +
+              JSON.stringify(quizForVerification(drafts)),
+            8192, deadline, 30_000, true);
+          return applyVerification(drafts, parseObject(reply));
         } catch (e) {
-          logEvent('builder.rejected', { stage: 'quiz', model, first: redactSecrets(reason), second: redactSecrets((e as Error).message) });
-          return json({ error: 'Model output failed quiz validation: ' + (e as Error).message, model }, 422);
+          logEvent('quiz.verify_failed', { model: checker, reason: redactSecrets((e as Error).message) });
+          return null;
         }
+      };
+      const attempt = async (prompt: string) => {
+        const { text, model } = await generate(system, prompt, deadline);
+        try {
+          const drafts = parseQuiz(text);
+          return { model, drafts, check: await verify(drafts, model), error: '' };
+        } catch (e) {
+          return { model, drafts: null, check: null, error: (e as Error).message };
+        }
+      };
+      let result = await attempt(user);
+      let reason = result.error || (result.check?.problems.join('; ') ?? '');
+      if (reason) {
+        console.warn('[build-lesson-cards] quiz from ' + result.model + ' rejected, retrying once: ' + redactSecrets(reason));
+        // One repair attempt that tells the model what was wrong.
+        result = await attempt(user + '\n\nYour previous answer was rejected: ' + reason + '. Follow every rule above exactly.');
+        reason = result.error || (result.check?.problems.join('; ') ?? '');
       }
+      const model = result.model;
+      if (reason || !result.drafts) {
+        logEvent('builder.rejected', { stage: 'quiz', model, reason: redactSecrets(reason) });
+        return json({ error: 'Model output failed quiz validation: ' + reason, model }, 422);
+      }
+      const verified = !!result.check;
+      const answersChanged = result.check?.answersChanged ?? 0;
+      const pointsRemoved = result.check?.pointsRemoved ?? 0;
+      let normalized = result.check?.drafts ?? result.drafts;
 
       normalized = shuffleMcqOptions(normalized);
       const questionRows = normalized.map((question: typeof normalized[number]) => ({
@@ -779,8 +792,8 @@ Deno.serve(async (req) => {
         await sb.from('quiz_questions').delete().in('id', insertedQuestions.map((question: { id: string }) => question.id));
         throw new Error('Could not save quiz answer keys: ' + keyError.message);
       }
-      logEvent('builder.completed', { stage: 'quiz', model, questions: insertedQuestions.length, status: 'draft' });
-      return json({ success: true, action, model, card: card.title, questions: insertedQuestions.length, status: 'draft' });
+      logEvent('builder.completed', { stage: 'quiz', model, questions: insertedQuestions.length, status: 'draft', verified, answersChanged, pointsRemoved });
+      return json({ success: true, action, model, card: card.title, questions: insertedQuestions.length, status: 'draft', verified, answersChanged, pointsRemoved });
     }
 
     // action === 'cards': build the topic's initial draft card list only. Sections and quizzes

@@ -10,6 +10,8 @@ import {
   normalizeOverview,
   normalizeQuizQuestions,
   applyRatings,
+  applyVerification,
+  quizForVerification,
   findingsToRate,
   shuffleMcqOptions,
   normalizeSections,
@@ -125,7 +127,7 @@ Deno.test("finding decisions survive a re-check and new findings remain open", (
 
 Deno.test("fact checker selects the other model from the section writer", () => {
   assertEquals(factCheckerModel("gemma-4-31b-it"), "gemini-3.1-flash-lite");
-  assertEquals(factCheckerModel("gemini-3.1-flash-lite"), "gemma-4-31b-it");
+  assertEquals(factCheckerModel("gemini-3.1-flash-lite"), "gemini-3.5-flash-lite");
   assertEquals(factCheckerModel(null), "gemini-3.1-flash-lite");
 });
 
@@ -267,5 +269,20 @@ Deno.test("MCQ shuffle keeps the right answer and spreads positions", () => {
     assertEquals([...q.options].sort(), ["right", "w1", "w2", "w3"]);
   }
   assertEquals(out.map((q) => q.correct_option).sort(), [0, 1, 2, 3]);
+});
+
+Deno.test("answer check is blind, fixes wrong answers and reports unfixable questions", () => {
+  const mcq = { section_id: "s", type: "mcq" as const, position: 1, prompt: "Which is right?", options: ["a", "b", "c", "d"], correct_option: 0, explanation: "old", marking_points: [] };
+  const written = { section_id: "s", type: "written" as const, position: 1, prompt: "Explain it.", options: [], correct_option: null, explanation: "e", marking_points: ["one", "two", "extra"] };
+  assertEquals(JSON.stringify(quizForVerification([mcq, written])).includes("correct_option"), false);
+
+  const fixed = applyVerification([mcq, written], { results: [{ n: 0, correct: [2], reason: "c is right" }, { n: 1, bad_points: [2] }] });
+  assertEquals([fixed.drafts[0].correct_option, fixed.drafts[0].explanation], [2, "c is right"]);
+  assertEquals(fixed.drafts[1].marking_points, ["one", "two"]);
+  assertEquals([fixed.answersChanged, fixed.pointsRemoved, fixed.problems.length], [1, 1, 0]);
+
+  const bad = applyVerification([mcq, written], { results: [{ n: 0, correct: [1, 2] }, { n: 1, bad_points: [0, 1] }] });
+  assertEquals(bad.problems.length, 2);
+  assertThrows(() => applyVerification([mcq], { results: [] }), "TypeError");
 });
 

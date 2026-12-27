@@ -281,8 +281,10 @@ export function mergeFindingStatuses(previous: FactFinding[], fresh: FactFinding
   return merged;
 }
 
-export function factCheckerModel(writerModel: string | null | undefined): "gemini-3.1-flash-lite" | "gemma-4-31b-it" {
-  return writerModel === "gemini-3.1-flash-lite" ? "gemma-4-31b-it" : "gemini-3.1-flash-lite";
+// The checker is never the model that wrote the text. Gemma is the last resort only:
+// it is slow and often overloaded.
+export function factCheckerModel(writerModel: string | null | undefined): "gemini-3.1-flash-lite" | "gemini-3.5-flash-lite" {
+  return writerModel === "gemini-3.1-flash-lite" ? "gemini-3.5-flash-lite" : "gemini-3.1-flash-lite";
 }
 
 export function hasOpenFindings(findings: readonly FactFinding[] | null | undefined): boolean {
@@ -396,3 +398,68 @@ export function shuffleMcqOptions(drafts: QuizDraft[], random: () => number = Ma
     return { ...draft, options, correct_option: target };
   });
 }
+
+// ── Answer check ─────────────────────────────────────────────────────────────
+// The verifier gets the questions without the marked answer, so it has to work
+// it out instead of agreeing with the writer.
+export function quizForVerification(drafts: QuizDraft[]) {
+  return drafts.map((draft, n) =>
+    draft.type === "mcq"
+      ? { n, type: draft.type, question: draft.prompt, options: draft.options.map((text, index) => ({ index, text })) }
+      : { n, type: draft.type, question: draft.prompt, marking_points: draft.marking_points.map((text, index) => ({ index, text })) }
+  );
+}
+
+export interface QuizVerification {
+  drafts: QuizDraft[];
+  problems: string[];
+  answersChanged: number;
+  pointsRemoved: number;
+}
+
+export function applyVerification(drafts: QuizDraft[], value: unknown): QuizVerification {
+  const rows = value && typeof value === "object" ? (value as { results?: unknown }).results : null;
+  if (!Array.isArray(rows)) throw new TypeError("verifier returned no results");
+  const byNumber = new Map<number, Record<string, unknown>>();
+  for (const row of rows) {
+    if (row && typeof row === "object") byNumber.set(Number((row as { n?: unknown }).n), row as Record<string, unknown>);
+  }
+  const problems: string[] = [];
+  let answersChanged = 0;
+  let pointsRemoved = 0;
+  const indexes = (list: unknown, length: number): number[] | null =>
+    Array.isArray(list)
+      ? [...new Set(list.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < length))]
+      : null;
+
+  const checked = drafts.map((draft, n) => {
+    const row = byNumber.get(n);
+    const label = `question "${draft.prompt.slice(0, 80)}"`;
+    if (draft.type === "mcq") {
+      const correct = indexes(row?.correct, draft.options.length);
+      if (!correct) throw new TypeError("verifier skipped a question");
+      if (correct.length !== 1) {
+        problems.push(`${label} has ${correct.length} correct options instead of one`);
+        return draft;
+      }
+      if (correct[0] === draft.correct_option) return draft;
+      answersChanged++;
+      return {
+        ...draft,
+        correct_option: correct[0],
+        explanation: clean(row?.reason, 1200) || `The correct answer is: ${draft.options[correct[0]]}`,
+      };
+    }
+    const bad = indexes(row?.bad_points, draft.marking_points.length);
+    if (!bad) throw new TypeError("verifier skipped a question");
+    const marking_points = draft.marking_points.filter((_, index) => !bad.includes(index));
+    if (marking_points.length < 2) {
+      problems.push(`${label} has fewer than two valid marking points`);
+      return draft;
+    }
+    pointsRemoved += bad.length;
+    return bad.length ? { ...draft, marking_points } : draft;
+  });
+  return { drafts: checked, problems, answersChanged, pointsRemoved };
+}
+
