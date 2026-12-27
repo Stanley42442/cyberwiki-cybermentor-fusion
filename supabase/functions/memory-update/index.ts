@@ -71,7 +71,7 @@ ${transcript}`;
     if (cursorError) throw cursorError;
     console.info(`[memory-update] completed messages=${messages.length} elapsed_ms=${Date.now() - started} model=${MODEL}`);
     return json({ ok: true });
-  } catch (error) {
+  } catch {
     console.warn("[memory-update] background update failed");
     return json({ skipped: true, reason: "background update failed" }, 200);
   } finally {
