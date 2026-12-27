@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { StudentMemoryData, StudentMemoryPatch } from "./studentMemoryCore";
 export * from "./studentMemoryCore";
-export function useStudentMemory(userId: string | undefined) {
+export function studentMemoryRequestUserId(aiV2Enabled: boolean, userId: string | undefined): string | undefined {\n  return aiV2Enabled ? userId : undefined;\n}\nexport function useStudentMemory(userId: string | undefined) {
   const [data, setData] = useState<StudentMemoryData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
