@@ -2352,7 +2352,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       }
       const lessonMaterial = isSectionedFlow && sectionedSection
         ? completedSectionRows
-          ? formatApprovedSectionsMaterial(completedSectionRows)
+          ? formatApprovedSectionsMaterial(completedSectionRows.filter((section): section is NonNullable<typeof section> => section !== null))
           : `CURRENT APPROVED SECTION: ${sectionedSection.title}\n\n${sectionedSection.content}`
         : resolveLessonMaterial(selectedCard, fullCardMaterial, studyNote.slice(0, 4000));
       const extras: V2Extras | undefined = !AI_V2 ? undefined : {
