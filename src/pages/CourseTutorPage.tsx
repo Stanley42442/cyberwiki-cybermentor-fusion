@@ -352,7 +352,7 @@ interface V2Extras {
     mode: 'teach' | 'ask';
     kind: 'teach' | 'callouts' | 'check' | 'evaluate' | 'ask';
     client?: 'course' | 'career';
-    priority?: { kind: 'lesson_state' | 'course_material' | 'memory'; text: string }[];
+    priority?: { kind: 'lesson_state' | 'student_profile' | 'course_material' | 'memory'; text: string }[];
   };
   followup?: string;                 // callout prompt; '{{TEACHING}}' is filled in server-side
   onCallout?: (chunk: string) => void;
