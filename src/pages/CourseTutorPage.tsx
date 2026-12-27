@@ -2358,7 +2358,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             studentProfileBlock,
             lessonMaterial,
             [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\\n\\n'),
-          ),filter(block => !!block.text.trim()),
+          ),
         },
         followup: isFinalTeachingPart && flowForCall
           ? buildSupplementaryTeachingCardPrompt(flowForCall.blockName, '{{TEACHING}}', activeTopic.name, courseCode)
@@ -2425,7 +2425,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             studentProfileBlock,
             lessonMaterial,
             [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\\n\\n'),
-          ),filter(block => !!block.text.trim()),
+          ),
             },
           },
         );
