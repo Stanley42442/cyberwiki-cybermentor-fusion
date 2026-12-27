@@ -2357,7 +2357,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             sectionedState,
             studentProfileBlock,
             lessonMaterial,
-            [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\\n\\n'),
+            [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n'),
           ),
         },
         followup: isFinalTeachingPart && flowForCall
@@ -2424,7 +2424,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             sectionedState,
             studentProfileBlock,
             lessonMaterial,
-            [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\\n\\n'),
+            [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n'),
           ),
             },
           },

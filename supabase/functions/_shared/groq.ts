@@ -50,12 +50,13 @@ export function buildGroqSystem(
   let priorityChars = capped.reduce((n, block) => n + block.text.length, 0);
   let excess = Math.max(0, priorityChars - priorityBudget);
   for (const kind of ["memory", "lesson_state", "course_material"] as const) {
+    for (const block of capped.filter(item => item.kind === kind)) {
+      if (!excess) break;
+      const remove = Math.min(excess, block.text.length);
+      block.text = block.text.slice(0, block.text.length - remove);
+      excess -= remove;
+    }
     if (!excess) break;
-    const block = capped.find(item => item.kind === kind);
-    if (!block) continue;
-    const remove = Math.min(excess, block.text.length);
-    block.text = block.text.slice(0, block.text.length - remove);
-    excess -= remove;
   }
   const priorityText = capped.map(block => block.text);
   priorityChars = priorityText.reduce((n, value) => n + value.length, 0);
