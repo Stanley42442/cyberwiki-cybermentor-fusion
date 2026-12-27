@@ -1,12 +1,18 @@
 // deno-lint-ignore no-import-prefix
-import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import {
+  assert,
+  assertEquals,
+} from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   buildGeminiMemoryUpdateRequest,
   MEMORY_UPDATE_MODEL,
 } from "./memory-update-request.ts";
 
 Deno.test("memory updater sends Gemini credentials in x-goog-api-key, never the URL", () => {
-  const { url, init } = buildGeminiMemoryUpdateRequest("test-secret", "update profile");
+  const { url, init } = buildGeminiMemoryUpdateRequest(
+    "test-secret",
+    "update profile",
+  );
   const headers = new Headers(init.headers);
   assertEquals(
     url,
