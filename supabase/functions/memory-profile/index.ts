@@ -1,7 +1,7 @@
 // deno-lint-ignore no-import-prefix
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { applyStudentMemoryPatch, normalizeStudentMemory, seedStudentMemory } from "../_shared/student-memory.ts";
-import type { MemoryDatabase } from "../_shared/memory-database.ts";
+import type { MemoryDatabase, MemoryJson } from "../_shared/memory-database.ts";
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "GET, PATCH, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 async function readOrSeed(sb: ReturnType<typeof createClient<MemoryDatabase>>, userId: string) {
@@ -10,7 +10,7 @@ async function readOrSeed(sb: ReturnType<typeof createClient<MemoryDatabase>>, u
   if (existing) return normalizeStudentMemory(existing.data);
   const { data: prefs } = await sb.from("student_learning_prefs").select("depth, tone, example_style").eq("user_id", userId).maybeSingle();
   const seeded = seedStudentMemory(prefs);
-  const { error: insertError } = await sb.from("student_memory").insert({ user_id: userId, data: seeded });
+  const { error: insertError } = await sb.from("student_memory").insert({ user_id: userId, data: seeded as unknown as MemoryJson });
   if (insertError && insertError.code !== "23505") throw insertError;
   const { data: row, error } = await sb.from("student_memory").select("data").eq("user_id", userId).single();
   if (error) throw error;
@@ -29,7 +29,7 @@ Deno.serve(async (req) => {
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) return json({ error: "Invalid profile update" }, 400);
     const current = await readOrSeed(sb, user.id);
     const profile = applyStudentMemoryPatch(current, patch);
-    const { error } = await sb.from("student_memory").upsert({ user_id: user.id, data: profile, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
+    const { error } = await sb.from("student_memory").upsert({ user_id: user.id, data: profile as unknown as MemoryJson, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
     if (error) throw error;
     return json({ profile });
   } catch (error) {
