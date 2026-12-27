@@ -521,3 +521,20 @@ export function finalizeModelHistory<T extends HistoryTurn>(
   }
   return history;
 }
+
+
+/** Stable, unindented planner context; preserve the legacy paragraph separation. */
+export function buildAdaptiveLessonPlannerContext(input: {
+  block: string;
+  topic: string;
+  cardContent: string;
+  keyPoints: string[];
+}): string {
+  return [
+    "Block: " + input.block,
+    "Topic: " + input.topic,
+    "Lesson card content: " + (input.cardContent || "(no lesson card content available)"),
+    "Lesson card key points: " + (input.keyPoints.length ? input.keyPoints.join("; ") : "(none available)"),
+    "Plan 1, 2, or 3 appropriately sized teaching parts. Each part must include its own title and a list of the distinct ideas it will teach.",
+  ].join("\n\n");
+}
