@@ -361,9 +361,17 @@ Deno.serve(async (req) => {
       catch (e) { console.warn('[tutor-v2] ask lookup failed, continuing without it:', (e as Error).message); }
     }
     if (!body.json) {
-      const { data: style } = await sb.from('student_learning_prefs')
-        .select('depth, tone, example_style').eq('user_id', user.id).maybeSingle();
-      suffix += styleInstruction(style);
+      const { data: studentProfile } = await sb.from('student_memory')
+        .select('data').eq('user_id', user.id).maybeSingle();
+      const globalStyle = studentProfile?.data && typeof studentProfile.data === 'object'
+        ? (studentProfile.data as { global?: { teaching_style?: unknown } }).global?.teaching_style
+        : null;
+      const hasStructuredTeachingStyle = Array.isArray(globalStyle) && globalStyle.some(value => typeof value === 'string' && value.trim());
+      if (!hasStructuredTeachingStyle) {
+        const { data: style } = await sb.from('student_learning_prefs')
+          .select('depth, tone, example_style').eq('user_id', user.id).maybeSingle();
+        suffix += styleInstruction(style);
+      }
     }
 
     const geminiSystem = composeGeminiSystem(system, priority, suffix);

@@ -1353,6 +1353,24 @@ export type Database = {
           },
         ]
       }
+      student_memory: {
+        Row: { data: Json; updated_at: string; user_id: string }
+        Insert: { data?: Json; updated_at?: string; user_id: string }
+        Update: { data?: Json; updated_at?: string; user_id?: string }
+        Relationships: []
+      }
+      student_memory_update_limits: {
+        Row: { call_count: number; day: string; in_progress: boolean; lock_at: string | null; user_id: string }
+        Insert: { call_count?: number; day: string; in_progress?: boolean; lock_at?: string | null; user_id: string }
+        Update: { call_count?: number; day?: string; in_progress?: boolean; lock_at?: string | null; user_id?: string }
+        Relationships: []
+      }
+      student_memory_update_cursors: {
+        Row: { chat_key: string; student_turn_count: number; updated_at: string; user_id: string }
+        Insert: { chat_key: string; student_turn_count?: number; updated_at?: string; user_id: string }
+        Update: { chat_key?: string; student_turn_count?: number; updated_at?: string; user_id?: string }
+        Relationships: []
+      }
       student_learning_prefs: {
         Row: {
           depth: string
@@ -1607,6 +1625,9 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      begin_student_memory_update: { Args: { p_user_id: string }; Returns: boolean }
+      finish_student_memory_update: { Args: { p_user_id: string }; Returns: undefined }
+
       cleanup_ai_rate_limits: {
         Args: Record<PropertyKey, never>
         Returns: undefined

@@ -25,6 +25,7 @@ import AIMessageCounter, { type AIUsage } from '@/components/AIMessageCounter';
 import { useUsageEscalation } from '@/hooks/useUsageEscalation';
 import UsageLimitModal from '@/components/UsageLimitModal';
 import { useLearnerProfile } from '@/lib/learner-profile';
+import { renderStudentProfile, queueStudentMemoryUpdate, useStudentMemory } from '@/lib/studentMemory';
 import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchTopicOutline, fetchLessonBlockContext } from '@/lib/tutorV2';
@@ -1087,6 +1088,7 @@ export default function CourseTutorPage() {
   const navigate = useNavigate();
   const { courses } = useCourses();
   const { profileContext, maybeUpdateProfile } = useLearnerProfile(user?.id);
+  const { data: studentMemory } = useStudentMemory(user?.id);
 
   // Sidebar
   const [sidebarOpen,    setSidebarOpen]    = useState(false);
@@ -1108,6 +1110,8 @@ export default function CourseTutorPage() {
 
   // Active selection
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
+  const studentProfileBlock = AI_V2 ? renderStudentProfile(studentMemory, activeCourseId) : '';
+  const legacyProfileContext = studentProfileBlock ? '' : profileContext;
   const [activeTopic,    setActiveTopic]    = useState<CourseTopic | null>(null);
   const [studyNote,      setStudyNote]      = useState('');
   const [cardContext,     setCardContext]     = useState<string>(''); // retrieved lesson-card context
@@ -1601,9 +1605,9 @@ export default function CourseTutorPage() {
     return buildPrompt(
       course?.code ?? '', course?.title ?? '',
       activeTopic?.name ?? '', activeTopic?.description ?? '',
-      noteCtx, profileContext + (m === 'learn' ? memoryCtx : ''), m, AI_V2 && m === 'learn', separateContext,
+      noteCtx, legacyProfileContext + (m === 'learn' ? memoryCtx : ''), m, AI_V2 && m === 'learn', separateContext,
     );
-  }, [courses, activeCourseId, activeTopic, cardContext, studyNote, profileContext, memoryCtx, mode]);
+  }, [courses, activeCourseId, activeTopic, cardContext, studyNote, legacyProfileContext, memoryCtx, mode]);
 
   useEffect(() => {
     setMemoryCtx('');
@@ -1810,7 +1814,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       const legacySessionPrompt = buildPrompt(
         course?.code ?? '', course?.title ?? '',
         activeTopic.name, activeTopic.description ?? '',
-        orientationMaterial, profileContext, mode,
+        orientationMaterial, legacyProfileContext, mode,
       );
       // No approved-section lookup exists before Phase 4, so all current lessons
       // deliberately retain the exact legacy orientation prompt.
@@ -2303,10 +2307,11 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           client: 'course',
           priority: [
             ...(flowInstruction ? [{ kind: 'lesson_state' as const, text: flowInstruction }] : []),
+            ...(studentProfileBlock ? [{ kind: 'memory' as const, text: studentProfileBlock }] : []),
             { kind: 'course_material' as const, text: lessonMaterial },
             {
               kind: 'memory' as const,
-              text: [profileContext, memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n'),
+              text: [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n'),
             },
           ].filter(block => !!block.text.trim()),
         },
@@ -2374,8 +2379,9 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                     (blockedTerms.length ? '\nDo not use these untaught terms or phrases: ' + blockedTerms.join('; ') + '.' : '') +
                     '\nAsk a question using only the taught material. Output only the question.',
                 },
+                ...(studentProfileBlock ? [{ kind: 'memory' as const, text: studentProfileBlock }] : []),
                 { kind: 'course_material' as const, text: lessonMaterial },
-                { kind: 'memory' as const, text: [profileContext, memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n') },
+                { kind: 'memory' as const, text: [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n') },
               ].filter(block => !!block.text.trim()),
             },
           },
@@ -2541,7 +2547,17 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
 
       // Each evaluation now carries its next check in the same model call.
       // The client only persists the split feedback/question and never starts the next block itself.
-      if (AI_V2) rememberOlder(chatKey, final).catch(() => {});
+      if (AI_V2) {
+        rememberOlder(chatKey, final).catch(() => {});
+        const studentTurns = final.filter(message => message.role === 'user' && !message.isInternal).length;
+        queueStudentMemoryUpdate({
+          courseId: activeCourseId,
+          chatKey,
+          studentTurnCount: studentTurns,
+          messages: final.filter(message => !message.isInternal).slice(-12),
+          force: flowForCall?.phase === 'done',
+        }).catch(() => {});
+      }
       const tok = await getToken();
       maybeUpdateProfile(final.filter(m => !m.isSummary), tok);
     } catch (e) {

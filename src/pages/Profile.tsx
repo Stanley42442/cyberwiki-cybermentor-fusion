@@ -4,6 +4,7 @@ import { FONT_SIZES, type FontSizeKey, getSavedFontSize, applyFontSize } from "@
 import AvatarCropModal from "@/components/AvatarCropModal";
 import Layout from "@/components/Layout";
 import LearningProfile from "@/components/LearningProfile";
+import StudentMemorySettings from "@/components/StudentMemorySettings";
 import { useAuth } from "@/lib/auth-context";
 import { useContributions } from "@/lib/contributions-context";
 import { supabase } from "@/integrations/supabase/client";
@@ -299,6 +300,7 @@ const Profile = () => {
         </div>
 
         {AI_V2 && <LearningProfile userId={user.id} />}
+        {AI_V2 && <StudentMemorySettings userId={user.id} />}
 
         {/* ── Accessibility ── */}
         <div className="card-cyber p-6 mb-6">
