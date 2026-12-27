@@ -42,6 +42,13 @@ Deno.test("memory Edge Functions derive ownership from verified JWTs and do not 
     if (!source.includes("sb.auth.getUser(token)")) throw new Error("Memory function must verify the bearer token");
     if (/body\??\.(?:user_id|userId)/.test(source)) throw new Error("Memory function must not trust a body-supplied user ID");
   }
-  if (!update.includes('const MODEL = "gemini-3.1-flash-lite"')) throw new Error("Background memory must use the lightweight summary model");
+  const request = await Deno.readTextFile("supabase/functions/_shared/memory-update-request.ts");
+  if (!request.includes('export const MEMORY_UPDATE_MODEL = "gemini-3.1-flash-lite"')) {
+    throw new Error("Background memory must use the lightweight summary model");
+  }
+  if (!update.includes("buildGeminiMemoryUpdateRequest(key, prompt)")) {
+    throw new Error("Background memory must use the credential-safe request builder");
+  }
+  if (update.includes("generateContent?key=")) throw new Error("Gemini API keys must not appear in request URLs");
   if (update.includes("reserve_ai_call")) throw new Error("Background memory must not consume tutor allowance");
 });
