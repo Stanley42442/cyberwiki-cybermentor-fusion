@@ -28,11 +28,13 @@ import { useLearnerProfile } from '@/lib/learner-profile';
 import { renderStudentProfile, queueStudentMemoryUpdate, useStudentMemory } from '@/lib/studentMemory';
 import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
-import { TUTOR_V2_URL, fetchCardContext, fetchTopicOutline, fetchLessonBlockContext } from '@/lib/tutorV2';
+import { TUTOR_V2_URL, fetchCardContext, fetchTopicOutline, fetchLessonBlockContext, fetchApprovedSectionedCard, fetchApprovedSection } from '@/lib/tutorV2';
 import { canonicalizeTopicBlockList, orientationOverride, resolveLessonMaterial } from '@/lib/lessonCardContext';
 import { buildTutorV2RequestPayload } from '@/lib/tutorV2Payload';
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
 import { buildFinishedBlockInstruction, buildLessonInstruction, buildSupplementaryTeachingCardPrompt, selectLessonPrompt } from '@/lib/ai/prompts';
+import { buildStructuredStagePrompt } from '@/lib/ai/prompts/structured';
+import { renderStoredOverview, validateSectionedTeachingReply } from '@/lib/sectionedLesson';
 import { isActualTutorSafetyBlock } from '@/lib/ai/tutorSafety';
 import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, resolveTopicBlocks, type LessonFlowState } from '@/lib/lessonFlow';
 
@@ -1829,7 +1831,10 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // ceiling too small for real teaching prompts — confirmed root cause of the
       // "AI unavailable" 503s during a Google flash-lite outage.
       let reply: string;
-      if (AI_V2) {
+      if (AI_V2 && mode === 'learn' && topicOutline?.titles.length) {
+        reply = `[RESPONSE_START]\\n## ${activeTopic.name}\\n\\nWe will work through these stored subtopics in order:\\n\\n### Blocks we will cover in this topic\\n` +
+          topicOutline.titles.map(title => `- **${title}**`).join('\\n');
+      } else if (AI_V2) {
         // v2: stream the intro through tutor-v2 so the first words appear in 1-2s instead of
         // waiting for the whole reply (the old non-streaming call took 70s in testing).
         streamRecvRef.current = ''; streamDispRef.current = ''; streamDoneRef.current = false;
@@ -2118,7 +2123,39 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             setLessonFlow(flowForCall);
             await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
             await saveConv(activeCourseId, activeTopic, mode, updated);
-            const cardContext = await fetchLessonBlockContext(activeCourseId, activeTopic.name, readyMatch);
+            const sectionedCard = await fetchApprovedSectionedCard(activeCourseId, activeTopic.name, readyMatch);
+            if (sectionedCard) {
+              const savedNavigation = flowForCall;
+              const sectionPlan = createLessonFlow(
+                sectionedCard.sections.length,
+                LOGIC_CHECKS_PER_BLOCK,
+                sectionedCard.sections.map(section => section.title),
+                readyMatch,
+              );
+              const topicBlocks = resolveTopicBlocks(readyMatch, savedNavigation.topicBlocks, lessonFlow?.topicBlocks);
+              const currentBlockIndex = topicBlocks.findIndex(name => name.toLocaleLowerCase() === readyMatch.toLocaleLowerCase());
+              flowForCall = {
+                ...sectionPlan,
+                pendingAction: savedNavigation.pendingAction,
+                topicBlocks,
+                blockIndex: currentBlockIndex >= 0 ? currentBlockIndex + 1 : null,
+                blockCount: topicBlocks.length || savedNavigation.blockCount || null,
+                nextBlockName: currentBlockIndex >= 0 ? topicBlocks[currentBlockIndex + 1] ?? null : null,
+                sectioned: {
+                  cardId: sectionedCard.id,
+                  sectionIds: sectionedCard.sections.map(section => section.id),
+                  sectionTitles: sectionedCard.sections.map(section => section.title),
+                  currentSection: 0,
+                  overview: sectionedCard.overview,
+                  stage: 'teaching',
+                },
+              };
+              setLessonFlow(flowForCall);
+              await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
+              lessonIntent = 'teach';
+            } else {
+              // Cards without approved sections retain the existing adaptive planner path.
+              const cardContext = await fetchLessonBlockContext(activeCourseId, activeTopic.name, readyMatch);
             const fallbackIdeas = cardContext?.keyPoints ?? [];
             const planRaw = await callJsonV2(
               'Plan a concise lesson using the supplied card. Return ONLY JSON in this shape: {"parts":[{"title":"...","ideas":["..."]}]}. Choose 1 part for 1–2 distinct ideas, 2 parts for 3–4 ideas, and 3 parts only for 5+ distinct ideas or a multi-step mechanism that genuinely needs separate worked examples. Never exceed 3. Group related ideas without overlap; every idea must appear in exactly one part.',
@@ -2130,7 +2167,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                   'Lesson card content: ' + (cardContext?.content || '(no lesson card content available)'),
                   'Lesson card key points: ' + (fallbackIdeas.length ? fallbackIdeas.join('; ') : '(none available)'),
                   'Plan 1, 2, or 3 appropriately sized teaching parts. Each part must include its own title and a list of the distinct ideas it will teach.',
-                ].join('\n\n'),
+                ].join('\n  \n  '),
               }],
               await getToken(), setAiUsage,
             );
@@ -2170,6 +2207,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             setLessonFlow(flowForCall);
             await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
             lessonIntent = 'teach';
+            }
   
           }
         } else if (isLessonContinue && flowForCall?.phase === 'teach') {
@@ -2275,14 +2313,26 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       setStreamingContent('');
       const drainDone = startDrain();
       const courseCode = courses.find(c => c.id === activeCourseId)?.code ?? '';
-      const isFinalTeachingPart = AI_V2 && lessonIntent === 'teach' && !!flowForCall && flowForCall.part === flowForCall.parts;
+      const isSectionedFlow = !!flowForCall?.sectioned;
+      const isFinalTeachingPart = AI_V2 && !isSectionedFlow && lessonIntent === 'teach' && !!flowForCall && flowForCall.part === flowForCall.parts;
       setStreamingCallout(lessonIntent === 'check');
       let callouts = '';
       let teachingSoFar = '';
       const blockFinished = AI_V2 && !lessonIntent && flowForCall?.phase === 'done';
-      const flowInstruction = flowForCall && lessonIntent
+      const flowInstruction = flowForCall && lessonIntent && !isSectionedFlow
         ? buildLessonInstruction(flowForCall, lessonIntent, taughtMaterial)
         : blockFinished && flowForCall ? buildFinishedBlockInstruction(flowForCall) : '';
+      const sectionedSection = isSectionedFlow && flowForCall?.sectioned
+        ? await fetchApprovedSection(flowForCall.sectioned.cardId, flowForCall.sectioned.sectionIds[flowForCall.sectioned.currentSection])
+        : null;
+      if (isSectionedFlow && !sectionedSection) throw new Error('The current approved lesson section is unavailable. Reload the lesson before continuing.');
+      const sectionedState = isSectionedFlow && flowForCall?.sectioned
+        ? [
+            `CARD: ${flowForCall.blockName}`,
+            `CURRENT SECTION ${flowForCall.sectioned.currentSection + 1} OF ${flowForCall.sectioned.sectionIds.length}: ${flowForCall.sectioned.sectionTitles[flowForCall.sectioned.currentSection]}`,
+            `ALREADY COVERED: ${flowForCall.sectioned.sectionTitles.slice(0, flowForCall.sectioned.currentSection).join('; ') || 'None'}`,
+          ].join('\\n')
+        : flowInstruction;
       const requestKind = lessonIntent === 'question' || blockFinished ? 'ask' : lessonIntent ?? (askMode ? 'ask' : 'teach');
       // Once a block is selected, every teach/check/evaluate/ask call receives only
       // that subtopic card. Topic-wide context remains orientation/navigation only.
@@ -2294,11 +2344,9 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       const fullCardMaterial = AI_V2 && !cardContext
         ? await fetchCardContext(activeCourseId, activeTopic.name).catch(() => '')
         : cardContext;
-      const lessonMaterial = resolveLessonMaterial(
-        selectedCard,
-        fullCardMaterial,
-        studyNote.slice(0, 4000),
-      );
+      const lessonMaterial = isSectionedFlow && sectionedSection
+        ? `CURRENT APPROVED SECTION: ${sectionedSection.title}\\n\\n${sectionedSection.content}`
+        : resolveLessonMaterial(selectedCard, fullCardMaterial, studyNote.slice(0, 4000));
       const extras: V2Extras | undefined = !AI_V2 ? undefined : {
         v2: {
           courseId: activeCourseId,
@@ -2306,7 +2354,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           kind: requestKind,
           client: 'course',
           priority: [
-            ...(flowInstruction ? [{ kind: 'lesson_state' as const, text: flowInstruction }] : []),
+            ...(sectionedState ? [{ kind: 'lesson_state' as const, text: sectionedState }] : []),
             ...(studentProfileBlock ? [{ kind: 'memory' as const, text: studentProfileBlock }] : []),
             { kind: 'course_material' as const, text: lessonMaterial },
             {
@@ -2329,7 +2377,10 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           setStreamingContent(insertCallouts(teachingSoFar, callouts));
         },
       };
-      let reply = await callAIStream(getPrompt(mode, true), modelHistory, (partial) => {
+      const systemPrompt = isSectionedFlow
+        ? buildStructuredStagePrompt(lessonIntent === 'question' ? 'ask' : 'teach')
+        : getPrompt(mode, true);
+      let reply = await callAIStream(systemPrompt, modelHistory, (partial) => {
         if (partial === '') {
           // Reset signal from server — model failed after already streaming content.
           // Wipe both refs so the drain timer clears the display before the next
@@ -2428,6 +2479,16 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // teaching prose had the full token budget to itself.
       let teachingReply = stripUnderstandingPrompt(stripAIThinking(gate.reply));
       let evaluationQuestion: string | null = null;
+      if (isSectionedFlow && sectionedSection && flowForCall && lessonIntent === 'teach') {
+        const validation = validateSectionedTeachingReply(reply, sectionedSection.content);
+        if (!validation.markerPresent) console.warn('[sectioned-lesson] response missing [RESPONSE_START] marker');
+        if (validation.numbersAbsentFromSection.length) console.warn('[sectioned-lesson] response contains numbers absent from current section', validation.numbersAbsentFromSection);
+        if (flowForCall.sectioned && flowForCall.sectioned.currentSection === flowForCall.sectioned.sectionIds.length - 1) {
+          const overview = renderStoredOverview(flowForCall.sectioned.overview);
+          if (overview) teachingReply = teachingReply.trim() + '\\n\\n' + overview;
+          flowForCall = { ...flowForCall, phase: 'done', sectioned: { ...flowForCall.sectioned, stage: 'overview' } };
+        }
+      }
       if (lessonIntent === 'evaluate' && flowForCall) {
         const previousFlow = flowForCall;
         const split = splitCheckReply(reply);
