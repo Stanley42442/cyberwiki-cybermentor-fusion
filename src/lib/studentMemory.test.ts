@@ -64,7 +64,7 @@ describe("manual student memory validation", () => {
 
 describe("student memory feature gating", () => {
   it("does not request a memory profile while AI V2 is disabled", async () => {
-    const { studentMemoryRequestUserId } = await import("./studentMemory");
+    const { studentMemoryRequestUserId } = await import("./studentMemoryCore");
     expect(studentMemoryRequestUserId(false, "student-1")).toBeUndefined();
   });
   it("requests the signed-in profile only when AI V2 is enabled", async () => {
