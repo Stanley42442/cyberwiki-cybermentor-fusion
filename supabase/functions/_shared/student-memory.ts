@@ -64,7 +64,7 @@ export function seedStudentMemory(prefs: unknown): StudentMemoryData {
   const toEntry = (value: unknown): string | undefined => {
     if (typeof value !== "string" || !value.trim()) return undefined;
     const raw = value.trim().toLocaleLowerCase();
-    const mapped = labels[raw] ?? raw.replace(/[_-]+/g, " ").replace(/\\b\\w/g, letter => letter.toLocaleUpperCase());
+    const mapped = labels[raw] ?? raw.replace(/[_-]+/g, " ").replace(/\b\w/g, letter => letter.toLocaleUpperCase());
     return validateStudentMemoryEntry(mapped) ?? undefined;
   };
   const depth = toEntry(prefs.depth);
