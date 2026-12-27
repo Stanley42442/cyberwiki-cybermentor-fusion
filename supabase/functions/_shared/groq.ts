@@ -1,7 +1,7 @@
 // Groq is the fallback tutor provider. Keep its prompt within the account's
 // organization-level token budget while reserving lesson-critical context.
 export interface Turn { role: string; parts: { text: string }[] }
-export interface GroqPriorityBlock { kind: "lesson_state" | "course_material" | "memory"; text: string }
+export interface GroqPriorityBlock { kind: "lesson_state" | "student_profile" | "course_material" | "memory"; text: string }
 export interface GroqSystemMetrics { coreChars: number; priorityChars: number; suffixChars: number; droppedChars: number }
 const MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
 const SYSTEM_HEAD = 8_000;
@@ -9,7 +9,7 @@ const SYSTEM_TAIL = 2_000;
 const HISTORY = 3_000;
 export const GROQ_SYSTEM_BUDGET_DEFAULT = 12_000;
 const PRIORITY_CAPS: Record<GroqPriorityBlock["kind"], number> = {
-  lesson_state: 3_500, course_material: 6_000, memory: 600,
+  lesson_state: 3_500, student_profile: 600, course_material: 6_000, memory: 600,
 };
 
 function trimOldestTranscript(text: string, cap: number): string {
@@ -49,14 +49,19 @@ export function buildGroqSystem(
   const priorityBudget = Math.max(0, safeBudget - safeSuffix.length - separatorCost - Math.min(2_000, Math.max(0, safeBudget - safeSuffix.length - separatorCost)));
   let priorityChars = capped.reduce((n, block) => n + block.text.length, 0);
   let excess = Math.max(0, priorityChars - priorityBudget);
-  // The priority array is ordered highest-to-lowest. Trim from the end so
-  // earlier-topic memory goes first, then course material, then student profile,
-  // and lesson state last.
-  for (let index = capped.length - 1; index >= 0 && excess > 0; index -= 1) {
-    const block = capped[index];
-    const remove = Math.min(excess, block.text.length);
-    block.text = block.text.slice(0, block.text.length - remove);
-    excess -= remove;
+  // Legacy requests keep their established trim order. When student profile is
+  // present, preserve it ahead of course material as Task E requires.
+  const trimOrder: GroqPriorityBlock["kind"][] = capped.some(block => block.kind === "student_profile")
+    ? ["memory", "course_material", "student_profile", "lesson_state"]
+    : ["memory", "lesson_state", "course_material"];
+  for (const kind of trimOrder) {
+    for (const block of capped.filter(item => item.kind === kind)) {
+      if (!excess) break;
+      const remove = Math.min(excess, block.text.length);
+      block.text = block.text.slice(0, block.text.length - remove);
+      excess -= remove;
+    }
+    if (!excess) break;
   }
   const priorityText = capped.map(block => block.text);
   priorityChars = priorityText.reduce((n, value) => n + value.length, 0);

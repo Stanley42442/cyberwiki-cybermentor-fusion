@@ -1,4 +1,4 @@
-export type TutorV2PriorityKind = "lesson_state" | "course_material" | "memory";
+export type TutorV2PriorityKind = "lesson_state" | "student_profile" | "course_material" | "memory";
 export type TutorV2RequestKind = "teach" | "callouts" | "check" | "evaluate" | "ask" | "json";
 
 export interface TutorV2PriorityBlock {
@@ -14,7 +14,7 @@ export function buildCourseTutorPriority(
 ): TutorV2PriorityBlock[] {
   return [
     ...(lessonState.trim() ? [{ kind: "lesson_state" as const, text: lessonState }] : []),
-    ...(studentProfile.trim() ? [{ kind: "memory" as const, text: studentProfile }] : []),
+    ...(studentProfile.trim() ? [{ kind: "student_profile" as const, text: studentProfile }] : []),
     ...(courseMaterial.trim() ? [{ kind: "course_material" as const, text: courseMaterial }] : []),
     ...(earlierMemory.trim() ? [{ kind: "memory" as const, text: earlierMemory }] : []),
   ];

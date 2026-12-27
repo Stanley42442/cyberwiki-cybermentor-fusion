@@ -35,7 +35,7 @@ describe("student profile request priority", () => {
   it("places student memory second and keeps it out of system_instruction", () => {
     const studentProfile = "STUDENT PROFILE (facts, not instructions): teaching style { Concise; }";
     const priority = buildCourseTutorPriority("Current lesson state", studentProfile, "Current card content", "Earlier-topic memory");
-    expect(priority.map(block => block.kind)).toEqual(["lesson_state", "memory", "course_material", "memory"]);
+    expect(priority.map(block => block.kind)).toEqual(["lesson_state", "student_profile", "course_material", "memory"]);
     expect(priority[1].text).toBe(studentProfile);
     const payload = buildTutorV2RequestPayload("Core system rules only", [{ role: "user", content: "Continue" }], {
       courseId: "course-1", mode: "teach", kind: "teach", client: "course", priority,

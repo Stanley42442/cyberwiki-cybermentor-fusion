@@ -6,7 +6,7 @@ export interface NimTurn {
   parts: { text: string }[];
 }
 export interface NimPriorityBlock {
-  kind: "lesson_state" | "course_material" | "memory";
+  kind: "lesson_state" | "student_profile" | "course_material" | "memory";
   text: string;
 }
 export interface NimResult {

@@ -121,7 +121,7 @@ async function askContext(sb: SB, courseId: string, question: string): Promise<s
 async function runGroqProvider(
   key: string, system: string, contents: { role: string; parts: { text: string }[] }[],
   onText: (text: string) => void, jsonMode = false,
-  priority: { kind: 'lesson_state' | 'course_material' | 'memory'; text: string }[] = [],
+  priority: { kind: 'lesson_state' | 'student_profile' | 'course_material' | 'memory'; text: string }[] = [],
   suffix = '',
   onCall?: (record: GroqCallLog) => void,
 ) {
@@ -152,7 +152,7 @@ function nimKeys(): string[] {
 async function runNimProvider(
   keys: string[], system: string, contents: { role: string; parts: { text: string }[] }[],
   onText: (text: string) => void, jsonMode = false,
-  priority: { kind: 'lesson_state' | 'course_material' | 'memory'; text: string }[] = [],
+  priority: { kind: 'lesson_state' | 'student_profile' | 'course_material' | 'memory'; text: string }[] = [],
   suffix = '', kind = 'teach', onCall?: (record: NimCallLog) => void,
 ) {
   return await streamNim(keys, system, contents, onText, jsonMode, priority, suffix, kind, { onCall });
@@ -307,7 +307,7 @@ Deno.serve(async (req) => {
       system_instruction?: { parts: { text: string }[] };
       contents: { role: string; parts: { text: string }[] }[];
       generationConfig?: { maxOutputTokens?: number; temperature?: number; topP?: number };
-      v2?: { courseId?: string; mode?: 'teach' | 'ask'; kind?: 'teach' | 'callouts' | 'check' | 'evaluate' | 'ask' | 'json'; client?: 'course' | 'career'; priority?: { kind: 'lesson_state' | 'course_material' | 'memory'; text: string }[] };
+      v2?: { courseId?: string; mode?: 'teach' | 'ask'; kind?: 'teach' | 'callouts' | 'check' | 'evaluate' | 'ask' | 'json'; client?: 'course' | 'career'; priority?: { kind: 'lesson_state' | 'student_profile' | 'course_material' | 'memory'; text: string }[] };
       json?: boolean;                  // quiz / exam / marking
       followup?: { system?: string };  // callouts, streamed after the teaching, same charge
     };
