@@ -529,13 +529,17 @@ export function findingsFromEvidence(units: CheckUnit[], value: unknown, source:
     if (!row) throw new TypeError("the checker skipped a sentence");
     const contradiction = row.contradicts === true;
     if (!contradiction && evidenceInSource(row.evidence, source)) return [];
+    // An overview line that only restates a section sentence is decided there, once.
+    // If that sentence is deleted later, the next check flags the overview line itself.
+    const repeated = Number.isInteger(row.repeats) ? units[row.repeats as number] : undefined;
+    if (!contradiction && unit.section_id === "overview" && repeated && repeated.section_id !== "overview") return [];
     return [{
       section_id: unit.section_id,
       quote: unit.sentence,
-      kind: contradiction ? "contradiction" : /\d/.test(unit.sentence) ? "added_fact" : "added_explanation",
-      reason: contradiction
+      kind: contradiction ? "contradiction" : row.kind === "fact" ? "added_fact" : "added_explanation",
+      reason: clean(row.reason, 700) || (contradiction
         ? "This conflicts with the study note."
-        : "No words in the study note were found that state this.",
+        : "No words in the study note were found that state this."),
     }];
   });
   return { findings };

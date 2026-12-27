@@ -364,8 +364,10 @@ Deno.serve(async (req) => {
         'Different wording is fine when the note says the same thing. A line that is merely about the same subject is NOT evidence. ' +
         'Use "" when the note does not say it: this includes added examples, analogies, consequences, benefits and advice. ' +
         'Set "contradicts" to true only when the note says otherwise. ' +
-        'Return exactly {"results":[{"n":0,"evidence":"...","contradicts":false}]} with one entry for every sentence.' +
-        '\n\nSTUDY NOTE:\n' + source + '\n\nSENTENCES:\n' + JSON.stringify(units.map((unit, n) => ({ n, sentence: unit.sentence })));
+        'For a sentence with no evidence also give "kind": "fact" when it asserts something about the subject (what it is, does, causes or is used for), or "explanation" when it is an analogy, example or study advice; and "reason": one short sentence naming what the note does not say. ' +
+        'For an overview sentence that says the same thing as an earlier section sentence, set "repeats" to that sentence\'s n. ' +
+        'Return exactly {"results":[{"n":0,"evidence":"...","contradicts":false,"kind":"fact","reason":"...","repeats":null}]} with one entry for every sentence.' +
+        '\n\nSTUDY NOTE:\n' + source + '\n\nSENTENCES:\n' + JSON.stringify(units.map((unit, n) => ({ n, part: unit.section_id === 'overview' ? 'overview' : 'section', sentence: unit.sentence })));
       const writerModel = (review as { writer_model?: string | null } | null)?.writer_model ?? 'gemma-4-31b-it';
       const checkerModel = factCheckerModel(writerModel);
       let raw = '';

@@ -306,3 +306,18 @@ Deno.test("sentences without real evidence in the note become findings", () => {
   assertEquals(splitSentences("A coin, e.g. a fair one, gives 0.5 each. It is 1 bit of entropy.").length, 2);
 });
 
+Deno.test("overview repeats of a section sentence are not flagged twice", () => {
+  const units = [
+    { section_id: "s1", sentence: "The OS is a layer between hardware and software." },
+    { section_id: "overview", sentence: "The OS mediates between software and hardware." },
+    { section_id: "overview", sentence: "Printers hide their nozzles from you." },
+  ];
+  const { findings } = findingsFromEvidence(units, { results: [
+    { n: 0, evidence: "", kind: "fact", reason: "The note does not call it a layer." },
+    { n: 1, evidence: "", repeats: 0 },
+    { n: 2, evidence: "", kind: "explanation", repeats: 1 },
+  ] }, "Unrelated note text.");
+  assertEquals(findings.map((f) => [f.kind, f.section_id]), [["added_fact", "s1"], ["added_explanation", "overview"]]);
+  assertEquals(findings[0].reason, "The note does not call it a layer.");
+});
+

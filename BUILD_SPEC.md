@@ -1164,3 +1164,8 @@ Acceptance: on `tutor-v2-next`, the same 5 sections taught with the old and new 
 - One sentence keeps one decision even if a later check changes its `kind`.
 - Expect more findings per card than before. Not yet confirmed on a live run.
 - Needs deploy: `build-lesson-cards`.
+
+### Claude, 2026-12-27: repeated findings and lost "added fact" (fixed by Claude)
+- An overview line that restates a section sentence is no longer flagged separately.
+- The checker names each finding as fact or explanation and says what the note lacks.
+- Needs deploy: `build-lesson-cards`.
