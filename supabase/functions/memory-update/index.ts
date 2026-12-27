@@ -1,7 +1,7 @@
 // deno-lint-ignore no-import-prefix
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { applyStudentMemoryPatch, normalizeStudentMemory, seedStudentMemory } from "../_shared/student-memory.ts";
-import type { MemoryDatabase, MemoryJson } from "../_shared/memory-database.ts";
+import type { MemoryDatabase, MemoryJson } from "../_shared/memory-database.ts";\nimport { buildGeminiMemoryUpdateRequest } from "../_shared/memory-update-request.ts";
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 const MODEL = "gemini-3.1-flash-lite";
@@ -52,9 +52,9 @@ ${transcript}`;
     const keys = (Deno.env.get("GEMINI_API_KEYS") ?? "").split(",").map((key) => key.trim()).filter(Boolean);
     let patch: { add?: unknown; remove?: unknown } | null = null;
     for (const key of keys.slice(0, 3)) {
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${key}`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: 1024, temperature: 0.2, responseMimeType: "application/json" } }),
+      const request = buildGeminiMemoryUpdateRequest(key, prompt);
+      const response = await fetch(request.url, {
+        ...request.init,
         signal: AbortSignal.timeout(18_000),
       }).catch(() => null);
       if (!response?.ok) continue;
