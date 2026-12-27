@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderStudentProfile, renderStructuredStudentProfile, studentProfileFields } from "./studentMemoryCore";
+import { renderStudentProfile, renderStructuredStudentProfile, studentProfileFields, validateStudentMemoryText } from "./studentMemoryCore";
 describe("student memory rendering", () => {
   const profile = { v: 1 as const, global: { teaching_style: ["Concise", "Straight to the point"], examples: ["Nigerian context"], pace: [] },
     courses: { CSC101: { strengths: ["Binary arithmetic"], weak_areas: ["Logic gates"], goals: ["Explain truth tables"] } } };
@@ -48,5 +48,15 @@ describe("structured student profile data", () => {
   });
   it("omits the complete student block when no memory exists", () => {
     expect(renderStructuredStudentProfile({ v: 1, global: { teaching_style: [], examples: [], pace: [] }, courses: {} }, null)).toBe("");
+  });
+});
+
+describe("manual student memory validation", () => {
+  it("sanitizes allowed learning notes and rejects contact details, URLs and long entries", () => {
+    expect(validateStudentMemoryText("NAND; {NOR} logic")).toBe("NAND NOR logic");
+    expect(validateStudentMemoryText("student@example.com")).toBeNull();
+    expect(validateStudentMemoryText("+234 801 234 5678")).toBeNull();
+    expect(validateStudentMemoryText("https://example.com")).toBeNull();
+    expect(validateStudentMemoryText("x".repeat(61))).toBeNull();
   });
 });

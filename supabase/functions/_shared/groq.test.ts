@@ -210,3 +210,16 @@ Deno.test("Groq trims every memory block before touching lesson state or course 
   assert(!built.system.includes("EARLIER-MEMORY-END"));
   assert(built.system.length <= GROQ_SYSTEM_BUDGET_DEFAULT);
 });
+
+Deno.test("Groq caps the student profile memory block at 600 characters while preserving the current card", () => {
+  const profile = "PROFILE-START-" + "p".repeat(700) + "PROFILE-END";
+  const card = "CARD-START-" + "c".repeat(5_000) + "CARD-END";
+  const built = buildGroqSystem("CORE", [
+    { kind: "lesson_state", text: "CURRENT-STATE" },
+    { kind: "memory", text: profile },
+    { kind: "course_material", text: card },
+  ]);
+  assert(built.system.includes("PROFILE-START-"));
+  assert(!built.system.includes("PROFILE-END"));
+  assert(built.system.includes("CARD-END"));
+});
