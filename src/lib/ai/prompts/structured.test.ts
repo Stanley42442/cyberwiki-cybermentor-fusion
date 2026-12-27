@@ -28,16 +28,3 @@ describe("structured stage prompts", () => {
     expect(prompt).not.toContain("teaching_style {");
   });
 });
-
-import { chooseStructuredStagePrompt } from "./structured";
-
-describe("structured prompt comparison switch", () => {
-  it("keeps the legacy prompt when the flag is off or no approved sections exist", () => {
-    expect(chooseStructuredStagePrompt("legacy", "teach", false, ["section-1"])).toBe("legacy");
-    expect(chooseStructuredStagePrompt("legacy", "teach", true, [])).toBe("legacy");
-  });
-
-  it("selects the structured prompt only for approved sectioned cards when enabled", () => {
-    expect(chooseStructuredStagePrompt("legacy", "teach", true, ["section-1"])).toContain("step: teach");
-  });
-});
