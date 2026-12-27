@@ -6,6 +6,20 @@ export interface TutorV2PriorityBlock {
   text: string;
 }
 
+export function buildCourseTutorPriority(
+  lessonState: string,
+  studentProfile: string,
+  courseMaterial: string,
+  earlierMemory: string,
+): TutorV2PriorityBlock[] {
+  return [
+    ...(lessonState.trim() ? [{ kind: "lesson_state" as const, text: lessonState }] : []),
+    ...(studentProfile.trim() ? [{ kind: "memory" as const, text: studentProfile }] : []),
+    ...(courseMaterial.trim() ? [{ kind: "course_material" as const, text: courseMaterial }] : []),
+    ...(earlierMemory.trim() ? [{ kind: "memory" as const, text: earlierMemory }] : []),
+  ];
+}
+
 export interface TutorV2RequestMeta {
   courseId: string;
   mode: "teach" | "ask";

@@ -30,7 +30,7 @@ import { log } from '@/lib/logger';
 import { AI_V2 } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchTopicOutline, fetchLessonBlockContext, fetchApprovedSectionedCard, fetchApprovedSection } from '@/lib/tutorV2';
 import { canonicalizeTopicBlockList, orientationOverride, resolveLessonMaterial } from '@/lib/lessonCardContext';
-import { buildTutorV2RequestPayload } from '@/lib/tutorV2Payload';
+import { buildCourseTutorPriority, buildTutorV2RequestPayload } from '@/lib/tutorV2Payload';
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
 import { buildFinishedBlockInstruction, buildLessonInstruction, buildSupplementaryTeachingCardPrompt, selectLessonPrompt } from '@/lib/ai/prompts';
 import { buildStructuredStagePrompt } from '@/lib/ai/prompts/structured';
@@ -2353,15 +2353,12 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           mode: requestKind === 'ask' ? 'ask' : 'teach',
           kind: requestKind,
           client: 'course',
-          priority: [
-            ...(sectionedState ? [{ kind: 'lesson_state' as const, text: sectionedState }] : []),
-            ...(studentProfileBlock ? [{ kind: 'memory' as const, text: studentProfileBlock }] : []),
-            { kind: 'course_material' as const, text: lessonMaterial },
-            {
-              kind: 'memory' as const,
-              text: [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n'),
-            },
-          ].filter(block => !!block.text.trim()),
+          priority: buildCourseTutorPriority(
+            sectionedState,
+            studentProfileBlock,
+            lessonMaterial,
+            [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\\n\\n'),
+          ),filter(block => !!block.text.trim()),
         },
         followup: isFinalTeachingPart && flowForCall
           ? buildSupplementaryTeachingCardPrompt(flowForCall.blockName, '{{TEACHING}}', activeTopic.name, courseCode)
@@ -2423,17 +2420,12 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
               courseId: activeCourseId,
               mode: 'teach',
               kind: 'check',
-              priority: [
-                {
-                  kind: 'lesson_state' as const,
-                  text: buildLessonInstruction(targetFlow, 'check', taughtMaterial) +
-                    (blockedTerms.length ? '\nDo not use these untaught terms or phrases: ' + blockedTerms.join('; ') + '.' : '') +
-                    '\nAsk a question using only the taught material. Output only the question.',
-                },
-                ...(studentProfileBlock ? [{ kind: 'memory' as const, text: studentProfileBlock }] : []),
-                { kind: 'course_material' as const, text: lessonMaterial },
-                { kind: 'memory' as const, text: [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n') },
-              ].filter(block => !!block.text.trim()),
+              priority: buildCourseTutorPriority(
+            sectionedState,
+            studentProfileBlock,
+            lessonMaterial,
+            [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\\n\\n'),
+          ),filter(block => !!block.text.trim()),
             },
           },
         );
