@@ -69,12 +69,12 @@ ${transcript}`;
     if (saveError) throw saveError;
     const { error: cursorError } = await sb.from("student_memory_update_cursors").upsert({ user_id: userId, chat_key: body.chat_key, student_turn_count: body.student_turn_count, updated_at: new Date().toISOString() }, { onConflict: "user_id,chat_key" });
     if (cursorError) throw cursorError;
-    console.info(`[memory-update] completed user_id=${userId} course_id=${body.course_id} messages=${messages.length} elapsed_ms=${Date.now() - started} model=${MODEL}`);
+    console.info(`[memory-update] completed messages=${messages.length} elapsed_ms=${Date.now() - started} model=${MODEL}`);
     return json({ ok: true });
   } catch (error) {
-    console.warn("[memory-update] background update failed:", (error as Error).message);
+    console.warn("[memory-update] background update failed");
     return json({ skipped: true, reason: "background update failed" }, 200);
   } finally {
-    if (locked && sb && userId) await sb.rpc("finish_student_memory_update", { p_user_id: userId }).catch(() => {});
+    if (locked && sb && userId) { try { await sb.rpc("finish_student_memory_update", { p_user_id: userId }); } catch { /* Best-effort lock release. */ } }
   }
 });
