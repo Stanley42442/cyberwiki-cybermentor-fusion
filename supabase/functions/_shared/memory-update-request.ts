@@ -5,7 +5,8 @@ export function buildGeminiMemoryUpdateRequest(
   prompt: string,
 ): { url: string; init: RequestInit } {
   return {
-    url: `https://generativelanguage.googleapis.com/v1beta/models/${MEMORY_UPDATE_MODEL}:generateContent`,
+    url:
+      `https://generativelanguage.googleapis.com/v1beta/models/${MEMORY_UPDATE_MODEL}:generateContent`,
     init: {
       method: "POST",
       headers: {
