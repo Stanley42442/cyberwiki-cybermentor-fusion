@@ -249,7 +249,7 @@ const LessonCardsAdmin = () => {
         const detail = response ? await response.json().catch(() => null) : null;
         throw new Error(detail?.error ?? data?.error ?? error?.message ?? 'Could not save finding decision');
       }
-      toast.success(operation === 'keep' ? 'Finding kept for the review record.' : 'Sentence removed. Any draft quiz for this card was removed too.');
+      toast.success(operation === 'keep' ? 'Finding kept for the review record.' : 'Sentence removed. If it changed a section, this card\'s quiz was removed too; build it again.');
       await load();
     } catch (error) {
       toast.error('Finding update failed: ' + (error as Error).message);

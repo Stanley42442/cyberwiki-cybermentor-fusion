@@ -1137,3 +1137,8 @@ Rules:
 - Check in code what code can check, and log failures without blocking the student: marker present, and no number in the reply that is absent from the section (ignore list numbering).
 
 Acceptance: on `tutor-v2-next`, the same 5 sections taught with the old and new prompts, with and without a student block, outputs logged. The owner picks before the new one goes live.
+
+### Claude review of Phase 3c @ 9c6dada (2026-12-27): accepted with one fix (done by Claude)
+- Deleting a section sentence removed only draft quiz questions. An approved quiz on a draft card survived, built on the old text, and blocked a rebuild. A changed section now removes all of the card's questions.
+- Note for later: a re-check that gives the same sentence a different `kind` adds a second finding beside the decided one.
+- Needs deploy: `build-lesson-cards`.

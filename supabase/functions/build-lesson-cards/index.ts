@@ -491,11 +491,13 @@ Deno.serve(async (req) => {
         }
       }
       if (!removed) return json({ error: 'The exact quoted sentence is no longer present; re-run Check facts' }, 409);
-      // Remove the dependent draft quiz before changing its source text. A failed cleanup
+      // Remove the dependent quiz before changing its source text. A failed cleanup
       // leaves the card and finding untouched so the admin can safely retry.
-      const { error: quizDeleteError } = await sb.from('quiz_questions')
-        .delete().eq('card_id', cardId).eq('status', 'draft');
-      if (quizDeleteError) throw new Error('Could not remove the draft quiz; the sentence was not changed: ' + quizDeleteError.message);
+      // A changed section makes every question stale, approved ones too: the quiz is
+      // built from section text. The overview is not quiz source.
+      const staleQuiz = sb.from('quiz_questions').delete().eq('card_id', cardId);
+      const { error: quizDeleteError } = await (changedSectionId ? staleQuiz : staleQuiz.eq('status', 'draft'));
+      if (quizDeleteError) throw new Error('Could not remove the old quiz; the sentence was not changed: ' + quizDeleteError.message);
       if (changedSectionId && updatedSectionContent !== null) {
         const { data: updatedSection, error: sectionUpdateError } = await sb.from('lesson_cards')
           .update({ content: updatedSectionContent, updated_at: new Date().toISOString() })
