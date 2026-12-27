@@ -857,6 +857,32 @@ No blocking questions. `correct_option` is stored as a zero-based index into the
 
 ### Report back
 
+#### Phase 3c — completed (ChatGPT, 2026-12-27)
+
+**What changed**
+- Updated the `check` action prompt to compare meaning, not just matching wording. It must accept clear paraphrases and source-equivalent statements; the known "binary yes/no questions" wording is explicitly treated as supported when the source says questions are answered yes or no. It should only flag genuinely unsupported claims or contradictions.
+- Each new finding now carries optional `accuracy` (`correct | doubtful | wrong`), `value` (`important | helpful | minor`) and one-sentence `advice` (maximum 200 characters). Accuracy is assessed from general subject knowledge, not merely from absence in the study note. Absence from the note alone is not grounds to recommend removal.
+- Added tolerant normalization: old findings without ratings and unknown/missing model ratings remain valid, display as **Not rated**, and do not fail a fact check. Advice is limited to 200 characters and one sentence.
+- Recommendations are computed in code, never accepted from model output: contradiction or wrong/doubtful accuracy → **Remove**; correct + important/helpful → **Keep**; correct + minor → **Your call**; incomplete/unknown ratings → **Not rated**.
+- Updated `LessonCardsAdmin.tsx` to show accuracy, student value, advice and the computed recommendation for each finding. No finding is automatically resolved.
+- A previously kept finding can now be deleted while its card and all sections remain drafts. The server still blocks changes to approved cards/sections; deletion uses the existing draft-quiz cleanup and review-hash handling.
+- No database migration is needed: the additional fields are optional properties in the existing `findings` JSONB.
+
+**Test results on code head `9094e71872885ef4baad9ca6da4694b9698c2a12`**
+- Edge Function security workflow [52028456615](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/52028456615): passed — 79 Deno tests, including 18 lesson-card builder tests and 4 migration-safeguard tests; lint on 18 files, formatting check on 6 files, and Edge Function type-check passed.
+- Client lesson-flow workflow [52028456467](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/52028456467): passed — 86 Vitest tests across 10 files, client-owned progression guard, AI V2 type-regression guard, and builds with AI V2 enabled and disabled.
+- AI V2 safety workflow [52028456574](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/52028456574): passed.
+- The repository-wide TypeScript diagnostic capture still reports 28 existing errors in unrelated files; there are no diagnostics in `LessonCardsAdmin.tsx`. The AI V2 type-regression guard passed.
+- Coverage includes recommendation mapping, legacy/unknown ratings, advice truncation and single-sentence handling, deletion after Keep, and protection of approved cards/sections.
+
+**What needs deploying**
+- Claude should review the changes, then deploy the updated `build-lesson-cards` Edge Function. No migration is required for Phase 3c.
+- The normal Vercel development preview was triggered by the push; its status was still pending when this report was written. No manual deployment or promotion was performed.
+
+**Questions / handoff**
+- No blocking questions. Ratings and recommendations are guidance for the admin; the owner makes the final decision. No findings are auto-resolved.
+- No migration was created or applied, no function was deployed, and no card build, fact-check or resolve action was run. No existing cards or database rows were changed. Phase 4/4a and Phase 5 were not started by this work. All implementation changes are on `development`; `main` was not changed.
+
 #### Phase 3b — completed (ChatGPT, 2026-12-26)
 
 **What changed**
