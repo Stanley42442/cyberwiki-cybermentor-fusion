@@ -45,3 +45,33 @@ export function validateSectionedTeachingReply(reply: string, sectionText: strin
     numbersAbsentFromSection: [...new Set(numericTokens(reply).filter(number => !sourceNumbers.has(number)))],
   };
 }
+
+
+export function shouldAppendUnderstandingPrompt(phase: string | null | undefined): boolean {
+  return phase !== "done";
+}
+
+export function formatApprovedSectionsMaterial(sections: readonly { title: string; content: string }[]): string {
+  return sections.map((section, index) =>
+    `APPROVED SECTION ${index + 1}: ${section.title.trim()}\n${section.content.trim()}`
+  ).join("\n\n");
+}
+
+export function buildSectionedLessonState(
+  flow: { blockName: string; phase: string; sectioned?: { currentSection: number; sectionIds: string[]; sectionTitles: string[]; previousReplyExcerpt?: string; stage: string } },
+  finishedInstruction = "",
+): string {
+  const sectioned = flow.sectioned;
+  if (!sectioned) return finishedInstruction;
+  const lines = [
+    `CARD: ${flow.blockName}`,
+    `LESSON STAGE: ${sectioned.stage}`,
+    `CURRENT SECTION ${sectioned.currentSection + 1} OF ${sectioned.sectionIds.length}: ${sectioned.sectionTitles[sectioned.currentSection]}`,
+    `ALREADY COVERED: ${sectioned.sectionTitles.slice(0, sectioned.currentSection).join("; ") || "None"}`,
+    `PREVIOUS SECTION CONTINUITY (last 400 characters only): ${sectioned.currentSection > 0 ? sectioned.previousReplyExcerpt ?? "None" : "None"}`,
+  ];
+  if (flow.phase === "done" && finishedInstruction.trim()) {
+    lines.push("FINISHED BLOCK INSTRUCTION:\n" + finishedInstruction.trim());
+  }
+  return lines.join("\n");
+}
