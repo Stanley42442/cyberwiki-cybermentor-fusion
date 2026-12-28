@@ -34,7 +34,7 @@ import { buildCourseTutorPriority, buildTutorV2RequestPayload } from '@/lib/tuto
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
 import { buildCheckRegenerationInstruction, buildFinishedBlockInstruction, buildLessonInstruction, buildSupplementaryTeachingCardPrompt, selectLessonPrompt } from '@/lib/ai/prompts';
 import { buildStructuredStagePrompt } from '@/lib/ai/prompts/structured';
-import { buildSectionedLessonState, formatApprovedSectionsMaterial, renderStoredOverview, shouldAppendUnderstandingPrompt, stripSectionedLogicCheck, validateSectionedTeachingReply } from '@/lib/sectionedLesson';
+import { buildSectionedLessonState, formatApprovedSectionsMaterial, renderStoredOverview, shouldAppendUnderstandingPrompt, stripSectionedLogicCheck, stripTrailingButtonPrompt, validateSectionedTeachingReply } from '@/lib/sectionedLesson';
 import { isActualTutorSafetyBlock } from '@/lib/ai/tutorSafety';
 import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, resolveTopicBlocks, buildAdaptiveLessonPlannerContext, type LessonFlowState } from '@/lib/lessonFlow';
 
@@ -2487,6 +2487,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       let teachingReply = stripUnderstandingPrompt(stripAIThinking(gate.reply));
       let evaluationQuestion: string | null = null;
       if (isSectionedFlow) teachingReply = stripSectionedLogicCheck(teachingReply);
+      if (blockFinished) teachingReply = stripTrailingButtonPrompt(teachingReply);
       if (isSectionedFlow && sectionedSection && flowForCall && lessonIntent === 'teach') {
         const validation = validateSectionedTeachingReply(reply, sectionedSection.content);
         if (!validation.markerPresent) console.warn('[sectioned-lesson] response missing [RESPONSE_START] marker');

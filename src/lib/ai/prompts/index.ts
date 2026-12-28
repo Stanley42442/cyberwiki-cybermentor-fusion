@@ -16,7 +16,10 @@ export function buildFinishedBlockInstruction(flow: LessonFlowState): string {
   return [
     'AI V2 CLIENT-DRIVEN LESSON FLOW — the block "' + flow.blockName + '" is finished.',
     'Answer only what concerns this block. Never teach another block and never ask a Logic Check.',
-    'If the student asks to move on, reply in one sentence telling them to press the "Ready for ..." button below.',
+    'End with your answer. Do not mention any button, quiz, check or next step; the app shows its own buttons.',
+    flow.nextBlockName
+      ? 'Only if the student asks to move on, reply in one sentence telling them to press the "Ready for ' + flow.nextBlockName + '" button below.'
+      : 'This is the last block of the topic.',
   ].join('\n\n');
 }
 

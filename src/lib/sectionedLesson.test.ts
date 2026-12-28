@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderStoredOverview, stripSectionedLogicCheck, validateSectionedTeachingReply } from "./sectionedLesson";
+import { renderStoredOverview, stripSectionedLogicCheck, stripTrailingButtonPrompt, validateSectionedTeachingReply } from "./sectionedLesson";
 describe("sectioned lesson helpers", () => {
   it("renders the stored overview without a model call", () => {
     expect(renderStoredOverview({
@@ -71,5 +71,15 @@ describe("sectioned replies never carry a Logic Check", () => {
   it("tells the model not to ask one", () => {
     const state = buildSectionedLessonState({ blockName: "A", phase: "teach", sectioned: { currentSection: 0, sectionIds: ["1"], sectionTitles: ["S"], stage: "teaching" } });
     expect(state).toContain("Do NOT write a Logic Check");
+  });
+});
+
+describe("button prompts after a finished block", () => {
+  it("cuts an invented button line after an answer", () => {
+    expect(stripTrailingButtonPrompt('The kernel is the core.\n\nPress the "Ready for OS Fundamentals Check" button below to continue.')).toBe("The kernel is the core.");
+  });
+  it("keeps a reply that is only the button instruction", () => {
+    const only = 'Press the "Ready for Processes and Threads" button below.';
+    expect(stripTrailingButtonPrompt(only)).toBe(only);
   });
 });

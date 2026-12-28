@@ -91,3 +91,9 @@ export function stripSectionedLogicCheck(reply: string): string {
   }
   return reply;
 }
+
+/** Safety net: cut a closing "press the ... button" line added after a real answer. */
+export function stripTrailingButtonPrompt(reply: string): string {
+  const stripped = reply.replace(/\n+[^\n]*\b(?:press|click|tap)\b[^\n]*\bready for\b[^\n]*\bbutton\b[^\n]*\s*$/i, "").trimEnd();
+  return stripped || reply;
+}
