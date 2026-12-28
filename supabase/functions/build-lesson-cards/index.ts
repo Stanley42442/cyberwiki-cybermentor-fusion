@@ -593,6 +593,7 @@ Deno.serve(async (req) => {
         'The overview key_points must contain 3 to 6 concise takeaways; terms must contain 3 to 8 term/definition pairs; common_mistake, simple_terms and real_world must each be useful, specific prose. ' +
         'The card and its study-note slice together define the syllabus, concepts, definitions, key points and teaching order. The card sets the scope; use the study-note slice for depth only where it belongs to this card. Never cover sibling cards. ' +
         'You MAY add clear explanations of how something works, why it matters, worked examples with explicitly made-up illustrative values, and analogies. ' +
+        'Where it genuinely helps understanding, include one short then-and-now comparison with how this was done on earlier computers. Prefer history found in the study material, state only well-established facts, and leave it out if unsure. ' +
         'You MUST NOT add unsupported dates, names of people or products, standards, statistics or factual figures, and you must never contradict the source. Do not present illustrative values as historical or measured facts. ' +
         'Do not write quiz questions here. ' +
         '\n\nSIBLING CARDS are taught separately. Do not explain their ideas, even to reach two sections or more words; mention one in a single sentence at most: ' + (siblings ?? []).map((s: { title: string; key_points?: unknown }) => s.title + ' (' + (Array.isArray(s.key_points) ? s.key_points.join(' ') : '') + ')').join('; ') +
