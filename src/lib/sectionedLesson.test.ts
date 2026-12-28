@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderStoredOverview, validateSectionedTeachingReply } from "./sectionedLesson";
+import { renderStoredOverview, stripSectionedLogicCheck, validateSectionedTeachingReply } from "./sectionedLesson";
 describe("sectioned lesson helpers", () => {
   it("renders the stored overview without a model call", () => {
     expect(renderStoredOverview({
@@ -55,5 +55,21 @@ describe("sectioned lesson completion safeguards", () => {
     expect(material).toContain("Bits represent values.");
     expect(material).toContain("APPROVED SECTION 2: Arithmetic");
     expect(material).toContain("Binary addition uses carries.");
+  });
+});
+
+describe("sectioned replies never carry a Logic Check", () => {
+  it("cuts a trailing check in its common forms", () => {
+    for (const label of ["Logic Check:", "**Logic Check**", "### 🧠 Logic Check 1:"]) {
+      expect(stripSectionedLogicCheck(`Body text.\n\n${label}\nWhy?`)).toBe("Body text.");
+    }
+  });
+  it("keeps ordinary prose and code", () => {
+    const reply = "A logic check in hardware compares bits.\n```\nLogic Check:\n```";
+    expect(stripSectionedLogicCheck(reply)).toBe(reply);
+  });
+  it("tells the model not to ask one", () => {
+    const state = buildSectionedLessonState({ blockName: "A", phase: "teach", sectioned: { currentSection: 0, sectionIds: ["1"], sectionTitles: ["S"], stage: "teaching" } });
+    expect(state).toContain("Do NOT write a Logic Check");
   });
 });

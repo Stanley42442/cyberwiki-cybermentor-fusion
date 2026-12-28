@@ -66,6 +66,8 @@ export function buildSectionedLessonState(
   const lines = [
     `CARD: ${flow.blockName}`,
     `LESSON STAGE: ${sectioned.stage}`,
+    // The older prompt asks for Logic Checks; stored-section cards have a quiz instead.
+    "Do NOT write a Logic Check, quiz or question for the student to answer. This replaces any earlier instruction to do so.",
     `CURRENT SECTION ${sectioned.currentSection + 1} OF ${sectioned.sectionIds.length}: ${sectioned.sectionTitles[sectioned.currentSection]}`,
     `ALREADY COVERED: ${sectioned.sectionTitles.slice(0, sectioned.currentSection).join("; ") || "None"}`,
     `PREVIOUS SECTION CONTINUITY (last 400 characters only): ${sectioned.currentSection > 0 ? sectioned.previousReplyExcerpt ?? "None" : "None"}`,
@@ -74,4 +76,17 @@ export function buildSectionedLessonState(
     lines.push("FINISHED BLOCK INSTRUCTION:\n" + finishedInstruction.trim());
   }
   return lines.join("\n");
+}
+
+/** Safety net: cut a trailing Logic Check the model wrote anyway. */
+export function stripSectionedLogicCheck(reply: string): string {
+  const lines = reply.split("\n");
+  let fenced = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*```/.test(lines[i])) fenced = !fenced;
+    else if (!fenced && /^[\s>#*_]*(?:\p{Extended_Pictographic}\uFE0F?\s*)?logic check\b[\s*_]*(?::|\d|$)/iu.test(lines[i])) {
+      return lines.slice(0, i).join("\n").replace(/\n\s*---\s*$/, "").trimEnd();
+    }
+  }
+  return reply;
 }

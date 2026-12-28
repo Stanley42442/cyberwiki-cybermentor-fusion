@@ -1283,3 +1283,6 @@ Deploy note: the tutor function is tested as `tutor-v2-next`. `tutor-v2` is prod
 - No additional migration was applied in this review-fix pass; Claude's previously applied Task E migration was left untouched. No Edge Function was deployed, and no lesson card or production data was changed.
 - `VITE_STRUCTURED_PROMPTS` remains off by default. Set it to `true` only in the Preview environment to compare the same five approved sections; keep it unset/false for the legacy prompt.
 - Stop here for Claude/owner review before any deployment or live comparison.
+
+## Claude fix: Logic Check in sectioned lessons (2026-12-28)
+Preview test: with VITE_STRUCTURED_PROMPTS off, every section ended with an ungraded Logic Check, and section 2 copied section 1's question. Fixed directly by Claude: the sectioned lesson state now forbids checks, and `stripSectionedLogicCheck` removes any that slip through. Nothing for ChatGPT to do; pull before further work.
