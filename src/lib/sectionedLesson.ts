@@ -68,7 +68,7 @@ export function buildSectionedLessonState(
     `LESSON STAGE: ${sectioned.stage}`,
     // The older prompt asks for Logic Checks; stored-section cards have a quiz instead.
     "Do NOT write a Logic Check, quiz or question for the student to answer. This replaces any earlier instruction to do so.",
-    "LENGTH: by default teach the whole section, keeping every step and example in the approved text. If the student profile asks for extensive depth, also unpack each step in plain words. If it asks for brevity, condense to the essentials.",
+    "LENGTH: by default teach the whole section, keeping every step and example in the approved text. If the student profile asks for extensive depth, also unpack each step in plain words. If it asks for brevity, condense to the essentials. Unpacking means explaining what is there: add no new facts, history or technical terms. End when the section is explained, with no question, task or next step for the student; this replaces any earlier rule to close with one.",
     `CURRENT SECTION ${sectioned.currentSection + 1} OF ${sectioned.sectionIds.length}: ${sectioned.sectionTitles[sectioned.currentSection]}`,
     `ALREADY COVERED: ${sectioned.sectionTitles.slice(0, sectioned.currentSection).join("; ") || "None"}`,
     `PREVIOUS SECTION CONTINUITY (last 400 characters only): ${sectioned.currentSection > 0 ? sectioned.previousReplyExcerpt ?? "None" : "None"}`,
@@ -96,4 +96,12 @@ export function stripSectionedLogicCheck(reply: string): string {
 export function stripTrailingButtonPrompt(reply: string): string {
   const stripped = reply.replace(/\n+[^\n]*\b(?:press|click|tap)\b[^\n]*\bready for\b[^\n]*\bbutton\b[^\n]*\s*$/i, "").trimEnd();
   return stripped || reply;
+}
+
+/** A teaching section must not end by quizzing the student: drop a closing question paragraph. */
+export function stripClosingQuestion(reply: string): string {
+  const parts = reply.trimEnd().split(/\n{2,}/);
+  const last = parts[parts.length - 1];
+  if (parts.length < 2 || !/\?[\s*_"')]*$/.test(last) || /```/.test(last)) return reply;
+  return parts.slice(0, -1).join("\n\n");
 }

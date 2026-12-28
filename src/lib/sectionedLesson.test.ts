@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderStoredOverview, stripSectionedLogicCheck, stripTrailingButtonPrompt, validateSectionedTeachingReply } from "./sectionedLesson";
+import { renderStoredOverview, stripSectionedLogicCheck, stripTrailingButtonPrompt, stripClosingQuestion, validateSectionedTeachingReply } from "./sectionedLesson";
 describe("sectioned lesson helpers", () => {
   it("renders the stored overview without a model call", () => {
     expect(renderStoredOverview({
@@ -81,5 +81,14 @@ describe("button prompts after a finished block", () => {
   it("keeps a reply that is only the button instruction", () => {
     const only = 'Press the "Ready for Processes and Threads" button below.';
     expect(stripTrailingButtonPrompt(only)).toBe(only);
+  });
+});
+
+describe("closing questions in teaching sections", () => {
+  it("drops a final question paragraph", () => {
+    expect(stripClosingQuestion("Body.\n\nConsider a booking system: why use threads?")).toBe("Body.");
+  });
+  it("keeps statements", () => {
+    expect(stripClosingQuestion("Why does it matter?\n\nBecause memory is shared.")).toBe("Why does it matter?\n\nBecause memory is shared.");
   });
 });

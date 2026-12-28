@@ -34,7 +34,7 @@ import { buildCourseTutorPriority, buildTutorV2RequestPayload } from '@/lib/tuto
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
 import { buildCheckRegenerationInstruction, buildFinishedBlockInstruction, buildLessonInstruction, buildSupplementaryTeachingCardPrompt, selectLessonPrompt } from '@/lib/ai/prompts';
 import { buildStructuredStagePrompt } from '@/lib/ai/prompts/structured';
-import { buildSectionedLessonState, formatApprovedSectionsMaterial, renderStoredOverview, shouldAppendUnderstandingPrompt, stripSectionedLogicCheck, stripTrailingButtonPrompt, validateSectionedTeachingReply } from '@/lib/sectionedLesson';
+import { buildSectionedLessonState, formatApprovedSectionsMaterial, renderStoredOverview, shouldAppendUnderstandingPrompt, stripClosingQuestion, stripSectionedLogicCheck, stripTrailingButtonPrompt, validateSectionedTeachingReply } from '@/lib/sectionedLesson';
 import { isActualTutorSafetyBlock } from '@/lib/ai/tutorSafety';
 import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, resolveTopicBlocks, buildAdaptiveLessonPlannerContext, type LessonFlowState } from '@/lib/lessonFlow';
 
@@ -1600,14 +1600,14 @@ export default function CourseTutorPage() {
     }
   }, [studyNote]);
 
-  const getPrompt = useCallback((m: Mode = mode, separateContext = false) => {
+  const getPrompt = useCallback((m: Mode = mode, separateContext = false, omitConcepts = false) => {
     const course = courses.find(c => c.id === activeCourseId);
     // Use RAG-retrieved chunks if available, else fall back to truncated raw note
     const noteCtx = cardContext || studyNote.slice(0, 4000);
     return buildPrompt(
       course?.code ?? '', course?.title ?? '',
       activeTopic?.name ?? '', activeTopic?.description ?? '',
-      noteCtx, legacyProfileContext + (m === 'learn' ? memoryCtx : ''), m, AI_V2 && m === 'learn', separateContext,
+      noteCtx, legacyProfileContext + (m === 'learn' && !omitConcepts ? memoryCtx : ''), m, AI_V2 && m === 'learn', separateContext,
     );
   }, [courses, activeCourseId, activeTopic, cardContext, studyNote, legacyProfileContext, memoryCtx, mode]);
 
@@ -2365,7 +2365,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             sectionedState,
             requestStudentProfileBlock,
             lessonMaterial,
-            [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n'),
+            [isSectionedFlow ? '' : memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n'),
           ),
         },
         followup: isFinalTeachingPart && flowForCall
@@ -2382,7 +2382,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           setStreamingContent(insertCallouts(teachingSoFar, callouts));
         },
       };
-      const legacyPrompt = getPrompt(mode, true);
+      // Course-wide concept memory drags other topics into a stored-section lesson.
+      const legacyPrompt = getPrompt(mode, true, isSectionedFlow);
       const structuredPrompt = STRUCTURED_PROMPTS
         ? buildStructuredStagePrompt(requestKind === 'ask' ? 'ask' : 'teach')
         : null;
@@ -2439,7 +2440,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             retryLessonState,
             requestStudentProfileBlock,
             lessonMaterial,
-            [memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n'),
+            [isSectionedFlow ? '' : memoryCtx, earlier, topicEarlier].filter(Boolean).join('\n\n'),
           ),
             },
           },
@@ -2488,6 +2489,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       let evaluationQuestion: string | null = null;
       if (isSectionedFlow) teachingReply = stripSectionedLogicCheck(teachingReply);
       if (blockFinished) teachingReply = stripTrailingButtonPrompt(teachingReply);
+      if (isSectionedFlow && lessonIntent === 'teach') teachingReply = stripClosingQuestion(teachingReply);
       if (isSectionedFlow && sectionedSection && flowForCall && lessonIntent === 'teach') {
         const validation = validateSectionedTeachingReply(reply, sectionedSection.content);
         if (!validation.markerPresent) console.warn('[sectioned-lesson] response missing [RESPONSE_START] marker');
