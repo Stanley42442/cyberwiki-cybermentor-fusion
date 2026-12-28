@@ -588,8 +588,8 @@ Deno.serve(async (req) => {
       const system = 'You are a careful curriculum designer. Return only one valid JSON object, without markdown fences or commentary.';
       const user = 'Prepare the sectioned teaching version of this one subtopic card. Return exactly this shape: ' +
         '{"sections":[{"title":"...","content":"...","key_points":["...","..."]}],"overview":{"key_points":["...","...","..."],"terms":[{"term":"...","definition":"..."}],"common_mistake":"...","simple_terms":"...","real_world":"..."}}. ' +
-        'Create 1 to 3 non-overlapping sections in teaching order. Each section is a complete standalone lesson for a student who wants depth: 350 to 450 words (about 2,200 to 3,000 characters). A section under 300 words is too thin. ' +
-        'Reach that depth with substance, in this order: a precise definition; how the mechanism works step by step; why it matters and what goes wrong without it; one fully worked example; and what students commonly confuse. A short study note is not a reason for a short section: explain it using well-established textbook knowledge of this concept, within the card\'s scope. Never repeat or add filler. Include 2 to 6 section key points. ' +
+        'Create 2 or 3 non-overlapping sections in teaching order, never just one. If the card covers one idea, split it into stages: what it is and how it works, then a worked example, pitfalls and why it matters. Each section is 300 to 400 words (about 1,900 to 2,600 characters) for a student who wants depth, and is taught on its own turn. ' +
+        'Reach that depth with substance, covering across the card\'s sections: a precise definition; how the mechanism works step by step; why it matters and what goes wrong without it; one fully worked example; and what students commonly confuse. A short study note is not a reason for a short section: explain it using well-established textbook knowledge of this concept, within the card\'s scope. Never repeat or add filler. Include 2 to 6 section key points. ' +
         'The overview key_points must contain 3 to 6 concise takeaways; terms must contain 3 to 8 term/definition pairs; common_mistake, simple_terms and real_world must each be useful, specific prose. ' +
         'The card and its study-note slice together define the syllabus, concepts, definitions, key points and teaching order. The card sets the scope; use the study-note slice for depth only where it belongs to this card. Never cover sibling cards. ' +
         'You MAY add clear explanations of how something works, why it matters, worked examples with explicitly made-up illustrative values, and analogies. ' +
@@ -606,6 +606,7 @@ Deno.serve(async (req) => {
       let overview;
       try {
         sections = normalizeSections(parsed.sections);
+        if (sections.length < 2) throw new TypeError('the card needs two or three sections; press Build sections again');
         overview = normalizeOverview(parsed.overview);
       } catch (e) {
         return json({ error: 'Model output failed section validation: ' + (e as Error).message, model }, 422);
