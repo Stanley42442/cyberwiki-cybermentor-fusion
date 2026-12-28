@@ -572,7 +572,7 @@ Deno.serve(async (req) => {
       const [{ data: topics, error: topicError }, { data: note, error: noteError }, { data: siblings, error: siblingError }] = await Promise.all([
         sb.from('course_topics').select('id, name, source_section').eq('course_id', card.course_id).order('topic_order', { ascending: true }),
         sb.from('study_notes').select('content').eq('course_id', card.course_id).maybeSingle(),
-        sb.from('lesson_cards').select('title').eq('topic_id', card.topic_id).eq('level', 'subtopic').neq('id', card.id),
+        sb.from('lesson_cards').select('title, key_points').eq('topic_id', card.topic_id).eq('level', 'subtopic').neq('id', card.id),
       ]);
       if (topicError || noteError || siblingError) throw new Error('Could not load the source material for this card');
       const at = (topics ?? []).findIndex((t: { id: string }) => t.id === card.topic_id);
@@ -595,7 +595,7 @@ Deno.serve(async (req) => {
         'You MAY add clear explanations of how something works, why it matters, worked examples with explicitly made-up illustrative values, and analogies. ' +
         'You MUST NOT add unsupported dates, names of people or products, standards, statistics or factual figures, and you must never contradict the source. Do not present illustrative values as historical or measured facts. ' +
         'Do not write quiz questions here. ' +
-        '\n\nSIBLING CARDS (out of scope): ' + (siblings ?? []).map((s: { title: string }) => s.title).join('; ') +
+        '\n\nSIBLING CARDS are taught separately. Do not explain their ideas, even to reach two sections or more words; mention one in a single sentence at most: ' + (siblings ?? []).map((s: { title: string; key_points?: unknown }) => s.title + ' (' + (Array.isArray(s.key_points) ? s.key_points.join(' ') : '') + ')').join('; ') +
         '\n\nCARD TITLE: ' + card.title + '\nCARD KEY POINTS: ' + JSON.stringify(card.key_points ?? []) +
         '\n\nSOURCE CARD CONTENT:\n' + String(card.content ?? '').slice(0, 14000) +
         (material ? '\n\nSTUDY MATERIAL FOR THE TOPIC:\n' + material : '');
