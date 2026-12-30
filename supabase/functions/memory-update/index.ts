@@ -1,6 +1,6 @@
 // deno-lint-ignore no-import-prefix
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { applyStudentMemoryPatch, normalizeStudentMemory, seedStudentMemory } from "../_shared/student-memory.ts";
+import { applyStudentMemoryPatch, dropUnsupportedAdds, normalizeStudentMemory, seedStudentMemory } from "../_shared/student-memory.ts";
 import type { MemoryDatabase, MemoryJson } from "../_shared/memory-database.ts";
 import { buildGeminiMemoryUpdateRequest, MEMORY_UPDATE_MODEL } from "../_shared/memory-update-request.ts";
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -68,7 +68,7 @@ ${transcript}`;
       } catch { /* Invalid output never changes the profile; try the next key. */ }
     }
     if (!patch) return json({ skipped: true, reason: "background model unavailable or invalid output" }, 200);
-    const updated = applyStudentMemoryPatch(current, patch);
+    const updated = applyStudentMemoryPatch(current, dropUnsupportedAdds(patch, messages));
     const { error: saveError } = await sb.from("student_memory").upsert({ user_id: userId, data: updated as unknown as MemoryJson, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
     if (saveError) throw saveError;
     const { error: cursorError } = await sb.from("student_memory_update_cursors").upsert({ user_id: userId, chat_key: body.chat_key, student_turn_count: body.student_turn_count, updated_at: new Date().toISOString() }, { onConflict: "user_id,chat_key" });

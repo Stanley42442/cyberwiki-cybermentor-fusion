@@ -107,3 +107,18 @@ export function applyStudentMemoryPatch(current: unknown, patch: { add?: unknown
   for (const [id, sections] of Object.entries(data.courses)) if (!Object.values(sections).some(entries => entries.length)) delete data.courses[id];
   return data;
 }
+
+/** True when the student said something that can show knowledge: not a button press or a question. */
+export function hasLearningEvidence(messages: { role: string; content: string }[]): boolean {
+  return messages.some(({ role, content }) => {
+    const text = content.trim();
+    return role === "user" && text.length > 0 && !/^(\[|ready for )/i.test(text) && !/\?\s*$/.test(text) &&
+      !/^(?:(?:so|and|but|ok|okay)[\s,]+)*(how|what|why|where|when|who|which|is|are|can|could|does|do|will|would)\b/i.test(text);
+  });
+}
+
+/** Without that evidence, a background update may not add strengths, weak areas or goals. */
+export function dropUnsupportedAdds<T extends { add?: unknown }>(patch: T, messages: { role: string; content: string }[]): T {
+  if (hasLearningEvidence(messages) || !Array.isArray(patch.add)) return patch;
+  return { ...patch, add: patch.add.filter((item) => !["strengths", "weak_areas", "goals"].includes((item as { section?: string })?.section ?? "")) };
+}
