@@ -2,6 +2,7 @@
 import { assert, assertEquals, assertThrows } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   buildSectionResults,
+  canStartQuizGrade,
   markMcqAnswers,
   nextConceptMastery,
   normalizeWrittenAnswers,
@@ -86,4 +87,11 @@ Deno.test("weak concept tracking uses question evidence and the existing 60/40 m
   assertEquals(weak.map((row) => row.correct), [false, false, false]);
   assertEquals(nextConceptMastery(50, false), 30);
   assertEquals(nextConceptMastery(undefined, true), 70);
+});
+
+Deno.test("a failed grading attempt can retry, but an in-flight or graded attempt cannot", () => {
+  assert(canStartQuizGrade("mcq_locked", {}));
+  assert(canStartQuizGrade("grading_pending", { grading_error: true }));
+  assert(!canStartQuizGrade("grading_pending", { grading_error: false }));
+  assert(!canStartQuizGrade("graded", { sections: [] }));
 });
