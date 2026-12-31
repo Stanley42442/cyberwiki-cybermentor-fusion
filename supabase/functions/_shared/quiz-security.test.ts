@@ -34,7 +34,7 @@ Deno.test("quiz grading sends one batched written-answer request and stores retr
 Deno.test("quiz concept memory is opt-in and never writes student_memory", async () => {
   const source = await Deno.readTextFile("supabase/functions/grade-quiz/index.ts");
   assertStringIncludes(source, 'from("student_learning_prefs")');
-  assertStringIncludes(source, '.eq("monitoring", true)');
+  assertStringIncludes(source, "prefs?.monitoring !== true");
   assertStringIncludes(source, 'from("student_concept_state")');
   assert(!source.includes('from("student_memory")'));
 });
