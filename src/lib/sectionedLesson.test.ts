@@ -92,3 +92,42 @@ describe("closing questions in teaching sections", () => {
     expect(stripClosingQuestion("Why does it matter?\n\nBecause memory is shared.")).toBe("Why does it matter?\n\nBecause memory is shared.");
   });
 });
+
+import { buildSectionReteachState, finishSectionReteach } from "./sectionedLesson";
+
+describe("section quiz remedial teaching", () => {
+  const flow = {
+    phase: "done" as const,
+    part: 3,
+    parts: 3,
+    retryCount: 0 as const,
+    currentQuestion: null,
+    pendingAction: null,
+    sectioned: {
+      cardId: "card-1",
+      sectionIds: ["s1", "s2", "s3"],
+      sectionTitles: ["First", "Second", "Third"],
+      currentSection: 2,
+      overview: "Saved overview",
+      stage: "overview" as const,
+    },
+  };
+
+  it("reopens only the requested section and rejects unknown sections", () => {
+    const retry = buildSectionReteachState(flow, "s2");
+    expect(retry?.phase).toBe("teach");
+    expect(retry?.sectioned?.currentSection).toBe(1);
+    expect(retry?.sectioned?.stage).toBe("teaching");
+    expect(retry?.part).toBe(2);
+    expect(buildSectionReteachState(flow, "not-approved")).toBeNull();
+  });
+
+  it("finishes a remedial pass at the overview without advancing to a sibling", () => {
+    const retry = buildSectionReteachState(flow, "s2");
+    expect(retry).not.toBeNull();
+    const finished = finishSectionReteach(retry!);
+    expect(finished.phase).toBe("done");
+    expect(finished.sectioned?.currentSection).toBe(1);
+    expect(finished.sectioned?.stage).toBe("overview");
+  });
+});
