@@ -140,7 +140,11 @@ export function parseWrittenGrades(
       throw new Error("The grading model returned an invalid result");
     }
     const item = row as Record<string, unknown>;
-    if (Object.keys(item).some((key) => !["question_id", "verdict", "feedback", "review_required"].includes(key))) {
+    if (
+      Object.keys(item).some((key) =>
+        !["question_id", "verdict", "feedback", "review_required"].includes(key)
+      )
+    ) {
       throw new Error("The grading model returned unexpected fields");
     }
     const id = item.question_id;
@@ -156,7 +160,9 @@ export function parseWrittenGrades(
       typeof item.feedback !== "string" || !item.feedback.trim() ||
       item.feedback.length > 700 || typeof item.review_required !== "boolean"
     ) {
-      throw new Error("The grading model returned invalid feedback or review status");
+      throw new Error(
+        "The grading model returned invalid feedback or review status",
+      );
     }
     if (item.review_required === true && item.verdict !== "weak") {
       throw new Error("Items needing human review must use the weak verdict");
@@ -189,7 +195,9 @@ export function buildSectionResults(
     );
     const mcqRight = mcq.length === 0 || mcq.every((result) => result.correct);
     const writtenGood = written.length > 0 &&
-      written.every((result) => result.verdict === "good" && !result.review_required);
+      written.every((result) =>
+        result.verdict === "good" && !result.review_required
+      );
     const understanding: SectionResult["understanding"] = mcqRight
       ? (writtenGood || written.length === 0
         ? "understood"
