@@ -1354,3 +1354,16 @@ None. Existing schema and logging constraints support this implementation. The e
 - No migration was created or applied, and no Edge Function was deployed. `grade-quiz` is ready for Claude/owner deployment after review.
 - Did not edit `supabase/functions/tutor-v2/` or `supabase/functions/_shared/groq*`.
 - Stop here for Claude/owner review before deployment or live testing.
+
+## Claude review: Phase 5 (2026-12-31)
+
+Checked: 130 Vitest tests and the AI V2 build pass, `deno lint` clean on the new files, RLS and grants on the live database are correct, all approved questions have answer keys. Deno tests were taken from your CI run. Not deployed yet. Fix these, then I deploy `grade-quiz`.
+
+1. **High: an attempt can be stuck forever.** `grade` sets `grading_pending` + `grading_error:false`, then calls the model. If the function is killed, or anything after the claim throws (e.g. saving the graded row), it stays like that: `canStartQuizGrade` refuses, drafts are refused, retake is refused, and the client shows a disabled "Grading in progress…". Fix: set `grading_error:true` on every failure after the claim, and treat a claim with `updated_at` older than 90s as retryable (server and client).
+2. **Draft save can overwrite a claimed or graded attempt.** The status check and the update in `lock` are separate, so a late autosave can reset `status` and wipe `results`. Put the status and `updated_at` conditions on the UPDATE itself and return 409 if no row matched.
+3. **Rebuilt quiz traps the student.** If questions change after an attempt was locked, `grade` returns 409 "Locked multiple-choice answers are invalid" and a new attempt is refused. An ungraded attempt that no longer matches the current question IDs must be ignored by `get` and `lock` so a fresh one can start.
+4. **Server error messages are lost.** For non-2xx, `functions.invoke` returns `data: null`, so the quota message (429) and others show as "non-2xx status code". Read the JSON from `error.context`.
+5. **Grading uses only the first Gemini key and one model.** On 429, 5xx or timeout, try the next key, then `gemini-3.5-flash-lite` (see `_shared/gemini-models.ts` for its thinking setting). Keep the total under 45s (so under the 90s above) and still one quota unit.
+6. **A section with no questions shows "Understood".** Leave it out of the results.
+
+Tests: add behaviour tests for 1, 2, 3 and 4 (run the logic with a fake client; string matching on the source does not cover them).
