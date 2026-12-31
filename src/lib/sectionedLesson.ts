@@ -105,3 +105,44 @@ export function stripClosingQuestion(reply: string): string {
   if (parts.length < 2 || !/\?[\s*_"')]*$/.test(last) || /```/.test(last)) return reply;
   return parts.slice(0, -1).join("\n\n");
 }
+
+export type SectionReteachFlow = {
+  phase: "teach" | "check" | "done";
+  part: number;
+  parts: number;
+  retryCount: 0 | 1;
+  currentQuestion: string | null;
+  pendingAction?: unknown;
+  sectioned?: {
+    cardId: string;
+    sectionIds: string[];
+    sectionTitles: string[];
+    currentSection: number;
+    overview: unknown;
+    previousReplyExcerpt?: string;
+    stage: "teaching" | "overview";
+  };
+};
+
+/** Reopen exactly one approved section for a remedial teaching pass. */
+export function buildSectionReteachState<T extends SectionReteachFlow>(flow: T, sectionId: string): T | null {
+  if (!flow.sectioned) return null;
+  const index = flow.sectioned.sectionIds.indexOf(sectionId);
+  if (index < 0) return null;
+  return {
+    ...flow,
+    phase: "teach",
+    part: index + 1,
+    parts: flow.sectioned.sectionIds.length,
+    retryCount: 0,
+    currentQuestion: null,
+    pendingAction: null,
+    sectioned: { ...flow.sectioned, currentSection: index, stage: "teaching" },
+  };
+}
+
+/** A remedial section pass returns to the saved overview instead of advancing to a sibling. */
+export function finishSectionReteach<T extends SectionReteachFlow>(flow: T): T {
+  if (!flow.sectioned) return flow;
+  return { ...flow, phase: "done", sectioned: { ...flow.sectioned, stage: "overview" } };
+}
