@@ -1286,3 +1286,51 @@ Deploy note: the tutor function is tested as `tutor-v2-next`. `tutor-v2` is prod
 
 ## Claude fix: Logic Check in sectioned lessons (2026-12-28)
 Preview test: with VITE_STRUCTURED_PROMPTS off, every section ended with an ungraded Logic Check, and section 2 copied section 1's question. Fixed directly by Claude: the sectioned lesson state now forbids checks, and `stripSectionedLogicCheck` removes any that slip through. Nothing for ChatGPT to do; pull before further work.
+
+## CURRENT TASK: Phase 5 quiz screen and grading (Claude, 2026-12-31; final, replaces the Phase 5 summary above)
+
+Work on `development` (pull first). Do not edit `supabase/functions/tutor-v2/` or `_shared/groq*`: Claude is fixing the NVIDIA fallback there. No deploys, no migrations applied. The quiz tables already exist (`20261225000000_lesson_card_sections_and_quizzes.sql`): `quiz_questions`, `quiz_answer_keys`, `quiz_attempts`. Read that migration before coding. If a schema change is really needed, write an additive migration and say why.
+
+### Flow (sectioned lessons only, behind the same AI V2 flag)
+1. After the last section and overview, show **Take the quiz** beside the existing next-block button. The quiz never blocks progress. No approved questions: no button.
+2. Multiple choice first, all sections. **Lock answers** saves them; they cannot change afterwards. Show nothing about correctness yet.
+3. Written questions next, then **Submit**. Keep drafts across a reload.
+4. Results per section: MCQ result, correct option, stored explanation, feedback on each written answer, and one meaning:
+   - MCQ right + written good = understood
+   - MCQ right + written weak = probably guessed
+   - MCQ wrong + written good = slip
+   - MCQ wrong + written weak = reread
+5. A weak section gets **Teach me this again** (reteaches only that section) and **Continue**.
+6. Reopening the thread shows the saved attempt. **Retake** creates a new attempt.
+
+### Edge function `grade-quiz` (new)
+- Verify the JWT in the function. The user ID comes from the token, never from the body. Only approved card, sections and questions.
+- Actions: `get` (own latest attempt), `lock`, `grade`. All writes use the service role. Answer keys are never sent before the step that needs them.
+- `lock` validates question IDs and option range (0 to 3). A second lock cannot change an existing one.
+- `grade`: mark MCQs in code. Then ONE Gemini call (`GEMINI_API_KEYS`, key sent in a header, not the URL) for all written answers against the stored `marking_points`. Blank answers are weak with no model judgement needed.
+- Student answers are untrusted text: tell the model to ignore instructions in them and validate its JSON strictly (every question ID once, known verdicts, length limits).
+- Model failure: status `grading_pending`, keep the answers, return the MCQ score, allow retry. Calling `grade` on a graded attempt returns the stored result without a new call.
+- Count one quota unit per grading, the same way tutor calls are counted. Log the call to `tutor_call_logs` if its constraints allow; otherwise raise a Question.
+- Grading wording: reuse the rules in `src/lib/ai/prompts/steps/grade.ts` (move to `_shared` if needed, one copy only).
+
+### Memory
+Save weak concepts to `student_concept_state` through the same opt-in rule as `trackQuiz` (`monitoring`). Do not write `student_memory` from this function.
+
+### Acceptance (tests required)
+- A student cannot select `quiz_answer_keys`, or insert/update `quiz_attempts`, or read another student's attempt.
+- Locked MCQ answers cannot be changed.
+- One card costs at most one grading model call per attempt.
+- Model failure then retry works without losing answers.
+- Reload keeps locked answers and written drafts.
+- A card without approved questions behaves as today.
+- Usable on a phone (iPhone 15 width).
+- `npx vitest run`, `VITE_AI_V2=true npx vite build`, `deno lint` and CI all pass.
+
+### Needs deploy (Claude)
+`grade-quiz`, plus any migration.
+
+### Questions
+(ChatGPT writes here.)
+
+### Report back
+(ChatGPT writes here.)
