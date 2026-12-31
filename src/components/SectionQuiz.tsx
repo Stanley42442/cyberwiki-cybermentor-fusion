@@ -212,9 +212,6 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
         setAttempt((current) => current ? { ...current, status: "grading_pending", results: { grading_error: true, mcq_score: response.mcq_score ?? 0, mcq_total: response.mcq_total ?? 0 } } : current);
         setError(response.error ?? "Grading is still pending. Retry shortly.");
       }
-        setStage("pending");
-        setError(response.error ?? "Grading is still pending. Retry shortly.");
-      }
     } catch (cause) {
       setError((cause as Error).message || "Grading could not be retried.");
     } finally {
