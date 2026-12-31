@@ -1912,7 +1912,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     // AI V2 uses explicit client controls; legacy messages remain untouched when the flag is off.
     const readyMatch = mode === 'learn' && /^Ready for /i.test(text) ? text.replace(/^Ready for\s+/i, '').trim() : '';
     const isLessonContinue = text === '[LESSON_CONTINUE]';
-    const sectionReteachMatch = mode === 'learn' ? /^\\[SECTION_RETEACH:([0-9a-f-]{36})\\]$/i.exec(text) : null;
+    const sectionReteachMatch = mode === 'learn' ? /^\[SECTION_RETEACH:([0-9a-f-]{36})\]$/i.exec(text) : null;
     const isSectionReteach = !!sectionReteachMatch;
     const isLessonControl = isLessonContinue || isSectionReteach;
     const isTeachingBlock = mode === 'learn' && !!readyMatch;
