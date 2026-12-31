@@ -35,7 +35,7 @@ describe("SectionQuiz", () => {
     render(<SectionQuiz cardId="card-1" onTeachAgain={vi.fn()} onContinue={vi.fn()} />);
     const resume = await screen.findByRole("button", { name: "Resume quiz" });
     fireEvent.click(resume);
-    expect(await screen.findByLabelText("Explain a bit.")).toHaveValue("A bit is one binary digit.");
+    expect(await screen.findByLabelText(/Explain a bit\./)).toHaveValue("A bit is one binary digit.");
     expect(screen.queryByText("What is a bit?")).not.toBeInTheDocument();
   });
 
