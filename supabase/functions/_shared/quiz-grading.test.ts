@@ -89,41 +89,130 @@ Deno.test("MCQs are graded in code from stored answer keys", () => {
 
 Deno.test("written model output requires every expected ID once and known fields", () => {
   const written = questions.filter((question) => question.type === "written");
-  const good = parseWrittenGrades(JSON.stringify({
-    results: [
-      { question_id: "w1", verdict: "good", feedback: "Clear explanation.", review_required: false },
-      { question_id: "w2", verdict: "weak", feedback: "Mention the eight-bit relationship.", review_required: false },
-    ],
-  }), written);
+  const good = parseWrittenGrades(
+    JSON.stringify({
+      results: [
+        {
+          question_id: "w1",
+          verdict: "good",
+          feedback: "Clear explanation.",
+          review_required: false,
+        },
+        {
+          question_id: "w2",
+          verdict: "weak",
+          feedback: "Mention the eight-bit relationship.",
+          review_required: false,
+        },
+      ],
+    }),
+    written,
+  );
   assertEquals(good.length, 2);
-  assertThrows(() => parseWrittenGrades(JSON.stringify({
-    results: [
-      { question_id: "w1", verdict: "good", feedback: "Clear.", review_required: false },
-      { question_id: "w1", verdict: "weak", feedback: "Duplicate.", review_required: false },
-    ],
-  }), written));
-  assertThrows(() => parseWrittenGrades(JSON.stringify({
-    results: [
-      { question_id: "w1", verdict: "maybe", feedback: "Unknown verdict.", review_required: false },
-      { question_id: "w2", verdict: "good", feedback: "Clear.", review_required: false },
-    ],
-  }), written));
-  assertThrows(() => parseWrittenGrades(JSON.stringify([
-    { question_id: "w1", verdict: "good", feedback: "Array output.", review_required: false },
-    { question_id: "w2", verdict: "good", feedback: "Array output.", review_required: false },
-  ]), written));
-  assertThrows(() => parseWrittenGrades(JSON.stringify({
-    results: [
-      { question_id: "w1", verdict: "good", feedback: "Extra field.", review_required: false, score: 10 },
-      { question_id: "w2", verdict: "good", feedback: "Clear.", review_required: false },
-    ],
-  }), written));
-  assertThrows(() => parseWrittenGrades(JSON.stringify({
-    results: [
-      { question_id: "w1", verdict: "good", feedback: "Ambiguous rubric.", review_required: true },
-      { question_id: "w2", verdict: "good", feedback: "Clear.", review_required: false },
-    ],
-  }), written));
+  assertThrows(() =>
+    parseWrittenGrades(
+      JSON.stringify({
+        results: [
+          {
+            question_id: "w1",
+            verdict: "good",
+            feedback: "Clear.",
+            review_required: false,
+          },
+          {
+            question_id: "w1",
+            verdict: "weak",
+            feedback: "Duplicate.",
+            review_required: false,
+          },
+        ],
+      }),
+      written,
+    )
+  );
+  assertThrows(() =>
+    parseWrittenGrades(
+      JSON.stringify({
+        results: [
+          {
+            question_id: "w1",
+            verdict: "maybe",
+            feedback: "Unknown verdict.",
+            review_required: false,
+          },
+          {
+            question_id: "w2",
+            verdict: "good",
+            feedback: "Clear.",
+            review_required: false,
+          },
+        ],
+      }),
+      written,
+    )
+  );
+  assertThrows(() =>
+    parseWrittenGrades(
+      JSON.stringify([
+        {
+          question_id: "w1",
+          verdict: "good",
+          feedback: "Array output.",
+          review_required: false,
+        },
+        {
+          question_id: "w2",
+          verdict: "good",
+          feedback: "Array output.",
+          review_required: false,
+        },
+      ]),
+      written,
+    )
+  );
+  assertThrows(() =>
+    parseWrittenGrades(
+      JSON.stringify({
+        results: [
+          {
+            question_id: "w1",
+            verdict: "good",
+            feedback: "Extra field.",
+            review_required: false,
+            score: 10,
+          },
+          {
+            question_id: "w2",
+            verdict: "good",
+            feedback: "Clear.",
+            review_required: false,
+          },
+        ],
+      }),
+      written,
+    )
+  );
+  assertThrows(() =>
+    parseWrittenGrades(
+      JSON.stringify({
+        results: [
+          {
+            question_id: "w1",
+            verdict: "good",
+            feedback: "Ambiguous rubric.",
+            review_required: true,
+          },
+          {
+            question_id: "w2",
+            verdict: "good",
+            feedback: "Clear.",
+            review_required: false,
+          },
+        ],
+      }),
+      written,
+    )
+  );
 });
 
 Deno.test("section understanding maps MCQ and written evidence to the four outcomes", () => {
