@@ -373,7 +373,7 @@ Deno.serve(async (req) => {
           status: "grading_pending",
           mcq_score: mcqResults.filter((result) => result.correct).length,
           mcq_total: mcqResults.length,
-        }, 503);
+        }, 200);
       }
     }
 
