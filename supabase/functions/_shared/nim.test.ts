@@ -130,7 +130,7 @@ Deno.test("NIM tries the second model after a pre-output failure of the first", 
   }) as typeof fetch;
   try {
     const result = await streamNim(["test-key"], "core", [{ role: "user", parts: [{ text: "question" }] }], () => {});
-    if (result.model !== "nvidia/nemotron-3.5-lightning-30b-a3b" || models.join(",") !== "nvidia/nemotron-3.5-super-vl-120b-a12b,nvidia/nemotron-3.5-lightning-30b-a3b") {
+    if (result.model !== "nvidia/nemotron-3.5-super-vl-120b-a12b" || models.join(",") !== "nvidia/nemotron-3.5-lightning-30b-a3b,nvidia/nemotron-3.5-super-vl-120b-a12b") {
       throw new Error("NIM model fallback order is incorrect");
     }
   } finally {
@@ -330,7 +330,7 @@ for (const status of [404, 410]) {
       if (bodies.length !== 2 || bodies[0].model === bodies[1].model) {
         throw new Error("retired model was not skipped");
       }
-      if ("reasoning_effort" in bodies[1]) throw new Error("Lightning got an unsupported field");
+      if ("reasoning_effort" in bodies[0]) throw new Error("Lightning got an unsupported field");
     } finally {
       globalThis.fetch = originalFetch;
       resetNimCooldownForTest();

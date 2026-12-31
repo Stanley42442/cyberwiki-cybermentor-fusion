@@ -19,7 +19,8 @@ const ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions";
 // rejected model falls through to the next one.
 const SUPER = "nvidia/nemotron-3.5-super-vl-120b-a12b";
 const LIGHTNING = "nvidia/nemotron-3.5-lightning-30b-a3b";
-const MODELS = [SUPER, LIGHTNING];
+// Lightning first: the student has already waited for Gemini by the time NIM is tried.
+const MODELS = [LIGHTNING, SUPER];
 const reasoningParams = (model: string) =>
   model === LIGHTNING ? { chat_template_kwargs: { enable_thinking: false } } : { reasoning_effort: "low" };
 const FIRST_TOKEN_MS = 8_000;
