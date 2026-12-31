@@ -171,8 +171,9 @@ function buildWrittenGradingPrompt(
   >,
 ): string {
   return [
-    'Return ONLY JSON: {"results":[{"question_id":"...","verdict":"good|weak","feedback":"...","review_required":false}]}',
+    'Return ONLY JSON: {"results":[{"verdict":"good|weak","question_id":"...","feedback":"...","review_required":false}]}',
     "Include every supplied question ID exactly once. Set review_required=true if the stored rubric is incomplete or ambiguous; use verdict weak and explain why human review is needed.",
+    "Feedback must be specific, kind, concise, and at most 700 characters. Distinguish a partially correct answer from an incorrect one using only the stored marking points.",
     JSON.stringify(written),
   ].join("\n\n");
 }
