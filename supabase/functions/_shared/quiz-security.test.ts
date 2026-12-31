@@ -29,7 +29,7 @@ Deno.test("quiz grading sends one batched written-answer request and stores retr
   assertStringIncludes(source, "status: \"graded\"");
   assertStringIncludes(source, "x-goog-api-key");
   assertStringIncludes(source, "if (attempt.status === \"graded\")");
-  assertEquals((source.match(/await fetch\\(/g) ?? []).length, 1);
+  assertEquals((source.match(/await fetch\(/g) ?? []).length, 1);
 });
 
 Deno.test("quiz concept memory is opt-in and never writes student_memory", async () => {
