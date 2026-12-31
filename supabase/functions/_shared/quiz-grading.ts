@@ -26,6 +26,7 @@ export type WrittenResult = {
   section_id: string;
   verdict: WrittenVerdict;
   feedback: string;
+  review_required: boolean;
 };
 
 export type SectionResult = {
@@ -152,9 +153,9 @@ export function parseWrittenGrades(
     }
     if (
       typeof item.feedback !== "string" || !item.feedback.trim() ||
-      item.feedback.length > 700
+      item.feedback.length > 700 || typeof item.review_required !== "boolean"
     ) {
-      throw new Error("The grading model returned invalid feedback");
+      throw new Error("The grading model returned invalid feedback or review status");
     }
     seen.add(id);
     const question = questions.find((candidate) => candidate.id === id)!;
@@ -163,6 +164,7 @@ export function parseWrittenGrades(
       section_id: question.section_id,
       verdict: item.verdict,
       feedback: item.feedback.trim(),
+      review_required: item.review_required,
     });
   }
   if (seen.size !== expected.size) {
@@ -183,7 +185,7 @@ export function buildSectionResults(
     );
     const mcqRight = mcq.length === 0 || mcq.every((result) => result.correct);
     const writtenGood = written.length > 0 &&
-      written.every((result) => result.verdict === "good");
+      written.every((result) => result.verdict === "good" && !result.review_required);
     const understanding: SectionResult["understanding"] = mcqRight
       ? (writtenGood || written.length === 0
         ? "understood"
