@@ -159,7 +159,7 @@ export function weakConceptResults(
 ): Array<{ question: string; correct: boolean }> {
   const results = [
     ...mcqResults.map((result) => ({
-      question: questions.find((question) => question.id === result.question_id)?.prompt ?? "",
+      question: (() => { const question = questions.find((candidate) => candidate.id === result.question_id); return question ? `${question.prompt} ${question.options[result.correct_option] ?? ""}`.trim() : ""; })(),
       correct: result.correct,
     })),
     ...writtenResults.map((result) => ({
@@ -172,4 +172,10 @@ export function weakConceptResults(
 
 export function nextConceptMastery(previous: number | undefined, correct: boolean): number {
   return Math.round((previous ?? 50) * 0.6 + (correct ? 100 : 0) * 0.4);
+}
+
+export function canStartQuizGrade(status: string, results: unknown): boolean {
+  if (status === "mcq_locked") return true;
+  return status === "grading_pending" && !!results && typeof results === "object" &&
+    (results as Record<string, unknown>).grading_error === true;
 }
