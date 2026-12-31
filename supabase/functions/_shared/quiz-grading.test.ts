@@ -95,3 +95,32 @@ Deno.test("a failed grading attempt can retry, but an in-flight or graded attemp
   assert(!canStartQuizGrade("grading_pending", { grading_error: false }));
   assert(!canStartQuizGrade("graded", { sections: [] }));
 });
+
+Deno.test("section outcomes distinguish understood, guessed, slip and reread", () => {
+  const sections = ["s1", "s2", "s3", "s4"].map((id, index) => ({ id, title: `Section ${index + 1}`, position: index + 1 }));
+  const mcq = sections.map((section, index) => ({
+    question_id: `m${index}`,
+    section_id: section.id,
+    selected_option: index < 2 ? 0 : 1,
+    correct_option: 0,
+    correct: index < 2,
+    explanation: "Stored explanation.",
+  }));
+  const written = sections.map((section, index) => ({
+    question_id: `w${index}`,
+    section_id: section.id,
+    verdict: index === 0 || index === 2 ? "good" as const : "weak" as const,
+    feedback: "Feedback.",
+  }));
+  expectSectionMeanings(sections, mcq, written);
+});
+
+function expectSectionMeanings(
+  sections: Array<{ id: string; title: string; position: number }>,
+  mcq: Array<{ question_id: string; section_id: string; selected_option: number; correct_option: number; correct: boolean; explanation: string }>,
+  written: Array<{ question_id: string; section_id: string; verdict: "good" | "weak"; feedback: string }>,
+) {
+  assertEquals(buildSectionResults(sections, mcq, written).map((row) => row.understanding), [
+    "understood", "probably_guessed", "slip", "reread",
+  ]);
+}
