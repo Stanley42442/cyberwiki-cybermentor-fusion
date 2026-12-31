@@ -84,7 +84,7 @@ Deno.test("NIM JSON mode continues truncated JSON and validates before emitting"
     await Promise.resolve();
     const body = JSON.parse(String(init?.body));
     calls++;
-    if (body.reasoning_effort !== "low" || body.max_tokens !== 4096) {
+    if (body.chat_template_kwargs?.enable_thinking !== false || body.max_tokens !== 4096) {
       throw new Error("NIM request did not use documented reasoning and token settings");
     }
     if (!body.messages[0].content.includes("Return only valid JSON")) {
