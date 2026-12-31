@@ -6,6 +6,7 @@
 import { fetchMemoryContext, trackQuiz } from '@/lib/conceptMemory';
 import { earlierTopicMemory, forgetChat, memoryBlock, recentWindow, rememberOlder } from '@/lib/chatMemory';
 import ChatThreads from '@/components/ChatThreads';
+import SectionQuiz from '@/components/SectionQuiz';
 import { extractJson } from '@/lib/aiJson';
 import { callJsonV2 } from '@/lib/tutorV2';
 import { useState, useEffect, useRef, useCallback } from 'react';
@@ -1911,7 +1912,9 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     // AI V2 uses explicit client controls; legacy messages remain untouched when the flag is off.
     const readyMatch = mode === 'learn' && /^Ready for /i.test(text) ? text.replace(/^Ready for\s+/i, '').trim() : '';
     const isLessonContinue = text === '[LESSON_CONTINUE]';
-    const isLessonControl = isLessonContinue;
+    const sectionReteachMatch = mode === 'learn' ? /^\\[SECTION_RETEACH:([0-9a-f-]{36})\\]$/i.exec(text) : null;
+    const isSectionReteach = !!sectionReteachMatch;
+    const isLessonControl = isLessonContinue || isSectionReteach;
     const isTeachingBlock = mode === 'learn' && !!readyMatch;
     const teachingBlockName = isTeachingBlock ? readyMatch : '';
     if (!isRetry) {
@@ -2079,7 +2082,23 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             blockName: savedContext.blockName ?? flowForCall.blockName,
           };
         }
-        if (readyMatch) {
+        if (sectionReteachMatch && flowForCall?.sectioned) {
+          const sectionIndex = flowForCall.sectioned.sectionIds.indexOf(sectionReteachMatch[1]);
+          if (sectionIndex < 0) throw new Error('That approved quiz section is no longer available. Reload the lesson.');
+          flowForCall = {
+            ...flowForCall,
+            phase: 'teach',
+            part: sectionIndex + 1,
+            parts: flowForCall.sectioned.sectionIds.length,
+            retryCount: 0,
+            currentQuestion: null,
+            pendingAction: null,
+            sectioned: { ...flowForCall.sectioned, currentSection: sectionIndex, stage: 'teaching' },
+          };
+          setLessonFlow(flowForCall);
+          await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
+          lessonIntent = 'teach';
+        } else if (readyMatch) {
           // Persist the block-start intent before even planning the lesson. If planning or
           // generation fails, the student can resume the exact action on another device.
           const priorPlanningAction = flowForCall?.pendingAction ?? (isRetry ? lessonFlow?.pendingAction : null);
@@ -2499,7 +2518,11 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
             ...flowForCall.sectioned,
             previousReplyExcerpt: teachingReply.trim().slice(-400),
           };
-          if (sectionedState.currentSection === sectionedState.sectionIds.length - 1) {
+          if (isSectionReteach) {
+            // A remedial pass teaches only the selected weak section, then
+            // returns to the saved overview without advancing to its sibling.
+            flowForCall = { ...flowForCall, phase: 'done', sectioned: { ...sectionedState, stage: 'overview' } };
+          } else if (sectionedState.currentSection === sectionedState.sectionIds.length - 1) {
             const overview = renderStoredOverview(sectionedState.overview);
             if (overview) teachingReply = teachingReply.trim() + '\n\n' + overview;
             flowForCall = { ...flowForCall, phase: 'done', sectioned: { ...sectionedState, stage: 'overview' } };
@@ -3381,20 +3404,52 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                       </button>
                     </div>
                   )}
-                  {awaitingConfirmation && nextBlockName && mode === 'learn' && !loading && lessonFlow?.pendingAction?.kind !== 'next_block' && (
-                    <button
-                      onClick={async () => {
-                        if (lessonFlow) pendingTransitionRef.current = { threadId: threadRef.current, flow: lessonFlow };
-                        setAwaitingConfirmation(false);
-                        setNextBlockName(null);
-                        const text = `Ready for ${nextBlockName}`;
-                        setInput(text);
-                        await send(text);
-                      }}
-                      className="w-full mb-2 px-4 py-2.5 rounded-xl border border-primary/40 bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/20 transition-colors flex items-center justify-center gap-2"
-                    >
-                      Ready for {nextBlockName} →
-                    </button>
+                  {AI_V2 && mode === 'learn' && lessonFlow?.phase === 'done' && lessonFlow.sectioned?.stage === 'overview' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2">
+                      {awaitingConfirmation && nextBlockName && !loading && lessonFlow?.pendingAction?.kind !== 'next_block' ? (
+                        <button
+                          onClick={async () => {
+                            if (lessonFlow) pendingTransitionRef.current = { threadId: threadRef.current, flow: lessonFlow };
+                            setAwaitingConfirmation(false);
+                            setNextBlockName(null);
+                            const text = `Ready for ${nextBlockName}`;
+                            setInput(text);
+                            await send(text);
+                          }}
+                          className="w-full px-4 py-2.5 rounded-xl border border-primary/40 bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/20 transition-colors flex items-center justify-center gap-2 min-h-[44px]"
+                        >
+                          Ready for {nextBlockName} →
+                        </button>
+                      ) : <span />}
+                      <SectionQuiz
+                        cardId={lessonFlow.sectioned.cardId}
+                        onTeachAgain={(sectionId) => { void send(`[SECTION_RETEACH:${sectionId}]`); }}
+                        onContinue={() => {
+                          if (nextBlockName) {
+                            if (lessonFlow) pendingTransitionRef.current = { threadId: threadRef.current, flow: lessonFlow };
+                            setAwaitingConfirmation(false);
+                            setNextBlockName(null);
+                            void send(`Ready for ${nextBlockName}`);
+                          }
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    awaitingConfirmation && nextBlockName && mode === 'learn' && !loading && lessonFlow?.pendingAction?.kind !== 'next_block' && (
+                      <button
+                        onClick={async () => {
+                          if (lessonFlow) pendingTransitionRef.current = { threadId: threadRef.current, flow: lessonFlow };
+                          setAwaitingConfirmation(false);
+                          setNextBlockName(null);
+                          const text = `Ready for ${nextBlockName}`;
+                          setInput(text);
+                          await send(text);
+                        }}
+                        className="w-full mb-2 px-4 py-2.5 rounded-xl border border-primary/40 bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/20 transition-colors flex items-center justify-center gap-2"
+                      >
+                        Ready for {nextBlockName} →
+                      </button>
+                    )
                   )}
                   <div className="flex gap-2 items-end">
                     <textarea
