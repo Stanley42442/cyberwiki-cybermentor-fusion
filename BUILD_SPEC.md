@@ -1327,10 +1327,30 @@ Save weak concepts to `student_concept_state` through the same opt-in rule as `t
 - `npx vitest run`, `VITE_AI_V2=true npx vite build`, `deno lint` and CI all pass.
 
 ### Needs deploy (Claude)
-`grade-quiz`, plus any migration.
+`grade-quiz` only. The existing quiz tables, RLS policies and call-log schema are sufficient; no new migration is required.
 
 ### Questions
-(ChatGPT writes here.)
+None. Existing schema and logging constraints support this implementation. The existing `TUTOR_LOG_FULL` setting continues to control full tutor-call logging.
 
-### Report back
-(ChatGPT writes here.)
+### Report back — Phase 5 quiz screen and grading (2026-12-31)
+
+**Implemented**
+- Added authenticated `grade-quiz` actions: `get`, `lock` and `grade`. The endpoint derives the user from the verified JWT, reads only approved cards/sections/questions, scopes attempts to their owner, and uses the service role for all writes.
+- Added the optional responsive quiz panel beside the existing next-block action. It presents MCQs across all approved sections first, locks MCQ answers, then presents written questions. The quiz remains optional and does not gate lesson progression.
+- Written drafts autosave and are flushed when the panel closes. Reopening the lesson restores the latest attempt and saved answers. Retakes start a fresh attempt when the new MCQ answers are locked.
+- MCQs are graded in code. All nonblank written answers are sent together in one Gemini request against stored marking points; blank answers are marked weak without a model call. The API key is sent in `x-goog-api-key`, not the URL.
+- Model output is strict JSON: expected question IDs exactly once, known verdicts, bounded feedback, no extra fields, and an explicit human-review flag for ambiguous/incomplete rubrics. Grading reuses the single shared policy in `supabase/functions/_shared/grade-rules.ts`, also imported by the existing tutor grade prompt.
+- Model failure preserves the locked answers/drafts, stores `grading_pending` and the MCQ score, refunds the reserved quota unit, and allows retry. A compare-and-set grading claim prevents concurrent duplicate calls; already-graded attempts return their stored result.
+- Results include MCQ correctness, stored correct options/explanations, written feedback and one understanding meaning per section. Weak sections can be retaught individually; the remedial flow returns to the saved overview without advancing to a sibling section.
+- Concept mastery writes to `student_concept_state` only when `student_learning_prefs.monitoring` is enabled. No writes to `student_memory`. Grading calls use the existing `tutor_call_logs` sink and its `TUTOR_LOG_FULL` privacy gate.
+
+**Verification**
+- Edge Function security workflow [run 53038845305](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53038845305): passed formatting, lint, all Deno suites, quiz grading/security tests, and full Edge Function type-check.
+- Client lesson-flow workflow [run 53038845291](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53038845291): passed — 130 Vitest tests across 16 files, client progression/type-regression guards, and builds with `VITE_AI_V2` both enabled and disabled.
+- AI V2 safety workflow [run 53038845280](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53038845280): passed formatting, lint, regeneration/rate-limit safeguards and AI V2 Edge Function type-check.
+
+**Handoff / safety**
+- Pushed to `development`; `main` was not changed.
+- No migration was created or applied, and no Edge Function was deployed. `grade-quiz` is ready for Claude/owner deployment after review.
+- Did not edit `supabase/functions/tutor-v2/` or `supabase/functions/_shared/groq*`.
+- Stop here for Claude/owner review before deployment or live testing.
