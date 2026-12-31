@@ -39,3 +39,20 @@ Deno.test("quiz concept memory is opt-in and never writes student_memory", async
   assertStringIncludes(source, 'from("student_concept_state")');
   assert(!source.includes('from("student_memory")'));
 });
+
+Deno.test("approved question reads do not expose keys and active MCQ locks are immutable", async () => {
+  const source = await Deno.readTextFile("supabase/functions/grade-quiz/index.ts");
+  const getAction = source.indexOf('if (body.action === "get")');
+  const answerKeyRead = source.indexOf('from("quiz_answer_keys")');
+  assert(getAction >= 0 && answerKeyRead > getAction);
+  assertStringIncludes(source, 'if (latest && latest.status !== "graded")');
+  assertStringIncludes(source, 'written_answers: drafts');
+  assert(!source.includes("update({ mcq_answers:"));
+});
+
+Deno.test("approved quiz lookup scopes questions to approved parent sections", async () => {
+  const source = await Deno.readTextFile("supabase/functions/grade-quiz/index.ts");
+  assertStringIncludes(source, '.eq("level", "subtopic").eq("status", "approved")');
+  assertStringIncludes(source, '.eq("parent_id", card.id).eq("level", "point").eq("status", "approved")');
+  assertStringIncludes(source, '.eq("card_id", card.id).eq("status", "approved")');
+});
