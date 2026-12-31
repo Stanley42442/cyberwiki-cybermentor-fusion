@@ -58,4 +58,53 @@ describe("SectionQuiz", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Resume quiz" }));
     expect(await screen.findByRole("button", { name: "Retry grading" })).toBeInTheDocument();
   });
+
+  it("retries failed grading for the same attempt and renders stored section results", async () => {
+    invokeMock
+      .mockResolvedValueOnce({ data: {
+        questions, sections,
+        attempt: { ...lockedAttempt, status: "grading_pending", results: { grading_error: true, mcq_score: 1, mcq_total: 1 } },
+      }, error: null })
+      .mockResolvedValueOnce({ data: {
+        attempt: { ...lockedAttempt, status: "graded" },
+        results: {
+          mcq_score: 1,
+          mcq_total: 1,
+          sections: [{
+            section_id: "section-1",
+            title: "Bits",
+            mcq: { correct: 1, total: 1, questions: [{ question_id: "mcq-1", section_id: "section-1", selected_option: 0, correct_option: 0, correct: true, explanation: "A bit is a binary digit." }] },
+            written: [{ question_id: "written-1", section_id: "section-1", verdict: "good", feedback: "Clear definition." }],
+            understanding: "understood",
+          }],
+        },
+      }, error: null });
+    render(<SectionQuiz cardId="card-1" onTeachAgain={vi.fn()} onContinue={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Resume quiz" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Retry grading" }));
+    expect(await screen.findByText("Understood")).toBeInTheDocument();
+    expect(invokeMock.mock.calls[1][1]).toEqual({ body: { action: "grade", cardId: "card-1", attemptId: "attempt-1", writtenAnswers: lockedAttempt.written_answers } });
+  });
+
+  it("creates a fresh attempt when a graded quiz is retaken", async () => {
+    invokeMock
+      .mockResolvedValueOnce({ data: {
+        questions, sections,
+        attempt: {
+          ...lockedAttempt,
+          status: "graded",
+          results: { mcq_score: 1, mcq_total: 1, sections: [] },
+        },
+      }, error: null })
+      .mockResolvedValueOnce({ data: { attempt: { ...lockedAttempt, id: "attempt-2", written_answers: {} } }, error: null });
+    render(<SectionQuiz cardId="card-1" onTeachAgain={vi.fn()} onContinue={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "View quiz results" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Retake" }));
+    fireEvent.click(await screen.findByRole("button", { name: /A. A binary digit/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Lock answers/ }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(2));
+    expect(invokeMock.mock.calls[1][1]).toEqual({
+      body: { action: "lock", cardId: "card-1", mcqAnswers: { "mcq-1": 0 }, retake: true },
+    });
+  });
 });
