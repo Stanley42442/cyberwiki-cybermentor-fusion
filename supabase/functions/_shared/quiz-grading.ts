@@ -125,7 +125,10 @@ export function parseWrittenGrades(
   } catch {
     throw new Error("The grading model returned invalid JSON");
   }
-  if (parsed && typeof parsed === "object" && Object.keys(parsed).some((key) => key !== "results")) {
+  if (
+    parsed && typeof parsed === "object" &&
+    Object.keys(parsed).some((key) => key !== "results")
+  ) {
     throw new Error("The grading model returned unexpected top-level fields");
   }
   const rows = parsed && typeof parsed === "object" && !Array.isArray(parsed) &&
