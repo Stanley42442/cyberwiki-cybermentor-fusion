@@ -137,7 +137,11 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
   }, [attempt?.id, attempt?.status, cardId, writtenAnswers]);
 
   const closeQuiz = async () => {
-    if (stage === "written" && attempt?.id) await saveDrafts();
+    const shouldSave = stage === "written" && !!attempt?.id;
+    if (shouldSave) {
+      setStage("pending");
+      await saveDrafts();
+    }
     setOpen(false);
   };
 
