@@ -15,7 +15,7 @@ Deno.test("quiz tables deny students answer keys and all direct attempt writes",
 Deno.test("grade-quiz validates JWT and scopes every attempt read/write to token user", async () => {
   const source = await Deno.readTextFile("supabase/functions/grade-quiz/index.ts");
   assertStringIncludes(source, "sb.auth.getUser(token)");
-  assertStringIncludes(source, '.eq("user_id", user.id)');
+  assertStringIncludes(source, '.eq("user_id", userId)');
   assertStringIncludes(source, 'from("quiz_answer_keys")');
   assertStringIncludes(source, 'reserve_ai_call');
   assertStringIncludes(source, 'refund_ai_call');
