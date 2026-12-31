@@ -10,8 +10,8 @@ import {
   parseWrittenGrades,
   type QuizQuestion,
   type QuizSection,
-  type WrittenResult,
   validateMcqAnswers,
+  type WrittenResult,
   weakConceptResults,
 } from "../_shared/quiz-grading.ts";
 import {
