@@ -227,6 +227,7 @@ function expectSectionMeanings(
       section_id: string;
       verdict: "good" | "weak";
       feedback: string;
+      review_required: boolean;
     }
   >,
 ) {
