@@ -136,6 +136,11 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
     }
   }, [attempt?.id, attempt?.status, cardId, writtenAnswers]);
 
+  const closeQuiz = async () => {
+    if (stage === "written" && attempt?.id) await saveDrafts();
+    setOpen(false);
+  };
+
   useEffect(() => {
     if (!open || stage !== "written" || !attempt?.id || !draftsReady || attempt.status === "graded") return;
     const timer = window.setTimeout(() => { void saveDrafts(); }, 500);
@@ -281,7 +286,7 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
                   {stage === "mcq" ? "Part 1 · Multiple choice" : stage === "written" ? "Part 2 · Written answers" : "Your results"}
                 </p>
               </div>
-              <button type="button" onClick={() => setOpen(false)} aria-label="Close quiz" className="min-h-10 min-w-10 rounded-lg border border-border text-muted-foreground hover:text-foreground">✕</button>
+              <button type="button" onClick={() => { void closeQuiz(); }} aria-label="Close quiz" className="min-h-10 min-w-10 rounded-lg border border-border text-muted-foreground hover:text-foreground">✕</button>
             </header>
 
             <div className="overflow-y-auto p-3 sm:p-5 flex flex-col gap-4">
@@ -337,7 +342,6 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
                             <textarea
                               value={writtenAnswers[question.id] ?? ""}
                               onChange={(event) => setWrittenAnswers((current) => ({ ...current, [question.id]: event.target.value.slice(0, 5000) }))}
-                              onBlur={() => void saveDrafts()}
                               rows={4}
                               maxLength={5000}
                               placeholder="Write your answer here…"
