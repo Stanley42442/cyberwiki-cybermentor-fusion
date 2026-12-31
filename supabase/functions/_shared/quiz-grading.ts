@@ -161,7 +161,6 @@ export function parseWrittenGrades(
     if (item.review_required === true && item.verdict !== "weak") {
       throw new Error("Items needing human review must use the weak verdict");
     }
-    }
     seen.add(id);
     const question = questions.find((candidate) => candidate.id === id)!;
     result.push({
