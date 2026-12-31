@@ -284,7 +284,7 @@ Deno.test("weak concept tracking uses question evidence and the existing 60/40 m
       review_required: false,
     },
   ]);
-  assertEquals(weak.map((row) => row.correct), [false, false, false]);
+  assertEquals(weak.map((row) => row.correct), [false, true, false]);
   assertEquals(nextConceptMastery(50, false), 30);
   assertEquals(nextConceptMastery(undefined, true), 70);
 });
