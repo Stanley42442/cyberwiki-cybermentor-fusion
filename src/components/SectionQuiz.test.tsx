@@ -28,6 +28,7 @@ const gradedResults = {
     title: "Bits",
     mcq: { correct: 1, total: 1, questions: [{ question_id: "mcq-1", section_id: "section-1", selected_option: 0, correct_option: 0, correct: true, explanation: "A bit is a binary digit." }] },
     written: [{ question_id: "written-1", section_id: "section-1", verdict: "good" as const, feedback: "Clear definition." }],
+    review_required: false,
     understanding: "understood" as const,
   }],
 };
