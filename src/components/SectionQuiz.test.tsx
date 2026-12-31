@@ -110,4 +110,21 @@ describe("SectionQuiz", () => {
       body: { action: "lock", cardId: "card-1", mcqAnswers: { "mcq-1": 0 }, retake: true },
     });
   });
+
+  it("keeps locked answers and enables retry when written grading fails", async () => {
+    invokeMock
+      .mockResolvedValueOnce({ data: { questions, sections, attempt: lockedAttempt }, error: null })
+      .mockResolvedValueOnce({ data: { attempt: lockedAttempt }, error: null })
+      .mockResolvedValueOnce({ data: { status: "grading_pending", error: "Temporary model failure", mcq_score: 1, mcq_total: 1 }, error: null })
+      .mockResolvedValueOnce({ data: { attempt: { ...lockedAttempt, status: "graded", results: gradedResults }, results: gradedResults }, error: null });
+    render(<SectionQuiz cardId="card-1" onTeachAgain={vi.fn()} onContinue={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Resume quiz" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    const retry = await screen.findByRole("button", { name: "Retry grading" });
+    expect(retry).toBeEnabled();
+    expect(invokeMock.mock.calls[2][1]).toEqual({ body: { action: "grade", cardId: "card-1", attemptId: "attempt-1", writtenAnswers: lockedAttempt.written_answers } });
+    fireEvent.click(retry);
+    expect(await screen.findByText("Understood")).toBeInTheDocument();
+  });
+
 });
