@@ -214,19 +214,28 @@ Deno.test("written model output requires every expected ID once and known fields
     )
   );
 });
-  assertThrows(() =>
-    parseWrittenGrades(
-      JSON.stringify({
-        results: [
-          { question_id: "w1", verdict: "good", feedback: "Clear.", review_required: false },
-          { question_id: "w2", verdict: "good", feedback: "Clear.", review_required: false },
-        ],
-        unexpected: true,
-      }),
-      questions.filter((question) => question.type === "written"),
-    )
-  );
-
+assertThrows(() =>
+  parseWrittenGrades(
+    JSON.stringify({
+      results: [
+        {
+          question_id: "w1",
+          verdict: "good",
+          feedback: "Clear.",
+          review_required: false,
+        },
+        {
+          question_id: "w2",
+          verdict: "good",
+          feedback: "Clear.",
+          review_required: false,
+        },
+      ],
+      unexpected: true,
+    }),
+    questions.filter((question) => question.type === "written"),
+  )
+);
 
 Deno.test("section understanding maps MCQ and written evidence to the four outcomes", () => {
   const sections = [{ id: "s1", title: "Bits", position: 1 }, {
