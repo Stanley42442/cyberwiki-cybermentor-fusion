@@ -9,6 +9,7 @@ import {
   normalizeWrittenAnswers,
   parseWrittenGrades,
   type QuizQuestion,
+  type WrittenResult,
   type QuizSection,
   validateMcqAnswers,
   weakConceptResults,
@@ -129,7 +130,7 @@ async function approvedQuiz(sb: SB, cardId: string) {
       )
       : [],
     position: Number(row.position),
-  })).sort((a, b) =>
+  })).sort((a: QuizQuestion, b: QuizQuestion) =>
     (typeOrder[a.type] - typeOrder[b.type]) ||
     ((sectionOrder.get(a.section_id) ?? 99) -
       (sectionOrder.get(b.section_id) ?? 99)) ||
@@ -509,7 +510,7 @@ Deno.serve(async (req) => {
       }, 409);
     }
 
-    let writtenResults = writtenQuestions.filter((question) =>
+    let writtenResults: WrittenResult[] = writtenQuestions.filter((question) =>
       !writtenAnswers[question.id]?.trim()
     ).map((question) => ({
       question_id: question.id,
