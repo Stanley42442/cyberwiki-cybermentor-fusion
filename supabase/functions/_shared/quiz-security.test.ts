@@ -103,11 +103,24 @@ Deno.test("approved quiz lookup scopes questions to approved parent sections", a
 });
 
 Deno.test("tutor and quiz grading share one marking policy", async () => {
-  const rules = await Deno.readTextFile("supabase/functions/_shared/grade-rules.ts");
-  const tutorGrade = await Deno.readTextFile("src/lib/ai/prompts/steps/grade.ts");
-  const quizGrade = await Deno.readTextFile("supabase/functions/grade-quiz/index.ts");
-  assertStringIncludes(rules, "GRADE STEP — ASSESS ONLY THE SUBMITTED WRITTEN ANSWERS.");
+  const rules = await Deno.readTextFile(
+    "supabase/functions/_shared/grade-rules.ts",
+  );
+  const tutorGrade = await Deno.readTextFile(
+    "src/lib/ai/prompts/steps/grade.ts",
+  );
+  const quizGrade = await Deno.readTextFile(
+    "supabase/functions/grade-quiz/index.ts",
+  );
+  assertStringIncludes(
+    rules,
+    "GRADE STEP — ASSESS ONLY THE SUBMITTED WRITTEN ANSWERS.",
+  );
   assertStringIncludes(tutorGrade, "buildGradeRules");
   assertStringIncludes(quizGrade, "buildGradeRules()");
-  assert(!tutorGrade.includes("GRADE STEP — ASSESS ONLY THE SUBMITTED WRITTEN ANSWERS."));
+  assert(
+    !tutorGrade.includes(
+      "GRADE STEP — ASSESS ONLY THE SUBMITTED WRITTEN ANSWERS.",
+    ),
+  );
 });
