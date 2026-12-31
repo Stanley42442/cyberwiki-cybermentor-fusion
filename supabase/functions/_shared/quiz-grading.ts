@@ -155,11 +155,12 @@ export function parseWrittenGrades(
     if (
       typeof item.feedback !== "string" || !item.feedback.trim() ||
       item.feedback.length > 700 || typeof item.review_required !== "boolean"
+    ) {
+      throw new Error("The grading model returned invalid feedback or review status");
+    }
     if (item.review_required === true && item.verdict !== "weak") {
       throw new Error("Items needing human review must use the weak verdict");
     }
-    ) {
-      throw new Error("The grading model returned invalid feedback or review status");
     }
     seen.add(id);
     const question = questions.find((candidate) => candidate.id === id)!;
