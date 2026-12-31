@@ -179,7 +179,7 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
       const graded = await invokeQuiz({ action: "grade", cardId, attemptId: attempt.id, writtenAnswers });
       if (graded.attempt) setAttempt(graded.attempt);
       if (graded.results) setStage("results");
-      else if (graded.status === "grading_pending") setStage("pending");
+      else if (graded.status === "grading_pending") { setStage("pending"); setError(graded.error ?? "Grading is pending. Your answers are saved; retry."); }
       else throw new Error("The grading result was not saved.");
     } catch (cause) {
       const response = (cause as Error & { response?: QuizResponse }).response;
@@ -358,7 +358,7 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
                 <div className="rounded-xl border border-border p-4 flex flex-col gap-3">
                   <h3 className="font-semibold text-foreground">Written grading is pending</h3>
                   <p className="text-sm text-muted-foreground">Your locked choices and written drafts are safe. The written grader did not return a usable result, so no written feedback has been guessed.</p>
-                  {results && <p className="text-sm text-foreground">MCQ score: {results.mcq_score}/{results.mcq_total}</p>}
+                  {attempt?.results && typeof (attempt.results as Record<string, unknown>).mcq_score === "number" && <p className="text-sm text-foreground">MCQ score: {(attempt.results as Record<string, number>).mcq_score}/{(attempt.results as Record<string, number>).mcq_total}</p>}
                   {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
                   <button type="button" onClick={() => void retryGrade()} disabled={submitting} className="w-full min-h-12 rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-40">
                     {submitting ? "Retrying…" : "Retry grading"}
