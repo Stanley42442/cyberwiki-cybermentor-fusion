@@ -125,10 +125,8 @@ export function parseWrittenGrades(
   } catch {
     throw new Error("The grading model returned invalid JSON");
   }
-  const rows = Array.isArray(parsed)
-    ? parsed
-    : parsed && typeof parsed === "object" &&
-        Array.isArray((parsed as { results?: unknown }).results)
+  const rows = parsed && typeof parsed === "object" && !Array.isArray(parsed) &&
+      Array.isArray((parsed as { results?: unknown }).results)
     ? (parsed as { results: unknown[] }).results
     : null;
   if (!rows || rows.length !== questions.length) {
@@ -142,6 +140,9 @@ export function parseWrittenGrades(
       throw new Error("The grading model returned an invalid result");
     }
     const item = row as Record<string, unknown>;
+    if (Object.keys(item).some((key) => !["question_id", "verdict", "feedback", "review_required"].includes(key))) {
+      throw new Error("The grading model returned unexpected fields");
+    }
     const id = item.question_id;
     if (typeof id !== "string" || !expected.has(id) || seen.has(id)) {
       throw new Error(
@@ -154,6 +155,9 @@ export function parseWrittenGrades(
     if (
       typeof item.feedback !== "string" || !item.feedback.trim() ||
       item.feedback.length > 700 || typeof item.review_required !== "boolean"
+    if (item.review_required === true && item.verdict !== "weak") {
+      throw new Error("Items needing human review must use the weak verdict");
+    }
     ) {
       throw new Error("The grading model returned invalid feedback or review status");
     }
