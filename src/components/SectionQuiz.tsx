@@ -106,7 +106,7 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
         setMcqAnswers(saved.mcq_answers ?? {});
         setWrittenAnswers(saved.written_answers ?? {});
         if (saved.status === "graded") setStage("results");
-        else if (saved.status === "grading_pending" && (saved.results as Record<string, unknown> | null)?.grading_error === true) setStage("pending");
+        else if (saved.status === "grading_pending") setStage("pending");
         else setStage("written");
       } else {
         setMcqAnswers({});
@@ -127,14 +127,14 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
     setSaving(true);
     try {
       const response = await invokeQuiz({ action: "lock", cardId, attemptId: attempt.id, drafts });
-      if (response.attempt) setAttempt(response.attempt);
+      // The autosave endpoint persists drafts; keeping the attempt object stable avoids an autosave loop.
       setError(null);
     } catch (cause) {
       setError((cause as Error).message || "Your written draft could not be saved.");
     } finally {
       setSaving(false);
     }
-  }, [attempt, cardId, writtenAnswers]);
+  }, [attempt?.id, attempt?.status, cardId, writtenAnswers]);
 
   useEffect(() => {
     if (!open || stage !== "written" || !attempt?.id || !draftsReady || attempt.status === "graded") return;
@@ -228,7 +228,7 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
     setError(null);
     if (attempt) {
       if (attempt.status === "graded") setStage("results");
-      else if (attempt.status === "grading_pending" && (attempt.results as Record<string, unknown> | null)?.grading_error === true) setStage("pending");
+      else if (attempt.status === "grading_pending") setStage("pending");
       else setStage("written");
       return;
     }
@@ -348,7 +348,7 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
                     <span>{writtenQuestions.length} written question{writtenQuestions.length === 1 ? "" : "s"}</span>
                   </div>
                   {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-                  <button type="button" onClick={() => void submitWritten()} disabled={submitting} className="w-full min-h-12 rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-40">
+                  disabled={submitting || (attempt?.results as Record<string, unknown> | null)?.grading_error !== true} className="w-full min-h-12 rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-40">
                     {submitting ? "Submitting…" : "Submit"}
                   </button>
                 </>
@@ -361,7 +361,7 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
                   {attempt?.results && typeof (attempt.results as Record<string, unknown>).mcq_score === "number" && <p className="text-sm text-foreground">MCQ score: {(attempt.results as Record<string, number>).mcq_score}/{(attempt.results as Record<string, number>).mcq_total}</p>}
                   {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
                   <button type="button" onClick={() => void retryGrade()} disabled={submitting} className="w-full min-h-12 rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-40">
-                    {submitting ? "Retrying…" : "Retry grading"}
+                    {submitting ? "Retrying…" : (attempt?.results as Record<string, unknown> | null)?.grading_error === true ? "Retry grading" : "Grading in progress…"}
                   </button>
                 </div>
               )}
