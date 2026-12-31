@@ -17,7 +17,7 @@ type QuizAttempt = {
   written_answers: Record<string, string>;
   results: QuizResults | Record<string, unknown>;
 };
-type WrittenResult = { question_id: string; section_id: string; verdict: "good" | "weak"; feedback: string };
+type WrittenResult = { question_id: string; section_id: string; verdict: "good" | "weak"; feedback: string; review_required: boolean };
 type McqResult = {
   question_id: string;
   section_id: string;
@@ -401,7 +401,7 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
                         return (
                           <div key={result.question_id} className="text-sm border-t border-border pt-3">
                             <p className="font-medium">{question?.prompt}</p>
-                            <p className={result.verdict === "good" ? "text-emerald-600 mt-1" : "text-amber-600 mt-1"}>{result.verdict === "good" ? "Good understanding" : "Needs improvement"}</p>
+                            <p className={result.review_required ? "text-amber-600 mt-1" : result.verdict === "good" ? "text-emerald-600 mt-1" : "text-amber-600 mt-1"}>{result.review_required ? "Needs human review" : result.verdict === "good" ? "Good understanding" : "Needs improvement"}</p>
                             <p className="text-muted-foreground mt-1">{result.feedback}</p>
                           </div>
                         );
