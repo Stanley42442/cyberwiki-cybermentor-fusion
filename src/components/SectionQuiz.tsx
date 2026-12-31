@@ -175,12 +175,12 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
     if (!attempt?.id || submitting) return;
     setSubmitting(true);
     setError(null);
+    setStage("pending");
     try {
       // Save the latest text before grading. The server also stores it before
       // making the model request, so a failed grading call is safely retryable.
       const saved = await invokeQuiz({ action: "lock", cardId, attemptId: attempt.id, drafts: writtenAnswers });
       if (saved.attempt) setAttempt(saved.attempt);
-      setStage("pending");
       const graded = await invokeQuiz({ action: "grade", cardId, attemptId: attempt.id, writtenAnswers });
       if (graded.attempt) setAttempt(graded.attempt);
       if (graded.results) setStage("results");
