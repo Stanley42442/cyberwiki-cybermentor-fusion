@@ -86,6 +86,7 @@ async function approvedQuiz(sb: SB, cardId: string) {
     .in("section_id", sections.map((section) => section.id))
     .order("position", { ascending: true });
   if (questionError) throw questionError;
+  if ((questionRows ?? []).length > 60) return null;
   const sectionOrder = new Map(sections.map((section, index) => [section.id, index]));
   const typeOrder = { mcq: 0, written: 1 } as const;
   const questions: QuizQuestion[] = (questionRows ?? []).map((row: Record<string, unknown>) => ({
@@ -100,6 +101,9 @@ async function approvedQuiz(sb: SB, cardId: string) {
     ((sectionOrder.get(a.section_id) ?? 99) - (sectionOrder.get(b.section_id) ?? 99)) ||
     (a.position - b.position)
   );
+  if (questions.some((question) => question.prompt.length > 1200 ||
+    (question.type === "mcq" && (question.options.length < 2 || question.options.length > 4 || question.options.some((option) => option.length > 500))) ||
+    (question.type === "written" && question.options.length !== 0))) return null;
   return { card, sections, questions };
 }
 
@@ -265,6 +269,9 @@ Deno.serve(async (req) => {
     ]));
     if (mcqQuestions.some((question) => !answerKeys[question.id])) return json({ error: "An approved question is missing its answer key" }, 409);
     if (writtenQuestions.some((question) => !answerKeys[question.id])) return json({ error: "An approved written question is missing marking points" }, 409);
+    if (writtenQuestions.some((question) => !answerKeys[question.id].marking_points.length || answerKeys[question.id].marking_points.length > 20 || answerKeys[question.id].marking_points.some((point: string) => point.length > 500))) {
+      return json({ error: "An approved written question has invalid marking points" }, 409);
+    }
 
     const mcqResults = markMcqAnswers(questions, answerKeys, attempt.mcq_answers);
     const quotaProfile = await sb.from("profiles").select("tier,subscription_expires_at").eq("id", userId).maybeSingle();
