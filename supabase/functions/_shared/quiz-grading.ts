@@ -90,6 +90,7 @@ export function parseWrittenGrades(
   raw: string,
   questions: QuizQuestion[],
 ): WrittenResult[] {
+  if (raw.length > 20_000) throw new Error("The grading model response was too large");
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
