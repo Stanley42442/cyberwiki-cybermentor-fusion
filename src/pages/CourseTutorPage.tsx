@@ -35,7 +35,7 @@ import { buildCourseTutorPriority, buildTutorV2RequestPayload } from '@/lib/tuto
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
 import { buildCheckRegenerationInstruction, buildFinishedBlockInstruction, buildLessonInstruction, buildSupplementaryTeachingCardPrompt, selectLessonPrompt } from '@/lib/ai/prompts';
 import { buildStructuredStagePrompt } from '@/lib/ai/prompts/structured';
-import { buildSectionedLessonState, formatApprovedSectionsMaterial, renderStoredOverview, shouldAppendUnderstandingPrompt, stripClosingQuestion, stripSectionedLogicCheck, stripTrailingButtonPrompt, validateSectionedTeachingReply } from '@/lib/sectionedLesson';
+import { buildSectionedLessonState, buildSectionReteachState, finishSectionReteach, formatApprovedSectionsMaterial, renderStoredOverview, shouldAppendUnderstandingPrompt, stripClosingQuestion, stripSectionedLogicCheck, stripTrailingButtonPrompt, validateSectionedTeachingReply } from '@/lib/sectionedLesson';
 import { isActualTutorSafetyBlock } from '@/lib/ai/tutorSafety';
 import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, resolveTopicBlocks, buildAdaptiveLessonPlannerContext, type LessonFlowState } from '@/lib/lessonFlow';
 
@@ -2083,18 +2083,9 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           };
         }
         if (sectionReteachMatch && flowForCall?.sectioned) {
-          const sectionIndex = flowForCall.sectioned.sectionIds.indexOf(sectionReteachMatch[1]);
-          if (sectionIndex < 0) throw new Error('That approved quiz section is no longer available. Reload the lesson.');
-          flowForCall = {
-            ...flowForCall,
-            phase: 'teach',
-            part: sectionIndex + 1,
-            parts: flowForCall.sectioned.sectionIds.length,
-            retryCount: 0,
-            currentQuestion: null,
-            pendingAction: null,
-            sectioned: { ...flowForCall.sectioned, currentSection: sectionIndex, stage: 'teaching' },
-          };
+          const reteachState = buildSectionReteachState(flowForCall, sectionReteachMatch[1]);
+          if (!reteachState) throw new Error('That approved quiz section is no longer available. Reload the lesson.');
+          flowForCall = reteachState;
           setLessonFlow(flowForCall);
           await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
           lessonIntent = 'teach';
@@ -2521,7 +2512,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           if (isSectionReteach) {
             // A remedial pass teaches only the selected weak section, then
             // returns to the saved overview without advancing to its sibling.
-            flowForCall = { ...flowForCall, phase: 'done', sectioned: { ...sectionedState, stage: 'overview' } };
+            flowForCall = finishSectionReteach({ ...flowForCall, sectioned: sectionedState });
           } else if (sectionedState.currentSection === sectionedState.sectionIds.length - 1) {
             const overview = renderStoredOverview(sectionedState.overview);
             if (overview) teachingReply = teachingReply.trim() + '\n\n' + overview;
