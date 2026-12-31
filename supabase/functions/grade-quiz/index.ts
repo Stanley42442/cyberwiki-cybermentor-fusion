@@ -236,7 +236,6 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
 
-  const startedAt = Date.now();
   const requestId = crypto.randomUUID();
   let sb: SB | null = null;
   let userId = "";
