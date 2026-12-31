@@ -222,7 +222,6 @@ Deno.serve(async (req) => {
       }
       if (latest?.status === "graded" && body.retake !== true) return json({ attempt: latest, alreadyGraded: true });
       if (!validateMcqAnswers(questions, body.mcqAnswers)) return json({ error: "Answer every approved multiple-choice question before locking" }, 400);
-      if (!mcqQuestions.length) return json({ error: "This card has no approved multiple-choice questions" }, 409);
       const { data: created, error: createError } = await sb.from("quiz_attempts")
         .insert({
           user_id: userId,
