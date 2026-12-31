@@ -53,7 +53,7 @@ type Props = {
 
 async function invokeQuiz(body: Record<string, unknown>): Promise<QuizResponse> {
   const { data, error } = await supabase.functions.invoke<QuizResponse>("grade-quiz", { body });
-  if (data?.error) throw Object.assign(new Error(data.error), { response: data });
+  if (data?.error && data.status !== "grading_pending") throw Object.assign(new Error(data.error), { response: data });
   if (error) throw error;
   if (!data) throw new Error("The quiz service returned an empty response.");
   return data;
