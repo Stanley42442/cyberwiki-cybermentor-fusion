@@ -20,6 +20,18 @@ const lockedAttempt = {
   results: {},
 };
 
+const gradedResults = {
+  mcq_score: 1,
+  mcq_total: 1,
+  sections: [{
+    section_id: "section-1",
+    title: "Bits",
+    mcq: { correct: 1, total: 1, questions: [{ question_id: "mcq-1", section_id: "section-1", selected_option: 0, correct_option: 0, correct: true, explanation: "A bit is a binary digit." }] },
+    written: [{ question_id: "written-1", section_id: "section-1", verdict: "good" as const, feedback: "Clear definition." }],
+    understanding: "understood" as const,
+  }],
+};
+
 describe("SectionQuiz", () => {
   beforeEach(() => invokeMock.mockReset());
 
@@ -66,18 +78,8 @@ describe("SectionQuiz", () => {
         attempt: { ...lockedAttempt, status: "grading_pending", results: { grading_error: true, mcq_score: 1, mcq_total: 1 } },
       }, error: null })
       .mockResolvedValueOnce({ data: {
-        attempt: { ...lockedAttempt, status: "graded" },
-        results: {
-          mcq_score: 1,
-          mcq_total: 1,
-          sections: [{
-            section_id: "section-1",
-            title: "Bits",
-            mcq: { correct: 1, total: 1, questions: [{ question_id: "mcq-1", section_id: "section-1", selected_option: 0, correct_option: 0, correct: true, explanation: "A bit is a binary digit." }] },
-            written: [{ question_id: "written-1", section_id: "section-1", verdict: "good", feedback: "Clear definition." }],
-            understanding: "understood",
-          }],
-        },
+        attempt: { ...lockedAttempt, status: "graded", results: gradedResults },
+        results: gradedResults,
       }, error: null });
     render(<SectionQuiz cardId="card-1" onTeachAgain={vi.fn()} onContinue={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Resume quiz" }));
