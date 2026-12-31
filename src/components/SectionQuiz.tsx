@@ -126,7 +126,7 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
     if (!attempt?.id || attempt.status === "graded") return;
     setSaving(true);
     try {
-      const response = await invokeQuiz({ action: "lock", cardId, attemptId: attempt.id, drafts });
+      await invokeQuiz({ action: "lock", cardId, attemptId: attempt.id, drafts });
       // The autosave endpoint persists drafts; keeping the attempt object stable avoids an autosave loop.
       setError(null);
     } catch (cause) {
@@ -348,7 +348,7 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
                     <span>{writtenQuestions.length} written question{writtenQuestions.length === 1 ? "" : "s"}</span>
                   </div>
                   {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-                  disabled={submitting || (attempt?.results as Record<string, unknown> | null)?.grading_error !== true} className="w-full min-h-12 rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-40">
+                  <button type="button" onClick={() => void submitWritten()} disabled={submitting} className="w-full min-h-12 rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-40">
                     {submitting ? "Submitting…" : "Submit"}
                   </button>
                 </>
@@ -360,7 +360,7 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
                   <p className="text-sm text-muted-foreground">Your locked choices and written drafts are safe. The written grader did not return a usable result, so no written feedback has been guessed.</p>
                   {attempt?.results && typeof (attempt.results as Record<string, unknown>).mcq_score === "number" && <p className="text-sm text-foreground">MCQ score: {(attempt.results as Record<string, number>).mcq_score}/{(attempt.results as Record<string, number>).mcq_total}</p>}
                   {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-                  <button type="button" onClick={() => void retryGrade()} disabled={submitting} className="w-full min-h-12 rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-40">
+                  <button type="button" onClick={() => void retryGrade()} disabled={submitting || (attempt?.results as Record<string, unknown> | null)?.grading_error !== true} className="w-full min-h-12 rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-40">
                     {submitting ? "Retrying…" : (attempt?.results as Record<string, unknown> | null)?.grading_error === true ? "Retry grading" : "Grading in progress…"}
                   </button>
                 </div>
