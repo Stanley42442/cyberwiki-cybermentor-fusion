@@ -138,11 +138,11 @@ export function buildSectionReteachState<T extends SectionReteachFlow>(flow: T, 
     currentQuestion: null,
     pendingAction: null,
     sectioned: { ...flow.sectioned, currentSection: index, stage: "teaching" },
-  };
+  } as T;
 }
 
 /** A remedial section pass returns to the saved overview instead of advancing to a sibling. */
 export function finishSectionReteach<T extends SectionReteachFlow>(flow: T): T {
   if (!flow.sectioned) return flow;
-  return { ...flow, phase: "done", sectioned: { ...flow.sectioned, stage: "overview" } };
+  return { ...flow, phase: "done", sectioned: { ...flow.sectioned, stage: "overview" } } as T;
 }
