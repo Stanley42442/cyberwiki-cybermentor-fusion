@@ -15,7 +15,13 @@ export interface NimResult {
 }
 
 const ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions";
-const MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"];
+// NVIDIA retires free models often (gpt-oss answers 410 since late 2026). A retired or
+// rejected model falls through to the next one.
+const SUPER = "nvidia/nemotron-3.5-super-vl-120b-a12b";
+const LIGHTNING = "nvidia/nemotron-3.5-lightning-30b-a3b";
+const MODELS = [SUPER, LIGHTNING];
+const reasoningParams = (model: string) =>
+  model === LIGHTNING ? { chat_template_kwargs: { enable_thinking: false } } : { reasoning_effort: "low" };
 const FIRST_TOKEN_MS = 8_000;
 const FIRST_TOKEN_BUDGET_DEFAULT_MS = 12_000;
 const SILENCE_MS = 30_000;
@@ -264,7 +270,8 @@ export async function streamNim(
                 stream: true,
                 max_tokens: 4096,
                 temperature: 0.4,
-                reasoning_effort: "low",
+                // The two models take different reasoning switches, and Lightning rejects unknown fields.
+                ...reasoningParams(model),
               }),
               signal: controller.signal,
             });
@@ -359,8 +366,9 @@ export async function streamNim(
         const detail = message.match(/ detail=(.*)$/)?.[1];
         console.warn(`[tutor-v2] nim attempt failed kind=${kind} model=${model} status=${status}${detail ? ` detail=${detail.slice(0, 160)}` : ""}`);
         if (message.includes("NIM_FIRST_TOKEN_BUDGET_EXHAUSTED")) throw error;
-        if (status === "400" || status === "401" || status === "403") throw error;
-        if (status === "404") break;
+        if (status === "401" || status === "403") throw error;
+        // The model itself is unusable: another key will not help.
+        if (status === "400" || status === "404" || status === "410") break;
         // JSON is buffered until validated, so a failed JSON attempt may safely yield.
         if (completeText && !jsonMode) throw error;
         if (message.includes("HTTP 429") || message.includes("NIM_RATE_LIMITED_COOLDOWN")) {

@@ -117,7 +117,7 @@ Deno.test("NIM JSON mode continues truncated JSON and validates before emitting"
   }
 });
 
-Deno.test("NIM tries the 20B model after a pre-output 120B failure", async () => {
+Deno.test("NIM tries the second model after a pre-output failure of the first", async () => {
   const originalFetch = globalThis.fetch;
   resetNimCooldownForTest();
   const models: string[] = [];
@@ -130,7 +130,7 @@ Deno.test("NIM tries the 20B model after a pre-output 120B failure", async () =>
   }) as typeof fetch;
   try {
     const result = await streamNim(["test-key"], "core", [{ role: "user", parts: [{ text: "question" }] }], () => {});
-    if (result.model !== "openai/gpt-oss-20b" || models.join(",") !== "openai/gpt-oss-120b,openai/gpt-oss-20b") {
+    if (result.model !== "nvidia/nemotron-3.5-lightning-30b-a3b" || models.join(",") !== "nvidia/nemotron-3.5-super-vl-120b-a12b,nvidia/nemotron-3.5-lightning-30b-a3b") {
       throw new Error("NIM model fallback order is incorrect");
     }
   } finally {
@@ -214,7 +214,7 @@ Deno.test("NIM first-token budget exhaustion yields to Groq", async () => {
   }
 });
 
-Deno.test("NIM HTTP 400 does not retry another key or model", async () => {
+Deno.test("NIM HTTP 400 skips to the next model without trying another key", async () => {
   const originalFetch = globalThis.fetch;
   resetNimCooldownForTest();
   let calls = 0;
@@ -237,8 +237,8 @@ Deno.test("NIM HTTP 400 does not retry another key or model", async () => {
     } catch (error) {
       rejected = String(error).includes("HTTP 400");
     }
-    if (!rejected || calls !== 1) {
-      throw new Error(`NIM HTTP 400 should stop retries immediately; calls=${calls}`);
+    if (!rejected || calls !== 2) {
+      throw new Error(`NIM HTTP 400 should try each model once; calls=${calls}`);
     }
   } finally {
     globalThis.fetch = originalFetch;
@@ -313,3 +313,27 @@ Deno.test("NIM reports each continuation and preserves failed partial output", a
     resetNimCooldownForTest();
   }
 });
+
+for (const status of [404, 410]) {
+  Deno.test(`NIM HTTP ${status} moves to the next model`, async () => {
+    const originalFetch = globalThis.fetch;
+    resetNimCooldownForTest();
+    const bodies: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      await Promise.resolve();
+      bodies.push(JSON.parse(String(init?.body)));
+      if (bodies.length === 1) return new Response("gone", { status });
+      return sse([{ choices: [{ delta: { content: "ready" }, finish_reason: "stop" }] }]);
+    }) as typeof fetch;
+    try {
+      await streamNim(["first-key", "second-key"], "core", [{ role: "user", parts: [{ text: "question" }] }], () => {});
+      if (bodies.length !== 2 || bodies[0].model === bodies[1].model) {
+        throw new Error("retired model was not skipped");
+      }
+      if ("reasoning_effort" in bodies[1]) throw new Error("Lightning got an unsupported field");
+    } finally {
+      globalThis.fetch = originalFetch;
+      resetNimCooldownForTest();
+    }
+  });
+}
