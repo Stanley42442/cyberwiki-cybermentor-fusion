@@ -95,7 +95,7 @@ async function approvedQuiz(sb: SB, cardId: string) {
     .select("id,title,position,status,level,parent_id")
     .eq("parent_id", card.id).eq("level", "point").eq("status", "approved")
     .order("position", { ascending: true });
-  if (sectionError || !rows?.length || rows.length > 3) return null;
+  if (sectionError || !rows?.length) return null;
   const sections: QuizSection[] = rows.map((
     row: { id: string; title: string; position: number },
   ) => ({
