@@ -2,6 +2,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   buildSectionResults,
+  canStartQuizGrade,
   markMcqAnswers,
   nextConceptMastery,
   normalizeWrittenAnswers,
@@ -243,9 +244,8 @@ Deno.serve(async (req) => {
       .eq("id", body.attemptId).eq("user_id", userId).eq("card_id", card.id).maybeSingle();
     if (attemptError || !attempt) return json({ error: "Quiz attempt not found" }, 404);
     if (attempt.status === "graded") return json({ attempt, results: attempt.results, alreadyGraded: true });
-    if (!["mcq_locked", "grading_pending"].includes(attempt.status)) return json({ error: "Invalid attempt state" }, 409);
-    if (attempt.status === "grading_pending" && attempt.results?.grading_error !== true) {
-      return json({ error: "Grading is already in progress. Refresh and try again shortly." }, 409);
+    if (!canStartQuizGrade(attempt.status, attempt.results)) {
+      return json({ error: "Grading is already in progress or this attempt cannot be graded." }, 409);
     }
     if (!validateMcqAnswers(questions, attempt.mcq_answers)) return json({ error: "Locked multiple-choice answers are invalid" }, 409);
     const writtenAnswers = normalizeWrittenAnswers(questions, body.writtenAnswers ?? attempt.written_answers);
