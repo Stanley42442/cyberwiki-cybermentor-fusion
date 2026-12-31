@@ -106,7 +106,7 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
         setMcqAnswers(saved.mcq_answers ?? {});
         setWrittenAnswers(saved.written_answers ?? {});
         if (saved.status === "graded") setStage("results");
-        else if (saved.status === "grading_pending" && saved.results?.grading_error === true) setStage("pending");
+        else if (saved.status === "grading_pending" && (saved.results as Record<string, unknown> | null)?.grading_error === true) setStage("pending");
         else setStage("written");
       } else {
         setMcqAnswers({});
@@ -228,7 +228,7 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
     setError(null);
     if (attempt) {
       if (attempt.status === "graded") setStage("results");
-      else if (attempt.status === "grading_pending" && attempt.results?.grading_error === true) setStage("pending");
+      else if (attempt.status === "grading_pending" && (attempt.results as Record<string, unknown> | null)?.grading_error === true) setStage("pending");
       else setStage("written");
       return;
     }
