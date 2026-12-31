@@ -101,7 +101,7 @@ async function approvedQuiz(sb: SB, cardId: string) {
     ((sectionOrder.get(a.section_id) ?? 99) - (sectionOrder.get(b.section_id) ?? 99)) ||
     (a.position - b.position)
   );
-  if (questions.some((question) => question.prompt.length > 1200 ||
+  if (questions.filter((question) => question.type === "written").length > 30 || questions.some((question) => question.prompt.length > 1200 ||
     (question.type === "mcq" && (question.options.length < 2 || question.options.length > 4 || question.options.some((option) => option.length > 500))) ||
     (question.type === "written" && question.options.length !== 0))) return null;
   return { card, sections, questions };
@@ -325,7 +325,7 @@ Deno.serve(async (req) => {
           body: JSON.stringify({
             system_instruction: { parts: [{ text: system }] },
             contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: { maxOutputTokens: 1800, temperature: 0.1, responseMimeType: "application/json" },
+            generationConfig: { maxOutputTokens: 6000, temperature: 0.1, responseMimeType: "application/json" },
           }),
           signal: AbortSignal.timeout(22_000),
         });
