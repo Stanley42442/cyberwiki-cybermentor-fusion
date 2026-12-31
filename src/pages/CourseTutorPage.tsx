@@ -3396,7 +3396,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                     </div>
                   )}
                   {AI_V2 && mode === 'learn' && lessonFlow?.phase === 'done' && lessonFlow.sectioned?.stage === 'overview' ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2">
+                    <div className={awaitingConfirmation && nextBlockName && !loading && lessonFlow?.pendingAction?.kind !== "next_block" ? "grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2" : "mb-2"}>
                       {awaitingConfirmation && nextBlockName && !loading && lessonFlow?.pendingAction?.kind !== 'next_block' ? (
                         <button
                           onClick={async () => {
@@ -3411,7 +3411,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                         >
                           Ready for {nextBlockName} →
                         </button>
-                      ) : <span />}
+                      ) : null}
                       <SectionQuiz
                         cardId={lessonFlow.sectioned.cardId}
                         onTeachAgain={(sectionId) => { void send(`[SECTION_RETEACH:${sectionId}]`); }}
