@@ -179,7 +179,11 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
       const graded = await invokeQuiz({ action: "grade", cardId, attemptId: attempt.id, writtenAnswers });
       if (graded.attempt) setAttempt(graded.attempt);
       if (graded.results) setStage("results");
-      else if (graded.status === "grading_pending") { setStage("pending"); setError(graded.error ?? "Grading is pending. Your answers are saved; retry."); }
+      else if (graded.status === "grading_pending") {
+        setStage("pending");
+        setAttempt((current) => current ? { ...current, status: "grading_pending", results: { grading_error: true, mcq_score: graded.mcq_score ?? 0, mcq_total: graded.mcq_total ?? 0 } } : current);
+        setError(graded.error ?? "Grading is pending. Your answers are saved; retry.");
+      }
       else throw new Error("The grading result was not saved.");
     } catch (cause) {
       const response = (cause as Error & { response?: QuizResponse }).response;
@@ -204,6 +208,10 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
       if (response.attempt) setAttempt(response.attempt);
       if (response.results) setStage("results");
       else if (response.status === "grading_pending") {
+        setStage("pending");
+        setAttempt((current) => current ? { ...current, status: "grading_pending", results: { grading_error: true, mcq_score: response.mcq_score ?? 0, mcq_total: response.mcq_total ?? 0 } } : current);
+        setError(response.error ?? "Grading is still pending. Retry shortly.");
+      }
         setStage("pending");
         setError(response.error ?? "Grading is still pending. Retry shortly.");
       }
