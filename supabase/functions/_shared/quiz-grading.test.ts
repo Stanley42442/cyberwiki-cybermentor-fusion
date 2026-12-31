@@ -91,10 +91,12 @@ Deno.test("written model output requires each expected ID exactly once and known
   const good = parseWrittenGrades(
     JSON.stringify([
       { question_id: "w1", verdict: "good", feedback: "Clear explanation." },
+      review_required: false,
       {
         question_id: "w2",
         verdict: "weak",
         feedback: "Mention the eight-bit relationship.",
+        review_required: false,
       },
     ]),
     questions.filter((question) => question.type === "written"),
@@ -104,7 +106,9 @@ Deno.test("written model output requires each expected ID exactly once and known
     parseWrittenGrades(
       JSON.stringify([
         { question_id: "w1", verdict: "good", feedback: "Clear." },
+        review_required: false,
         { question_id: "w1", verdict: "weak", feedback: "Duplicate." },
+        review_required: false,
       ]),
       questions.filter((question) => question.type === "written"),
     )
@@ -113,7 +117,9 @@ Deno.test("written model output requires each expected ID exactly once and known
     parseWrittenGrades(
       JSON.stringify([
         { question_id: "w1", verdict: "maybe", feedback: "Unknown verdict." },
+        review_required: false,
         { question_id: "w2", verdict: "good", feedback: "Clear." },
+        review_required: false,
       ]),
       questions.filter((question) => question.type === "written"),
     )
@@ -136,12 +142,14 @@ Deno.test("section understanding maps MCQ and written evidence to the four outco
       section_id: "s1",
       verdict: "good" as const,
       feedback: "Clear.",
+      review_required: false,
     },
     {
       question_id: "w2",
       section_id: "s2",
       verdict: "good" as const,
       feedback: "Clear.",
+      review_required: false,
     },
   ];
   const result = buildSectionResults(sections, mcq, written);
@@ -162,6 +170,7 @@ Deno.test("weak concept tracking uses question evidence and the existing 60/40 m
       section_id: "s1",
       verdict: "weak",
       feedback: "Add a definition.",
+      review_required: false,
     },
   ]);
   assertEquals(weak.map((row) => row.correct), [false, false, false]);
@@ -195,6 +204,7 @@ Deno.test("section outcomes distinguish understood, guessed, slip and reread", (
     section_id: section.id,
     verdict: index === 0 || index === 2 ? "good" as const : "weak" as const,
     feedback: "Feedback.",
+    review_required: false,
   }));
   expectSectionMeanings(sections, mcq, written);
 });
