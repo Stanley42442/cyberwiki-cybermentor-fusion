@@ -422,9 +422,8 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
                       const sourceSection = sections.find((item) => item.id === section.section_id);
                       return (
                     <section key={section.section_id} className="rounded-xl border border-border p-3 sm:p-4 flex flex-col gap-3">
-                      <div className="rounded-lg border-l-4 border-primary bg-primary/5 px-3 py-3">
+                      <div className="flex items-start justify-between gap-3 rounded-lg border-l-4 border-primary bg-primary/5 px-3 py-3">
                         <h3 className="font-bold text-base leading-snug text-foreground">{sourceSection ? formatQuizSectionHeading(sourceSection, sections) : section.title}</h3>
-                      </div>
                         <span className="text-xs text-muted-foreground text-right">{MEANING[section.understanding]}</span>
                       </div>
                       {section.mcq.questions.map((result) => {
