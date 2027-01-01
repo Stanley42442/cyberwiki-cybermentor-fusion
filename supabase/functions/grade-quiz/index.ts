@@ -324,8 +324,8 @@ Deno.serve(async (req) => {
             written_answers: drafts,
             status: "mcq_locked",
             results: {
-            question_ids: questions.map((question) => question.id).sort(),
-          },
+              question_ids: questions.map((question) => question.id).sort(),
+            },
             updated_at: new Date().toISOString(),
           })
           .eq("id", attempt.id).eq("user_id", userId)
@@ -524,6 +524,7 @@ Deno.serve(async (req) => {
         written_answers: writtenAnswers,
         status: "grading_pending",
         results: {
+          question_ids: questions.map((question) => question.id).sort(),
           grading_error: false,
           mcq_score: mcqResults.filter((result) => result.correct).length,
           mcq_total: mcqResults.length,

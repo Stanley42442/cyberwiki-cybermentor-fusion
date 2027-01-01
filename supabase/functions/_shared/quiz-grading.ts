@@ -298,7 +298,9 @@ export function isCompatibleQuizAttempt(
     ? (attempt.results as Record<string, unknown>).question_ids
     : null;
   if (snapshot === undefined) return true;
-  if (!Array.isArray(snapshot) || snapshot.some((id) => typeof id !== "string")) {
+  if (
+    !Array.isArray(snapshot) || snapshot.some((id) => typeof id !== "string")
+  ) {
     return false;
   }
   const expected = questions.map((question) => question.id).sort();
