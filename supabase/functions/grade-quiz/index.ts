@@ -297,7 +297,7 @@ Deno.serve(async (req) => {
     if (body.action === "lock") {
       if (typeof body.attemptId === "string") {
         const { data: attempt, error } = await sb.from("quiz_attempts")
-          .select("id,status,results,written_answers,updated_at")
+          .select("id,status,mcq_answers,written_answers,results,updated_at")
           .eq("id", body.attemptId).eq("user_id", userId).eq("card_id", card.id)
           .maybeSingle();
         if (error || !attempt) {

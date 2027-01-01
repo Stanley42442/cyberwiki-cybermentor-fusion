@@ -128,3 +128,16 @@ Deno.test("tutor and quiz grading share one marking policy", async () => {
     ),
   );
 });
+
+Deno.test("every attempt read checked for compatibility loads the locked choices", async () => {
+  const source = await Deno.readTextFile(
+    "supabase/functions/grade-quiz/index.ts",
+  );
+  const selects = [
+    ...source.matchAll(/\.select\(\s*"([^"]*written_answers[^"]*)"/g),
+  ];
+  assert(selects.length >= 4);
+  for (const [, columns] of selects) {
+    assertStringIncludes(columns, "mcq_answers");
+  }
+});
