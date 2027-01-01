@@ -16,7 +16,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { redactSecrets } from '../_shared/guard.ts';
 import { forModel } from '../_shared/gemini-models.ts';
-import { buildJoinedContent, canDiscardCard, factCheckerModel, mergeFindingStatuses, canResolveFinding, findingsToRate, applyRatings, shuffleMcqOptions, buildCheckUnits, findingsFromEvidence, quizForVerification, applyVerification, type QuizDraft, normalizeFactCheck, normalizeOverview, normalizeQuizQuestions, normalizeSections, parseBuilderAction, removeExactQuote, removeQuoteFromOverview, reviewIsCurrent, shouldSkipExisting, sourceContentToRestore, type FactFinding } from '../_shared/lesson-card-builder.ts';
+import { buildJoinedContent, canDiscardCard, factCheckerModel, mergeFindingStatuses, canResolveFinding, findingsToRate, applyRatings, shuffleMcqOptions, buildCheckUnits, findingsFromEvidence, quizForVerification, applyVerification, type QuizDraft, normalizeFactCheck, normalizeOverview, normalizeQuizQuestions, normalizeSections, parseBuilderAction, removeExactQuote, removeQuoteFromOverview, reviewIsCurrent, shouldSkipExisting, sourceContentToRestore, type FactFinding, QUIZ_DISTRACTOR_GUIDANCE } from '../_shared/lesson-card-builder.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -697,6 +697,7 @@ Deno.serve(async (req) => {
         'type is exactly the string "mcq" or "written". section_title is copied exactly from SECTION TITLE. ' +
         'For EACH supplied section, create 2 or 3 MCQs and exactly 1 written question. The questions for that section must assess the same ideas covered by that section, without testing facts from other sections. ' +
         'Never use "all of the above", "none of the above" or options that refer to other options by position. Exactly one option may be correct: check each of the other three is definitely false, including equivalent methods and alternative wordings of the right answer. MCQ options must be four distinct plausible strings; correct_option is a zero-based integer from 0 to 3. Include a concise explanation grounded in the section text. ' +
+        QUIZ_DISTRACTOR_GUIDANCE + ' ' +
         'For written questions, options must be [], correct_option must be null, and marking_points must contain 2 to 6 specific points found in that section text. ' +
         'Every marking point must be something the written prompt itself asks for: a student who fully answers the prompt as worded must earn all of them. Never add a point the prompt does not ask about; fewer points are better than an unasked one. ' +
         'The written question must be independently answerable from the section itself; it must not reveal, quote, depend on, or refer to any MCQ answer. Do not include answer hints in the written prompt. ' +
