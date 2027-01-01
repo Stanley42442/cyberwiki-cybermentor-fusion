@@ -317,6 +317,11 @@ export function createLessonFlow(parts: number, checks = LOGIC_CHECKS_PER_BLOCK,
   };
 }
 
+/** The topic overview is saved as a teach-phase flow with no block; there is nothing to continue yet. */
+export function canContinueLesson(state: LessonFlowState | null | undefined): boolean {
+  return !!state && state.phase === 'teach' && !!state.blockName.trim() && !state.pendingAction;
+}
+
 /** A persisted adaptive plan is reusable when retrying the same block-start action. */
 export function hasReusableLessonPlan(state: LessonFlowState | null | undefined, blockName: string): state is LessonFlowState {
   if (!state || state.phase !== 'teach' || state.blockName.trim().toLocaleLowerCase() !== blockName.trim().toLocaleLowerCase()) return false;

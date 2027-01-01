@@ -37,7 +37,7 @@ import { buildCheckRegenerationInstruction, buildFinishedBlockInstruction, build
 import { buildStructuredStagePrompt } from '@/lib/ai/prompts/structured';
 import { buildSectionedLessonState, buildSectionReteachState, finishSectionReteach, formatApprovedSectionsMaterial, renderStoredOverview, shouldAppendUnderstandingPrompt, stripClosingQuestion, stripSectionedLogicCheck, stripTrailingButtonPrompt, validateSectionedTeachingReply } from '@/lib/sectionedLesson';
 import { isActualTutorSafetyBlock } from '@/lib/ai/tutorSafety';
-import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, resolveTopicBlocks, buildAdaptiveLessonPlannerContext, type LessonFlowState } from '@/lib/lessonFlow';
+import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, canContinueLesson, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, resolveTopicBlocks, buildAdaptiveLessonPlannerContext, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
@@ -3388,7 +3388,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                             : 'Retry the pending AI response →'}
                     </button>
                   )}
-                  {AI_V2 && mode === 'learn' && lessonFlow?.phase === 'teach' && !lessonFlow?.pendingAction && !loading && (
+                  {AI_V2 && mode === 'learn' && canContinueLesson(lessonFlow) && !loading && (
                     <div className="w-full mb-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2">
                       <button onClick={() => send('[LESSON_CONTINUE]')} className="w-full px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90">
                         {lessonFlow.part === lessonFlow.parts ? "I'm ready for the Logic Checks →" : 'Continue →'}

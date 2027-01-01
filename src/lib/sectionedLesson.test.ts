@@ -1,3 +1,4 @@
+import { canContinueLesson, createLessonFlow } from './lessonFlow';
 import { describe, expect, it } from "vitest";
 import { renderStoredOverview, stripSectionedLogicCheck, stripTrailingButtonPrompt, stripClosingQuestion, validateSectionedTeachingReply } from "./sectionedLesson";
 describe("sectioned lesson helpers", () => {
@@ -129,5 +130,13 @@ describe("section quiz remedial teaching", () => {
     expect(finished.phase).toBe("done");
     expect(finished.sectioned?.currentSection).toBe(1);
     expect(finished.sectioned?.stage).toBe("overview");
+  });
+});
+
+describe('continue button', () => {
+  it('stays hidden on the topic overview, which has no block yet', () => {
+    expect(canContinueLesson(createLessonFlow(1, 3, [], ''))).toBe(false);
+    expect(canContinueLesson(createLessonFlow(2, 3, [], 'OS Fundamentals'))).toBe(true);
+    expect(canContinueLesson(null)).toBe(false);
   });
 });
