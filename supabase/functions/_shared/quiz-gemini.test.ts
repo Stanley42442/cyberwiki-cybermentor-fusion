@@ -34,6 +34,7 @@ Deno.test("written grading tries the fallback model after all keys fail on the f
 Deno.test("written grading stops on non-retryable client errors", async () => {
   let calls = 0;
   await assertRejects(() => requestWrittenGrades("p", "s", ["key"], async () => {
+    await Promise.resolve();
     calls++;
     return new Response("bad request", { status: 400 });
   }));
