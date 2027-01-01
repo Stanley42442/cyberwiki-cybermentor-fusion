@@ -9,6 +9,7 @@ import {
   normalizeFactCheck,
   normalizeOverview,
   normalizeQuizQuestions,
+  QUIZ_DISTRACTOR_GUIDANCE,
   applyRatings,
   buildCheckUnits,
   findingsFromEvidence,
@@ -79,6 +80,15 @@ Deno.test("quiz validation requires 2-3 MCQs and one standalone written question
   assertEquals(normalizeQuizQuestions(questions, sections).length, 6);
   assertThrows(() => normalizeQuizQuestions(questions.slice(1), sections), "TypeError");
   assertThrows(() => normalizeQuizQuestions(questions.map((q) => q.type === "mcq" ? { ...q, correct_option: 9 } : q), sections), "TypeError");
+});
+
+Deno.test("quiz distractor guidance requires believable, balanced misconceptions", () => {
+  assertEquals(QUIZ_DISTRACTOR_GUIDANCE.includes("a real mix-up between ideas in this section"), true);
+  assertEquals(QUIZ_DISTRACTOR_GUIDANCE.includes("a true statement that does not answer this question"), true);
+  assertEquals(QUIZ_DISTRACTOR_GUIDANCE.includes("cause and effect swapped"), true);
+  assertEquals(QUIZ_DISTRACTOR_GUIDANCE.includes("permanent, all, or automatically upgrades"), true);
+  assertEquals(QUIZ_DISTRACTOR_GUIDANCE.includes("similar in length and grammatical structure"), true);
+  assertEquals(QUIZ_DISTRACTOR_GUIDANCE.includes("Exactly one option must be correct"), true);
 });
 
 Deno.test("fact-check mock reports an invented date and filters quotes not found exactly", () => {
