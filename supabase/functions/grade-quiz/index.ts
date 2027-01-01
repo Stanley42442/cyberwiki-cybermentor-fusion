@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { buildGradeRules } from "../_shared/grade-rules.ts";
 import {
   buildSectionResults,
+  buildWrittenGradingPrompt,
   canSaveQuizDraft,
   canStartQuizGrade,
   isCompatibleQuizAttempt,
@@ -160,24 +161,6 @@ async function latestAttempt(sb: SB, userId: string, cardId: string) {
     .order("created_at", { ascending: false }).limit(1).maybeSingle();
   if (error) throw error;
   return data;
-}
-
-function buildWrittenGradingPrompt(
-  written: Array<
-    {
-      question_id: string;
-      prompt: string;
-      marking_points: string[];
-      answer: string;
-    }
-  >,
-): string {
-  return [
-    'Return ONLY JSON: {"results":[{"verdict":"good|weak","question_id":"...","feedback":"...","review_required":false}]}',
-    "Include every supplied question ID exactly once. Set review_required=true if the stored rubric is incomplete or ambiguous; use verdict weak and explain why human review is needed.",
-    "Feedback must be specific, kind, concise, and at most 700 characters. Distinguish a partially correct answer from an incorrect one using only the stored marking points.",
-    JSON.stringify(written),
-  ].join("\n\n");
 }
 
 async function saveConceptMemory(
