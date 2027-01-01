@@ -115,9 +115,15 @@ describe("SectionQuiz", () => {
     invokeMock
       .mockResolvedValueOnce({ data: { questions, sections, attempt: lockedAttempt }, error: null })
       .mockResolvedValueOnce({ data: { attempt: lockedAttempt }, error: null })
-      .mockRejectedValueOnce(Object.assign(new Error("non-2xx status code"), {
-        context: new Response(JSON.stringify({ error: "Daily AI limit reached (20 messages)." }), { status: 429 }),
-      }));
+      .mockResolvedValueOnce({
+        data: null,
+        error: Object.assign(new Error("non-2xx status code"), {
+          context: new Response(
+            JSON.stringify({ error: "Daily AI limit reached (20 messages)." }),
+            { status: 429 },
+          ),
+        }),
+      });
     render(<SectionQuiz cardId="card-1" onTeachAgain={vi.fn()} onContinue={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Resume quiz" }));
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));

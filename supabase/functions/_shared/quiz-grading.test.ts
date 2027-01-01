@@ -10,10 +10,10 @@ import {
   canStartQuizGrade,
   isStaleGradingClaim,
   markMcqAnswers,
-  resumableQuizAttempt,
   nextConceptMastery,
   normalizeWrittenAnswers,
   parseWrittenGrades,
+  resumableQuizAttempt,
   type QuizQuestion,
   validateMcqAnswers,
   weakConceptResults,
@@ -356,7 +356,6 @@ function expectSectionMeanings(
   );
 }
 
-
 Deno.test("grading claims become retryable after 90 seconds without a completion", () => {
   const now = Date.parse("2027-01-01T10:00:00.000Z");
   assert(!canStartQuizGrade("grading_pending", { grading_error: false }, "2027-01-01T09:59:00.000Z", now));
@@ -397,7 +396,6 @@ Deno.test("fake attempt client refuses a late draft after a grading claim", () =
   });
   assertEquals(fake.saveDraft("2027-01-01T09:59:59.000Z", Date.parse("2027-01-01T10:00:00.000Z")), false);
 });
-
 
 Deno.test("sections with no approved quiz questions are omitted from results", () => {
   const sections = [

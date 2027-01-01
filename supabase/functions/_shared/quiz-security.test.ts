@@ -57,7 +57,9 @@ Deno.test("quiz grading sends one batched written-answer request and stores retr
   assertStringIncludes(source, "buildWrittenGradingPrompt");
   assertStringIncludes(source, 'status: "grading_pending"');
   assertStringIncludes(source, 'status: "graded"');
-  const modelSource = await Deno.readTextFile("supabase/functions/_shared/quiz-gemini.ts");
+  const modelSource = await Deno.readTextFile(
+    "supabase/functions/_shared/quiz-gemini.ts",
+  );
   assertStringIncludes(source, "requestWrittenGrades");
   assertStringIncludes(modelSource, "x-goog-api-key");
   assertStringIncludes(source, 'if (attempt.status === "graded")');

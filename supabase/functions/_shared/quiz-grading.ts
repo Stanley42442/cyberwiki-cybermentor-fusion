@@ -259,7 +259,10 @@ export function nextConceptMastery(
   return Math.round((previous ?? 50) * 0.6 + (correct ? 100 : 0) * 0.4);
 }
 
-export function isStaleGradingClaim(updatedAt: string | null | undefined, now = Date.now()): boolean {
+export function isStaleGradingClaim(
+  updatedAt: string | null | undefined,
+  now = Date.now(),
+): boolean {
   if (!updatedAt) return true;
   const timestamp = Date.parse(updatedAt);
   return !Number.isFinite(timestamp) || now - timestamp > 90_000;
@@ -300,13 +303,16 @@ export function canSaveQuizDraft(
         canStartQuizGrade(status, results, updatedAt, now)));
 }
 
-export function resumableQuizAttempt<T extends {
-  status: string;
-  mcq_answers?: unknown;
-  written_answers?: unknown;
-}>(questions: QuizQuestion[], attempt: T | null | undefined): T | null {
+export function resumableQuizAttempt<
+  T extends {
+    status: string;
+    mcq_answers?: unknown;
+    written_answers?: unknown;
+  },
+>(questions: QuizQuestion[], attempt: T | null | undefined): T | null {
   if (!attempt) return null;
-  return attempt.status === "graded" || isCompatibleQuizAttempt(questions, attempt)
+  return attempt.status === "graded" ||
+      isCompatibleQuizAttempt(questions, attempt)
     ? attempt
     : null;
 }

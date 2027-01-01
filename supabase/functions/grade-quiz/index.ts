@@ -288,7 +288,9 @@ Deno.serve(async (req) => {
       const attempt = latest && (
         latest.status === "graded" ||
         isCompatibleQuizAttempt(questions, latest)
-      ) ? latest : null;
+      )
+        ? latest
+        : null;
       return json({ questions, sections, attempt });
     }
 
@@ -302,12 +304,14 @@ Deno.serve(async (req) => {
           return json({ error: "Quiz attempt not found" }, 404);
         }
         if (body.drafts === undefined) return json({ attempt });
-        if (!canSaveQuizDraft(
-          attempt.status,
-          attempt.results,
-          attempt.updated_at,
-          attempt.updated_at,
-        )) {
+        if (
+          !canSaveQuizDraft(
+            attempt.status,
+            attempt.results,
+            attempt.updated_at,
+            attempt.updated_at,
+          )
+        ) {
           return json(
             { error: "Written answers can no longer be changed" },
             409,
@@ -328,7 +332,9 @@ Deno.serve(async (req) => {
           .select("id,status,mcq_answers,written_answers,results,updated_at")
           .maybeSingle();
         if (saveError || !saved) {
-          return json({ error: "This quiz attempt changed while saving. Refresh and retry." }, 409);
+          return json({
+            error: "This quiz attempt changed while saving. Refresh and retry.",
+          }, 409);
         }
         return json({ attempt: saved });
       }
@@ -337,7 +343,9 @@ Deno.serve(async (req) => {
       const latest = candidate && (
         candidate.status === "graded" ||
         isCompatibleQuizAttempt(questions, candidate)
-      ) ? candidate : null;
+      )
+        ? candidate
+        : null;
       if (latest && latest.status !== "graded") {
         if (body.retake === true) {
           return json({
@@ -391,14 +399,19 @@ Deno.serve(async (req) => {
     if (attempt.status === "graded") {
       return json({ attempt, results: attempt.results, alreadyGraded: true });
     }
-    if (!canStartQuizGrade(attempt.status, attempt.results, attempt.updated_at)) {
+    if (
+      !canStartQuizGrade(attempt.status, attempt.results, attempt.updated_at)
+    ) {
       return json({
         error:
           "Grading is already in progress or this attempt cannot be graded.",
       }, 409);
     }
     if (!isCompatibleQuizAttempt(questions, attempt)) {
-      return json({ error: "This quiz changed after the attempt was locked. Start a fresh attempt." }, 409);
+      return json({
+        error:
+          "This quiz changed after the attempt was locked. Start a fresh attempt.",
+      }, 409);
     }
     const writtenAnswers = normalizeWrittenAnswers(
       questions,
@@ -543,7 +556,9 @@ Deno.serve(async (req) => {
     }));
 
     if (nonBlankWritten.length) {
-      const keys = (Deno.env.get("GEMINI_API_KEYS") ?? "").split(",").map((key) => key.trim()).filter(Boolean);
+      const keys = (Deno.env.get("GEMINI_API_KEYS") ?? "").split(",").map((
+        key,
+      ) => key.trim()).filter(Boolean);
       const prompt = writtenPrompt;
       const system = [
         buildGradeRules(),
@@ -586,7 +601,10 @@ Deno.serve(async (req) => {
           total_ms: Date.now() - modelStarted,
           error: modelError,
         });
-        scheduleTutorCallLogFlush(sink, (promise) => EdgeRuntime.waitUntil(promise));
+        scheduleTutorCallLogFlush(
+          sink,
+          (promise) => EdgeRuntime.waitUntil(promise),
+        );
       }
       if (modelError) {
         await sb.from("quiz_attempts").update({
@@ -674,7 +692,10 @@ Deno.serve(async (req) => {
         }).eq("id", claimedAttemptId).eq("user_id", userId)
           .eq("status", "grading_pending");
       } catch (recoveryError) {
-        console.error("[grade-quiz] failed to release grading claim", (recoveryError as Error).message);
+        console.error(
+          "[grade-quiz] failed to release grading claim",
+          (recoveryError as Error).message,
+        );
       }
     }
     if (reservedBucket && !quotaCommitted && sb && userId) {
