@@ -96,6 +96,9 @@ function questionType(value: unknown): "mcq" | "written" | null {
   return null;
 }
 
+export const QUIZ_DISTRACTOR_GUIDANCE =
+  "Each wrong option must be a believable mistake a student who half-understood this section could make: a real mix-up between ideas in this section, a true statement that does not answer this question, or cause and effect swapped. Do not use absurd, extreme, or obviously false distractors, including absolute wording such as permanent, all, or automatically upgrades. Keep all four options similar in length and grammatical structure. Exactly one option must be correct according to the supplied section text.";
+
 export function normalizeQuizQuestions(value: unknown, sections: QuizSection[]): QuizDraft[] {
   if (!Array.isArray(value) || !sections.length) throw new TypeError("questions and sections are required");
   const sectionByTitle = new Map(sections.map((section) => [norm(section.title), section]));
