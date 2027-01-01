@@ -30,13 +30,13 @@ export async function fetchCardContext(courseId: string, topicName: string): Pro
 }
 
 /** Navigation-only topic outline: stored overview plus ordered subtopic titles. */
-export async function fetchTopicOutline(courseId: string, topicName: string): Promise<TopicOutlineContext | null> {
+export async function fetchTopicOutline(courseId: string, topicName: string): Promise<(TopicOutlineContext & { overview: string; cards: Array<{ title: string; keyPoints: string[] }> }) | null> {
   const { data: topic } = await supabase.from('course_topics')
     .select('id').eq('course_id', courseId).eq('name', topicName).maybeSingle();
   if (!topic?.id) return null;
 
   const { data, error } = await supabase.from('lesson_cards')
-    .select('level, title, content, position')
+    .select('level, title, content, key_points, position')
     .eq('topic_id', topic.id).in('level', ['topic', 'subtopic'])
     .order('position', { ascending: true });
   if (error || !data?.length) return null;
@@ -45,9 +45,12 @@ export async function fetchTopicOutline(courseId: string, topicName: string): Pr
   const cards = data.filter(row => row.level === 'subtopic').map(row => ({
     title: row.title,
     position: row.position,
+    keyPoints: Array.isArray(row.key_points)
+      ? row.key_points.filter((point): point is string => typeof point === 'string' && !!point.trim())
+      : [],
   }));
   if (!cards.length) return null;
-  return formatTopicOutline(overview, cards);
+  return { ...formatTopicOutline(overview, cards), overview, cards };
 }
 
 

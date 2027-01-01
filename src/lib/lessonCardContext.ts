@@ -59,6 +59,30 @@ export function orientationOverride(titles: string[]): string {
 }
 
 /** Replace model-invented block names with the canonical stored card titles. */
+/**
+ * The first screen of a topic, written from the stored cards alone (no model call).
+ * The block list keeps the "**Name** — description" shape the client parses.
+ */
+export function buildTopicIntro(
+  topicName: string,
+  overview: string,
+  cards: Array<{ title: string; keyPoints: string[] }>,
+): string {
+  // The list below already names the blocks, so drop the sentence that repeats them.
+  const about = overview.replace(/\s*The lesson sequence covers[^\n]*?\.(?=\s|$)/i, '').trim();
+  const blocks = cards.map(({ title, keyPoints }) => {
+    const points = keyPoints.slice(0, 2).map(point => point.trim().replace(/[.;]+$/, '')).filter(Boolean);
+    return points.length ? `- **${title}** — ${points.join('. ')}.` : `- **${title}** — covered in its own lesson.`;
+  });
+  return [
+    `## ${topicName}`,
+    about,
+    'We will build this understanding one block at a time.',
+    '### Blocks we will cover in this topic',
+    blocks.join('\n'),
+  ].filter(Boolean).join('\n\n');
+}
+
 export function canonicalizeTopicBlockList(content: string, titles: string[]): string {
   if (!titles.length) return content;
   const lines = content.split('\n');

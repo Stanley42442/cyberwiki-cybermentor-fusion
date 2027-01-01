@@ -30,7 +30,7 @@ import { renderStudentProfile, renderStructuredStudentProfile, queueStudentMemor
 import { log } from '@/lib/logger';
 import { AI_V2, STRUCTURED_PROMPTS } from '@/lib/featureFlags';
 import { TUTOR_V2_URL, fetchCardContext, fetchTopicOutline, fetchLessonBlockContext, fetchApprovedSectionedCard, fetchApprovedSection } from '@/lib/tutorV2';
-import { canonicalizeTopicBlockList, orientationOverride, resolveLessonMaterial } from '@/lib/lessonCardContext';
+import { buildTopicIntro, orientationOverride, resolveLessonMaterial } from '@/lib/lessonCardContext';
 import { buildCourseTutorPriority, buildTutorV2RequestPayload } from '@/lib/tutorV2Payload';
 import { parseSseDataLine, splitSseLines } from '@/lib/sse';
 import { buildCheckRegenerationInstruction, buildFinishedBlockInstruction, buildLessonInstruction, buildSupplementaryTeachingCardPrompt, selectLessonPrompt } from '@/lib/ai/prompts';
@@ -1833,8 +1833,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // "AI unavailable" 503s during a Google flash-lite outage.
       let reply: string;
       if (AI_V2 && mode === 'learn' && topicOutline?.titles.length) {
-        reply = `[RESPONSE_START]\n## ${activeTopic.name}\n\nWe will work through these stored subtopics in order:\n\n### Blocks we will cover in this topic\n` +
-          topicOutline.titles.map(title => `- **${title}**`).join('\n');
+        reply = `[RESPONSE_START]\n` + buildTopicIntro(activeTopic.name, topicOutline.overview, topicOutline.cards);
       } else if (AI_V2) {
         // v2: stream the intro through tutor-v2 so the first words appear in 1-2s instead of
         // waiting for the whole reply (the old non-streaming call took 70s in testing).
@@ -1861,9 +1860,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       }
       const gate = mode === 'learn' ? parseBlockGate(reply) : { reply, awaitingConfirmation: false, nextBlock: null };
       const rawIntro = stripAIThinking(gate.reply) || gate.reply.trim();
-      const cleanIntro = AI_V2 && mode === 'learn' && topicOutline?.titles.length
-        ? canonicalizeTopicBlockList(rawIntro, topicOutline.titles)
-        : rawIntro;
+      // A stored-card intro is already in the canonical shape.
+      const cleanIntro = rawIntro;
       const firstClientBlock = AI_V2 && mode === 'learn'
         ? (topicOutline?.titles[0] ?? extractTopicBlocks(cleanIntro)[0] ?? null)
         : null;

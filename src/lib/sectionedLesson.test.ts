@@ -1,3 +1,4 @@
+import { buildTopicIntro } from './lessonCardContext';
 import { canContinueLesson, createLessonFlow } from './lessonFlow';
 import { describe, expect, it } from "vitest";
 import { renderStoredOverview, stripSectionedLogicCheck, stripTrailingButtonPrompt, stripClosingQuestion, validateSectionedTeachingReply } from "./sectionedLesson";
@@ -138,5 +139,17 @@ describe('continue button', () => {
     expect(canContinueLesson(createLessonFlow(1, 3, [], ''))).toBe(false);
     expect(canContinueLesson(createLessonFlow(2, 3, [], 'OS Fundamentals'))).toBe(true);
     expect(canContinueLesson(null)).toBe(false);
+  });
+});
+
+describe('topic intro from stored cards', () => {
+  it('describes each block once and does not repeat titles', () => {
+    const intro = buildTopicIntro('Operating Systems', 'How an OS shares hardware. The lesson sequence covers A and B.', [
+      { title: 'OS Fundamentals', keyPoints: ['OS provides hardware abstraction.', 'OS performs resource management.', 'x'] },
+      { title: 'Privilege Rings', keyPoints: [] },
+    ]);
+    expect(intro).toContain('- **OS Fundamentals** — OS provides hardware abstraction. OS performs resource management.');
+    expect(intro).not.toContain('lesson sequence');
+    expect(intro).not.toContain('— **');
   });
 });
