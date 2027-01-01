@@ -483,7 +483,6 @@ Deno.test("sections with no approved quiz questions are omitted from results", (
   assertEquals(buildSectionResults([sections[1]], [], []).length, 0);
 });
 
-
 Deno.test("question snapshots reject attempts after any approved question ID changes", () => {
   const saved = {
     status: "mcq_locked",
