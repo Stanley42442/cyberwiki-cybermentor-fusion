@@ -248,12 +248,22 @@ Deno.test("written grading prompt names missed marking points even for good verd
     marking_points: ["The input is checked.", "The output is stored."],
     answer: "The input is checked.",
   }]);
-  assert(prompt.includes('When one or more stored marking points are not covered'));
-  assert(prompt.includes('feedback MUST end with: "You left out: <the missed ideas in plain words>"'));
+  assert(
+    prompt.includes("When one or more stored marking points are not covered"),
+  );
+  assert(
+    prompt.includes(
+      'feedback MUST end with: "You left out: <the missed ideas in plain words>"',
+    ),
+  );
   assert(prompt.includes('even when the verdict is "good"'));
   assert(prompt.includes("based only on the stored marking points"));
   assert(prompt.includes("within 700 characters"));
-  assert(prompt.includes('When every stored marking point is covered, do not add a "You left out:" line.'));
+  assert(
+    prompt.includes(
+      'When every stored marking point is covered, do not add a "You left out:" line.',
+    ),
+  );
 });
 
 Deno.test("section understanding maps MCQ and written evidence to the four outcomes", () => {
