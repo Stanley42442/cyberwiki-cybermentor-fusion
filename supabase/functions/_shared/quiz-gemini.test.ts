@@ -3,8 +3,10 @@ import { assertEquals, assertRejects } from "https://deno.land/std@0.224.0/asser
 import { requestWrittenGrades } from "./quiz-gemini.ts";
 
 Deno.test("written grading rotates keys before falling back to the next Gemini model", async () => {
+    await Promise.resolve();
   const calls: string[] = [];
   const result = await requestWrittenGrades("prompt", "system", ["key-a", "key-b"], async (url, init) => {
+    await Promise.resolve();
     calls.push(`${new URL(String(url)).pathname}:${new Headers(init?.headers).get("x-goog-api-key")}`);
     if (calls.length === 1) return new Response("busy", { status: 429 });
     return Response.json({ candidates: [{ content: { parts: [{ text: '{"results":[]}' }] } }] });
@@ -19,6 +21,7 @@ Deno.test("written grading rotates keys before falling back to the next Gemini m
 Deno.test("written grading tries the fallback model after all keys fail on the first model", async () => {
   const models: string[] = [];
   const result = await requestWrittenGrades("prompt", "system", ["key-a"], async (url) => {
+    await Promise.resolve();
     const model = String(url).match(/models\/([^:]+)/)?.[1] ?? "";
     models.push(model);
     if (models.length === 1) return new Response("unavailable", { status: 503 });
