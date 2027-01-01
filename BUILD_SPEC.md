@@ -1367,3 +1367,16 @@ Checked: 130 Vitest tests and the AI V2 build pass, `deno lint` clean on the new
 6. **A section with no questions shows "Understood".** Leave it out of the results.
 
 Tests: add behaviour tests for 1, 2, 3 and 4 (run the logic with a fake client; string matching on the source does not cover them).
+
+## CURRENT TASK: quiz sections, harder options, clearer feedback (Claude, 2027-01-01)
+
+Owner tested Phase 5 and it works. Keep the order (all multiple choice, then all written). Three changes:
+
+1. **Sections must be obvious** (`SectionQuiz.tsx`, choice, written and results screens). Each section is its own visually separate block with a prominent header "Section N of M · <title>". N is the section's position in the lesson and is the same on all three screens. Number questions continuously within a screen (1, 2, 3, 4), not restarting at 1 in each section. Readable at 393px width.
+2. **Harder wrong options** (quiz generation prompt in `build-lesson-cards`). Each wrong option must be something a student who half-understood the section could believe: a real mix-up between ideas in that section, a true statement that does not answer this question, or cause and effect swapped. No absurd or obviously extreme options ("permanent", "all", "automatically upgrades"). All four similar in length and grammar. Exactly one is correct from the card. Existing question checks still apply. Do not rebuild existing quizzes: the owner decides when.
+3. **Feedback names what was missed** (written grading prompt). When marking points are not covered, even on a "good" verdict, feedback ends with "You left out: <the missed ideas in plain words>". Nothing missed: no such line. Keep the length limit and JSON shape. Judge only against the stored marking points.
+
+Acceptance: tests for section numbering and continuous question numbering; prompt tests for 2 and 3; Vitest, both builds, `deno lint` and CI pass.
+Rules: development only; no deploys or migrations; don't edit `supabase/functions/tutor-v2/` or `_shared/groq*`.
+Needs deploy (Claude/owner): `build-lesson-cards`, `grade-quiz`.
+Questions: none. Report back below.
