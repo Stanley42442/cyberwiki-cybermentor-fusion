@@ -482,3 +482,21 @@ Deno.test("sections with no approved quiz questions are omitted from results", (
   assertEquals(results.map((section) => section.section_id), ["s1", "s2"]);
   assertEquals(buildSectionResults([sections[1]], [], []).length, 0);
 });
+
+
+Deno.test("question snapshots reject attempts after any approved question ID changes", () => {
+  const saved = {
+    status: "mcq_locked",
+    mcq_answers: { m1: 0, m2: 1 },
+    written_answers: {},
+    results: { question_ids: ["m1", "w1", "m2", "w2"] },
+  };
+  assertEquals(resumableQuizAttempt(questions, saved), saved);
+  assertEquals(
+    resumableQuizAttempt(questions, {
+      ...saved,
+      results: { question_ids: ["m1", "w1", "m2", "new-written"] },
+    }),
+    null,
+  );
+});

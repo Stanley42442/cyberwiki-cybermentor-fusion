@@ -284,10 +284,27 @@ export function canStartQuizGrade(
 
 export function isCompatibleQuizAttempt(
   questions: QuizQuestion[],
-  attempt: { mcq_answers?: unknown; written_answers?: unknown },
+  attempt: {
+    mcq_answers?: unknown;
+    written_answers?: unknown;
+    results?: unknown;
+  },
 ): boolean {
-  return validateMcqAnswers(questions, attempt.mcq_answers) &&
-    normalizeWrittenAnswers(questions, attempt.written_answers) !== null;
+  if (
+    !validateMcqAnswers(questions, attempt.mcq_answers) ||
+    normalizeWrittenAnswers(questions, attempt.written_answers) === null
+  ) return false;
+  const snapshot = attempt.results && typeof attempt.results === "object"
+    ? (attempt.results as Record<string, unknown>).question_ids
+    : null;
+  if (snapshot === undefined) return true;
+  if (!Array.isArray(snapshot) || snapshot.some((id) => typeof id !== "string")) {
+    return false;
+  }
+  const expected = questions.map((question) => question.id).sort();
+  const stored = [...snapshot].sort();
+  return expected.length === stored.length &&
+    expected.every((id, index) => id === stored[index]);
 }
 
 export function canSaveQuizDraft(

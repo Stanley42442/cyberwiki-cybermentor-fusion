@@ -323,7 +323,9 @@ Deno.serve(async (req) => {
           .update({
             written_answers: drafts,
             status: "mcq_locked",
-            results: {},
+            results: {
+            question_ids: questions.map((question) => question.id).sort(),
+          },
             updated_at: new Date().toISOString(),
           })
           .eq("id", attempt.id).eq("user_id", userId)
@@ -371,7 +373,9 @@ Deno.serve(async (req) => {
           card_id: card.id,
           mcq_answers: body.mcqAnswers,
           written_answers: {},
-          results: {},
+          results: {
+            question_ids: questions.map((question) => question.id).sort(),
+          },
           status: "mcq_locked",
         })
         .select("id,status,mcq_answers,written_answers,results,created_at")
@@ -540,6 +544,7 @@ Deno.serve(async (req) => {
 
     claimedAttemptId = attempt.id;
     claimedResults = {
+      question_ids: questions.map((question) => question.id).sort(),
       grading_error: false,
       mcq_score: mcqResults.filter((result) => result.correct).length,
       mcq_total: mcqResults.length,
@@ -610,6 +615,7 @@ Deno.serve(async (req) => {
         await sb.from("quiz_attempts").update({
           status: "grading_pending",
           results: {
+            question_ids: questions.map((question) => question.id).sort(),
             grading_error: true,
             mcq_score: mcqResults.filter((result) => result.correct).length,
             mcq_total: mcqResults.length,

@@ -118,20 +118,12 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
       setSections(response.sections ?? []);
       setAvailable(approvedQuestions.length > 0);
       const saved = response.attempt ?? null;
-      const currentMcqIds = approvedQuestions.filter((q) => q.type === "mcq").map((q) => q.id).sort();
-      const savedMcqIds = Object.keys(saved?.mcq_answers ?? {}).sort();
-      const currentWrittenIds = approvedQuestions.filter((q) => q.type === "written").map((q) => q.id).sort();
-      const savedWrittenIds = Object.keys(saved?.written_answers ?? {}).sort();
-      const resumable = saved && (saved.status === "graded" ||
-        (currentMcqIds.length === savedMcqIds.length && currentMcqIds.every((id, i) => id === savedMcqIds[i]) &&
-          currentWrittenIds.length === savedWrittenIds.length && currentWrittenIds.every((id, i) => id === savedWrittenIds[i])))
-        ? saved : null;
-      setAttempt(resumable);
-      if (resumable) {
-        setMcqAnswers(resumable.mcq_answers ?? {});
-        setWrittenAnswers(resumable.written_answers ?? {});
-        if (resumable.status === "graded") setStage("results");
-        else if (resumable.status === "grading_pending") setStage("pending");
+      setAttempt(saved);
+      if (saved) {
+        setMcqAnswers(saved.mcq_answers ?? {});
+        setWrittenAnswers(saved.written_answers ?? {});
+        if (saved.status === "graded") setStage("results");
+        else if (saved.status === "grading_pending") setStage("pending");
         else setStage("written");
       } else {
         setMcqAnswers({});
