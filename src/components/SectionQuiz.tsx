@@ -16,6 +16,7 @@ type QuizAttempt = {
   mcq_answers: Record<string, number>;
   written_answers: Record<string, string>;
   results: QuizResults | Record<string, unknown>;
+  updated_at?: string;
 };
 type WrittenResult = { question_id: string; section_id: string; verdict: "good" | "weak"; feedback: string; review_required: boolean };
 type McqResult = {
@@ -54,9 +55,25 @@ type Props = {
 async function invokeQuiz(body: Record<string, unknown>): Promise<QuizResponse> {
   const { data, error } = await supabase.functions.invoke<QuizResponse>("grade-quiz", { body });
   if (data?.error && data.status !== "grading_pending") throw Object.assign(new Error(data.error), { response: data });
-  if (error) throw error;
+  if (error) {
+    const context = (error as Error & { context?: unknown }).context;
+    if (context && typeof context === "object" && "json" in context && typeof context.json === "function") {
+      try {
+        const payload = await (context as Response).json() as QuizResponse;
+        if (payload?.error) throw Object.assign(new Error(payload.error), { response: payload });
+      } catch (cause) {
+        if (cause instanceof Error && "response" in cause) throw cause;
+      }
+    }
+    throw error;
+  }
   if (!data) throw new Error("The quiz service returned an empty response.");
   return data;
+}
+
+function isStaleGradingAttempt(updatedAt?: string): boolean {
+  const timestamp = updatedAt ? Date.parse(updatedAt) : Number.NaN;
+  return !Number.isFinite(timestamp) || Date.now() - timestamp > 90_000;
 }
 
 const MEANING: Record<SectionResult["understanding"], string> = {
@@ -101,12 +118,20 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
       setSections(response.sections ?? []);
       setAvailable(approvedQuestions.length > 0);
       const saved = response.attempt ?? null;
-      setAttempt(saved);
-      if (saved) {
-        setMcqAnswers(saved.mcq_answers ?? {});
-        setWrittenAnswers(saved.written_answers ?? {});
-        if (saved.status === "graded") setStage("results");
-        else if (saved.status === "grading_pending") setStage("pending");
+      const currentMcqIds = approvedQuestions.filter((q) => q.type === "mcq").map((q) => q.id).sort();
+      const savedMcqIds = Object.keys(saved?.mcq_answers ?? {}).sort();
+      const currentWrittenIds = approvedQuestions.filter((q) => q.type === "written").map((q) => q.id).sort();
+      const savedWrittenIds = Object.keys(saved?.written_answers ?? {}).sort();
+      const resumable = saved && (saved.status === "graded" ||
+        (currentMcqIds.length === savedMcqIds.length && currentMcqIds.every((id, i) => id === savedMcqIds[i]) &&
+          currentWrittenIds.length === savedWrittenIds.length && currentWrittenIds.every((id, i) => id === savedWrittenIds[i])))
+        ? saved : null;
+      setAttempt(resumable);
+      if (resumable) {
+        setMcqAnswers(resumable.mcq_answers ?? {});
+        setWrittenAnswers(resumable.written_answers ?? {});
+        if (resumable.status === "graded") setStage("results");
+        else if (resumable.status === "grading_pending") setStage("pending");
         else setStage("written");
       } else {
         setMcqAnswers({});
@@ -373,8 +398,8 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
                   <p className="text-sm text-muted-foreground">Your locked choices and written drafts are safe. The written grader did not return a usable result, so no written feedback has been guessed.</p>
                   {attempt?.results && typeof (attempt.results as Record<string, unknown>).mcq_score === "number" && <p className="text-sm text-foreground">MCQ score: {(attempt.results as Record<string, number>).mcq_score}/{(attempt.results as Record<string, number>).mcq_total}</p>}
                   {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-                  <button type="button" onClick={() => void retryGrade()} disabled={submitting || (attempt?.results as Record<string, unknown> | null)?.grading_error !== true} className="w-full min-h-12 rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-40">
-                    {submitting ? "Retrying…" : (attempt?.results as Record<string, unknown> | null)?.grading_error === true ? "Retry grading" : "Grading in progress…"}
+                  <button type="button" onClick={() => void retryGrade()} disabled={submitting || ((attempt?.results as Record<string, unknown> | null)?.grading_error !== true && !isStaleGradingAttempt(attempt?.updated_at))} className="w-full min-h-12 rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-40">
+                    {submitting ? "Retrying…" : (attempt?.results as Record<string, unknown> | null)?.grading_error === true || isStaleGradingAttempt(attempt?.updated_at) ? "Retry grading" : "Grading in progress…"}
                   </button>
                 </div>
               )}

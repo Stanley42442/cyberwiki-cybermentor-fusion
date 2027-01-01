@@ -6,8 +6,11 @@ import {
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   buildSectionResults,
+  canSaveQuizDraft,
   canStartQuizGrade,
+  isStaleGradingClaim,
   markMcqAnswers,
+  resumableQuizAttempt,
   nextConceptMastery,
   normalizeWrittenAnswers,
   parseWrittenGrades,
@@ -352,3 +355,60 @@ function expectSectionMeanings(
     ],
   );
 }
+
+
+Deno.test("grading claims become retryable after 90 seconds without a completion", () => {
+  const now = Date.parse("2027-01-01T10:00:00.000Z");
+  assert(!canStartQuizGrade("grading_pending", { grading_error: false }, "2027-01-01T09:59:00.000Z", now));
+  assert(canStartQuizGrade("grading_pending", { grading_error: false }, "2027-01-01T09:58:29.000Z", now));
+  assert(canStartQuizGrade("grading_pending", { grading_error: true }, "2027-01-01T09:59:59.000Z", now));
+  assert(isStaleGradingClaim("not-a-date", now));
+});
+
+Deno.test("draft save uses status and updated_at compare-and-set so a late autosave cannot overwrite grading", () => {
+  const now = Date.parse("2027-01-01T10:00:00.000Z");
+  const original = "2027-01-01T09:59:00.000Z";
+  assert(canSaveQuizDraft("mcq_locked", {}, original, original, now));
+  assert(!canSaveQuizDraft("grading_pending", { grading_error: false }, original, original, now));
+  assert(!canSaveQuizDraft("graded", {}, original, original, now));
+  assert(!canSaveQuizDraft("mcq_locked", {}, "2027-01-01T09:59:01.000Z", original, now));
+});
+
+Deno.test("attempts with changed approved question IDs are ignored so a fresh quiz can start", () => {
+  const saved = { id: "old", status: "mcq_locked", mcq_answers: { m1: 0, m2: 1 }, written_answers: { w1: "draft", w2: "draft" } };
+  assertEquals(resumableQuizAttempt(questions, saved), saved);
+  assertEquals(resumableQuizAttempt(questions, { ...saved, mcq_answers: { replaced: 0 } }), null);
+  assertEquals(resumableQuizAttempt(questions, { ...saved, written_answers: { removed: "draft" } }), null);
+});
+
+Deno.test("fake attempt client refuses a late draft after a grading claim", () => {
+  class FakeAttemptClient {
+    constructor(public row: { status: string; updated_at: string; results: unknown }) {}
+    saveDraft(expectedUpdatedAt: string, now: number) {
+      if (!canSaveQuizDraft(this.row.status, this.row.results, this.row.updated_at, expectedUpdatedAt, now)) return false;
+      this.row = { ...this.row, status: "mcq_locked", updated_at: new Date(now).toISOString(), results: {} };
+      return true;
+    }
+  }
+  const fake = new FakeAttemptClient({
+    status: "grading_pending",
+    updated_at: "2027-01-01T09:59:59.000Z",
+    results: { grading_error: false },
+  });
+  assertEquals(fake.saveDraft("2027-01-01T09:59:59.000Z", Date.parse("2027-01-01T10:00:00.000Z")), false);
+});
+
+
+Deno.test("sections with no approved quiz questions are omitted from results", () => {
+  const sections = [
+    { id: "s1", title: "Has questions", position: 1 },
+    { id: "s2", title: "No questions", position: 2 },
+  ];
+  const mcq = markMcqAnswers(questions, {
+    m1: { correct_option: 0, explanation: "Bit." },
+    m2: { correct_option: 1, explanation: "Byte." },
+  }, { m1: 0, m2: 1 });
+  const results = buildSectionResults(sections, mcq, []);
+  assertEquals(results.map((section) => section.section_id), ["s1", "s2"]);
+  assertEquals(buildSectionResults([sections[1]], [], []).length, 0);
+});

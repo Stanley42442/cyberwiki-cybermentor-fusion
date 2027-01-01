@@ -111,6 +111,19 @@ describe("SectionQuiz", () => {
     });
   });
 
+  it("shows the server's quota message from a non-2xx function response", async () => {
+    invokeMock
+      .mockResolvedValueOnce({ data: { questions, sections, attempt: lockedAttempt }, error: null })
+      .mockResolvedValueOnce({ data: { attempt: lockedAttempt }, error: null })
+      .mockRejectedValueOnce(Object.assign(new Error("non-2xx status code"), {
+        context: new Response(JSON.stringify({ error: "Daily AI limit reached (20 messages)." }), { status: 429 }),
+      }));
+    render(<SectionQuiz cardId="card-1" onTeachAgain={vi.fn()} onContinue={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Resume quiz" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    expect(await screen.findByText("Daily AI limit reached (20 messages).")).toBeInTheDocument();
+  });
+
   it("keeps locked answers and enables retry when written grading fails", async () => {
     invokeMock
       .mockResolvedValueOnce({ data: { questions, sections, attempt: lockedAttempt }, error: null })

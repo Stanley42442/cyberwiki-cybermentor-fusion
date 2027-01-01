@@ -3,7 +3,9 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { buildGradeRules } from "../_shared/grade-rules.ts";
 import {
   buildSectionResults,
+  canSaveQuizDraft,
   canStartQuizGrade,
+  isCompatibleQuizAttempt,
   markMcqAnswers,
   nextConceptMastery,
   normalizeWrittenAnswers,
@@ -14,6 +16,7 @@ import {
   weakConceptResults,
   type WrittenResult,
 } from "../_shared/quiz-grading.ts";
+import { requestWrittenGrades } from "../_shared/quiz-gemini.ts";
 import {
   createTutorCallLogSink,
   scheduleTutorCallLogFlush,
@@ -33,7 +36,6 @@ const json = (body: unknown, status = 200) =>
     status,
     headers: { ...cors, "Content-Type": "application/json" },
   });
-const MODEL = "gemini-3.1-flash-lite";
 const RATE_PER_MINUTE = 20;
 const DAILY_LIMIT: Record<string, number> = {
   admin: 999,
@@ -243,6 +245,8 @@ Deno.serve(async (req) => {
   let userId = "";
   let reservedBucket: string | null = null;
   let quotaCommitted = false;
+  let claimedAttemptId: string | null = null;
+  let claimedResults: Record<string, unknown> | null = null;
 
   try {
     const authHeader = req.headers.get("Authorization") ?? "";
@@ -280,25 +284,30 @@ Deno.serve(async (req) => {
     );
 
     if (body.action === "get") {
-      const attempt = await latestAttempt(sb, userId, card.id);
+      const latest = await latestAttempt(sb, userId, card.id);
+      const attempt = latest && (
+        latest.status === "graded" ||
+        isCompatibleQuizAttempt(questions, latest)
+      ) ? latest : null;
       return json({ questions, sections, attempt });
     }
 
     if (body.action === "lock") {
       if (typeof body.attemptId === "string") {
         const { data: attempt, error } = await sb.from("quiz_attempts")
-          .select("id,status,results,written_answers")
+          .select("id,status,results,written_answers,updated_at")
           .eq("id", body.attemptId).eq("user_id", userId).eq("card_id", card.id)
           .maybeSingle();
         if (error || !attempt) {
           return json({ error: "Quiz attempt not found" }, 404);
         }
         if (body.drafts === undefined) return json({ attempt });
-        if (
-          !["mcq_locked", "grading_pending"].includes(attempt.status) ||
-          (attempt.status === "grading_pending" &&
-            attempt.results?.grading_error !== true)
-        ) {
+        if (!canSaveQuizDraft(
+          attempt.status,
+          attempt.results,
+          attempt.updated_at,
+          attempt.updated_at,
+        )) {
           return json(
             { error: "Written answers can no longer be changed" },
             409,
@@ -313,16 +322,22 @@ Deno.serve(async (req) => {
             results: {},
             updated_at: new Date().toISOString(),
           })
-          .eq("id", attempt.id).eq("user_id", userId).select(
-            "id,status,mcq_answers,written_answers,results",
-          ).maybeSingle();
+          .eq("id", attempt.id).eq("user_id", userId)
+          .eq("status", attempt.status)
+          .eq("updated_at", attempt.updated_at)
+          .select("id,status,mcq_answers,written_answers,results,updated_at")
+          .maybeSingle();
         if (saveError || !saved) {
-          throw saveError ?? new Error("Could not save written answers");
+          return json({ error: "This quiz attempt changed while saving. Refresh and retry." }, 409);
         }
         return json({ attempt: saved });
       }
 
-      const latest = await latestAttempt(sb, userId, card.id);
+      const candidate = await latestAttempt(sb, userId, card.id);
+      const latest = candidate && (
+        candidate.status === "graded" ||
+        isCompatibleQuizAttempt(questions, candidate)
+      ) ? candidate : null;
       if (latest && latest.status !== "graded") {
         if (body.retake === true) {
           return json({
@@ -376,14 +391,14 @@ Deno.serve(async (req) => {
     if (attempt.status === "graded") {
       return json({ attempt, results: attempt.results, alreadyGraded: true });
     }
-    if (!canStartQuizGrade(attempt.status, attempt.results)) {
+    if (!canStartQuizGrade(attempt.status, attempt.results, attempt.updated_at)) {
       return json({
         error:
           "Grading is already in progress or this attempt cannot be graded.",
       }, 409);
     }
-    if (!validateMcqAnswers(questions, attempt.mcq_answers)) {
-      return json({ error: "Locked multiple-choice answers are invalid" }, 409);
+    if (!isCompatibleQuizAttempt(questions, attempt)) {
+      return json({ error: "This quiz changed after the attempt was locked. Start a fresh attempt." }, 409);
     }
     const writtenAnswers = normalizeWrittenAnswers(
       questions,
@@ -498,10 +513,9 @@ Deno.serve(async (req) => {
         },
         updated_at: new Date().toISOString(),
       })
-      .eq("id", attempt.id).eq("user_id", userId).eq(
-        "updated_at",
-        attempt.updated_at,
-      )
+      .eq("id", attempt.id).eq("user_id", userId)
+      .eq("status", attempt.status)
+      .eq("updated_at", attempt.updated_at)
       .select("id").maybeSingle();
     if (pendingError || !pending) {
       await refundCall(sb, userId, reservedBucket);
@@ -511,6 +525,12 @@ Deno.serve(async (req) => {
       }, 409);
     }
 
+    claimedAttemptId = attempt.id;
+    claimedResults = {
+      grading_error: false,
+      mcq_score: mcqResults.filter((result) => result.correct).length,
+      mcq_total: mcqResults.length,
+    };
     let writtenResults: WrittenResult[] = writtenQuestions.filter((question) =>
       !writtenAnswers[question.id]?.trim()
     ).map((question) => ({
@@ -523,9 +543,7 @@ Deno.serve(async (req) => {
     }));
 
     if (nonBlankWritten.length) {
-      const keys = (Deno.env.get("GEMINI_API_KEYS") ?? "").split(",").map((
-        key,
-      ) => key.trim()).filter(Boolean);
+      const keys = (Deno.env.get("GEMINI_API_KEYS") ?? "").split(",").map((key) => key.trim()).filter(Boolean);
       const prompt = writtenPrompt;
       const system = [
         buildGradeRules(),
@@ -534,43 +552,12 @@ Deno.serve(async (req) => {
       ].join("\n\n");
       const modelStarted = Date.now();
       let output = "";
-      let modelError: string | null = keys.length
-        ? null
-        : "No Gemini grading keys are configured";
+      let usedModel = "gemini-3.1-flash-lite";
+      let modelError: string | null = null;
       try {
-        if (!keys.length) {
-          throw new Error(
-            modelError ?? "No Gemini grading keys are configured",
-          );
-        }
-        const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-goog-api-key": keys[0],
-            },
-            body: JSON.stringify({
-              system_instruction: { parts: [{ text: system }] },
-              contents: [{ role: "user", parts: [{ text: prompt }] }],
-              generationConfig: {
-                maxOutputTokens: 6000,
-                temperature: 0.1,
-                responseMimeType: "application/json",
-              },
-            }),
-            signal: AbortSignal.timeout(22_000),
-          },
-        );
-        if (!response.ok) {
-          throw new Error(`Gemini grading failed with HTTP ${response.status}`);
-        }
-        const payload = await response.json();
-        output = payload.candidates?.[0]?.content?.parts?.map((
-          part: { text?: string },
-        ) => part.text ?? "").join("") ?? "";
-        if (!output) throw new Error("Gemini returned an empty grading result");
+        const response = await requestWrittenGrades(prompt, system, keys);
+        output = response.output;
+        usedModel = response.model;
         const parsed = parseWrittenGrades(output, nonBlankWritten);
         writtenResults = [...writtenResults, ...parsed];
       } catch (error) {
@@ -589,7 +576,7 @@ Deno.serve(async (req) => {
           client: "course",
           kind: "grade-quiz",
           provider: "gemini",
-          model: MODEL,
+          model: usedModel,
           outcome: modelError ? "failed" : "ok",
           system_prompt: system,
           contents: [{ role: "user", parts: [{ text: prompt }] }],
@@ -599,10 +586,7 @@ Deno.serve(async (req) => {
           total_ms: Date.now() - modelStarted,
           error: modelError,
         });
-        scheduleTutorCallLogFlush(
-          sink,
-          (promise) => EdgeRuntime.waitUntil(promise),
-        );
+        scheduleTutorCallLogFlush(sink, (promise) => EdgeRuntime.waitUntil(promise));
       }
       if (modelError) {
         await sb.from("quiz_attempts").update({
@@ -681,6 +665,18 @@ Deno.serve(async (req) => {
       usage: { today: quota.today, limit: quota.limit },
     });
   } catch (error) {
+    if (claimedAttemptId && sb && userId) {
+      try {
+        await sb.from("quiz_attempts").update({
+          status: "grading_pending",
+          results: { ...(claimedResults ?? {}), grading_error: true },
+          updated_at: new Date().toISOString(),
+        }).eq("id", claimedAttemptId).eq("user_id", userId)
+          .eq("status", "grading_pending");
+      } catch (recoveryError) {
+        console.error("[grade-quiz] failed to release grading claim", (recoveryError as Error).message);
+      }
+    }
     if (reservedBucket && !quotaCommitted && sb && userId) {
       await refundCall(sb, userId, reservedBucket);
     }

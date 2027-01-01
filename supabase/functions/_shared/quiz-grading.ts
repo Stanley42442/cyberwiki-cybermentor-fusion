@@ -194,11 +194,12 @@ export function buildSectionResults(
   mcqResults: McqResult[],
   writtenResults: WrittenResult[],
 ): SectionResult[] {
-  return sections.map((section) => {
+  return sections.flatMap((section) => {
     const mcq = mcqResults.filter((result) => result.section_id === section.id);
     const written = writtenResults.filter((result) =>
       result.section_id === section.id
     );
+    if (mcq.length === 0 && written.length === 0) return [];
     const mcqRight = mcq.length === 0 || mcq.every((result) => result.correct);
     const writtenGood = written.length > 0 &&
       written.every((result) =>
@@ -209,7 +210,7 @@ export function buildSectionResults(
         ? "understood"
         : "probably_guessed")
       : (writtenGood ? "slip" : "reread");
-    return {
+    return [{
       section_id: section.id,
       title: section.title,
       mcq: {
@@ -219,7 +220,7 @@ export function buildSectionResults(
       },
       written,
       understanding,
-    };
+    }];
   });
 }
 
@@ -258,9 +259,54 @@ export function nextConceptMastery(
   return Math.round((previous ?? 50) * 0.6 + (correct ? 100 : 0) * 0.4);
 }
 
-export function canStartQuizGrade(status: string, results: unknown): boolean {
+export function isStaleGradingClaim(updatedAt: string | null | undefined, now = Date.now()): boolean {
+  if (!updatedAt) return true;
+  const timestamp = Date.parse(updatedAt);
+  return !Number.isFinite(timestamp) || now - timestamp > 90_000;
+}
+
+export function canStartQuizGrade(
+  status: string,
+  results: unknown,
+  updatedAt?: string | null,
+  now = Date.now(),
+): boolean {
   if (status === "mcq_locked") return true;
-  return status === "grading_pending" && !!results &&
-    typeof results === "object" &&
-    (results as Record<string, unknown>).grading_error === true;
+  return status === "grading_pending" && (
+    (!!results && typeof results === "object" &&
+      (results as Record<string, unknown>).grading_error === true) ||
+    isStaleGradingClaim(updatedAt, now)
+  );
+}
+
+export function isCompatibleQuizAttempt(
+  questions: QuizQuestion[],
+  attempt: { mcq_answers?: unknown; written_answers?: unknown },
+): boolean {
+  return validateMcqAnswers(questions, attempt.mcq_answers) &&
+    normalizeWrittenAnswers(questions, attempt.written_answers) !== null;
+}
+
+export function canSaveQuizDraft(
+  status: string,
+  results: unknown,
+  updatedAt: string | null | undefined,
+  expectedUpdatedAt: string | null | undefined,
+  now = Date.now(),
+): boolean {
+  return updatedAt === expectedUpdatedAt &&
+    (status === "mcq_locked" ||
+      (status === "grading_pending" &&
+        canStartQuizGrade(status, results, updatedAt, now)));
+}
+
+export function resumableQuizAttempt<T extends {
+  status: string;
+  mcq_answers?: unknown;
+  written_answers?: unknown;
+}>(questions: QuizQuestion[], attempt: T | null | undefined): T | null {
+  if (!attempt) return null;
+  return attempt.status === "graded" || isCompatibleQuizAttempt(questions, attempt)
+    ? attempt
+    : null;
 }
