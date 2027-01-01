@@ -112,6 +112,24 @@ export function markMcqAnswers(
   );
 }
 
+export function buildWrittenGradingPrompt(
+  written: Array<{
+    question_id: string;
+    prompt: string;
+    marking_points: string[];
+    answer: string;
+  }>,
+): string {
+  return [
+    'Return ONLY JSON: {"results":[{"verdict":"good|weak","question_id":"...","feedback":"...","review_required":false}]}',
+    "Include every supplied question ID exactly once. Set review_required=true if the stored rubric is incomplete or ambiguous; use verdict weak and explain why human review is needed.",
+    "Judge each answer only against that question's stored marking_points. Feedback must be specific, kind, concise, and at most 700 characters. Distinguish a partially correct answer from an incorrect one.",
+    'When one or more stored marking points are not covered, feedback MUST end with: "You left out: <the missed ideas in plain words>". This applies even when the verdict is "good". Name the missed ideas plainly, based only on the stored marking points, and keep the complete feedback within 700 characters.',
+    'When every stored marking point is covered, do not add a "You left out:" line.',
+    JSON.stringify(written),
+  ].join("\n\n");
+}
+
 export function parseWrittenGrades(
   raw: string,
   questions: QuizQuestion[],
