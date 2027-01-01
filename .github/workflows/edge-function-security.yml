@@ -28,7 +28,7 @@ jobs:
       - name: Test Task E student memory validation and migration safeguards
         run: deno test --allow-read=supabase/migrations,supabase/functions supabase/functions/_shared/student-memory.test.ts supabase/functions/_shared/student-memory-migration.test.ts supabase/functions/_shared/memory-update-request.test.ts
       - name: Test secure section quiz grading and retry behaviour
-        run: deno test --allow-read=supabase/migrations,supabase/functions,src supabase/functions/_shared/quiz-grading.test.ts supabase/functions/_shared/quiz-security.test.ts
+        run: deno test --allow-read=supabase/migrations,supabase/functions,src supabase/functions/_shared/quiz-grading.test.ts supabase/functions/_shared/quiz-security.test.ts supabase/functions/_shared/quiz-gemini.test.ts
       - name: Test ownership and status rules
         run: deno test supabase/functions/_shared/contribution-access.test.ts
       - name: Test tutor call log redaction and failure isolation
