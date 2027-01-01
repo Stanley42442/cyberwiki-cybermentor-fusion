@@ -286,9 +286,9 @@ Deno.serve(async (req) => {
     if (body.action === "get") {
       const latest = await latestAttempt(sb, userId, card.id);
       const attempt = latest && (
-        latest.status === "graded" ||
-        isCompatibleQuizAttempt(questions, latest)
-      )
+          latest.status === "graded" ||
+          isCompatibleQuizAttempt(questions, latest)
+        )
         ? latest
         : null;
       return json({ questions, sections, attempt });
@@ -341,9 +341,9 @@ Deno.serve(async (req) => {
 
       const candidate = await latestAttempt(sb, userId, card.id);
       const latest = candidate && (
-        candidate.status === "graded" ||
-        isCompatibleQuizAttempt(questions, candidate)
-      )
+          candidate.status === "graded" ||
+          isCompatibleQuizAttempt(questions, candidate)
+        )
         ? candidate
         : null;
       if (latest && latest.status !== "graded") {
