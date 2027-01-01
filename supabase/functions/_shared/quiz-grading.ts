@@ -297,7 +297,9 @@ export function isCompatibleQuizAttempt(
   const resultRecord = attempt.results && typeof attempt.results === "object"
     ? attempt.results as Record<string, unknown>
     : null;
-  if (!resultRecord || !Object.hasOwn(resultRecord, "question_ids")) return true;
+  if (!resultRecord || !Object.hasOwn(resultRecord, "question_ids")) {
+    return true;
+  }
   const snapshot = resultRecord.question_ids;
   if (
     !Array.isArray(snapshot) || snapshot.some((id) => typeof id !== "string")
