@@ -295,7 +295,13 @@ Deno.test("weak concept tracking uses question evidence and the existing 60/40 m
 Deno.test("a failed grading attempt can retry, but an in-flight or graded attempt cannot", () => {
   assert(canStartQuizGrade("mcq_locked", {}));
   assert(canStartQuizGrade("grading_pending", { grading_error: true }));
-  assert(!canStartQuizGrade("grading_pending", { grading_error: false }));
+  assert(
+    !canStartQuizGrade(
+      "grading_pending",
+      { grading_error: false },
+      new Date().toISOString(),
+    ),
+  );
   assert(!canStartQuizGrade("graded", { sections: [] }));
 });
 

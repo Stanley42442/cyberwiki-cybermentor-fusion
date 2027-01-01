@@ -294,10 +294,11 @@ export function isCompatibleQuizAttempt(
     !validateMcqAnswers(questions, attempt.mcq_answers) ||
     normalizeWrittenAnswers(questions, attempt.written_answers) === null
   ) return false;
-  const snapshot = attempt.results && typeof attempt.results === "object"
-    ? (attempt.results as Record<string, unknown>).question_ids
+  const resultRecord = attempt.results && typeof attempt.results === "object"
+    ? attempt.results as Record<string, unknown>
     : null;
-  if (snapshot === undefined) return true;
+  if (!resultRecord || !Object.hasOwn(resultRecord, "question_ids")) return true;
+  const snapshot = resultRecord.question_ids;
   if (
     !Array.isArray(snapshot) || snapshot.some((id) => typeof id !== "string")
   ) {
