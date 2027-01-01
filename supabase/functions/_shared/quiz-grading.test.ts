@@ -6,6 +6,7 @@ import {
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   buildSectionResults,
+  buildWrittenGradingPrompt,
   canSaveQuizDraft,
   canStartQuizGrade,
   isStaleGradingClaim,
@@ -239,6 +240,21 @@ assertThrows(() =>
     questions.filter((question) => question.type === "written"),
   )
 );
+
+Deno.test("written grading prompt names missed marking points even for good verdicts", () => {
+  const prompt = buildWrittenGradingPrompt([{
+    question_id: "w1",
+    prompt: "Explain the process.",
+    marking_points: ["The input is checked.", "The output is stored."],
+    answer: "The input is checked.",
+  }]);
+  assert(prompt.includes('When one or more stored marking points are not covered'));
+  assert(prompt.includes('feedback MUST end with: "You left out: <the missed ideas in plain words>"'));
+  assert(prompt.includes('even when the verdict is "good"'));
+  assert(prompt.includes("based only on the stored marking points"));
+  assert(prompt.includes("within 700 characters"));
+  assert(prompt.includes('When every stored marking point is covered, do not add a "You left out:" line.'));
+});
 
 Deno.test("section understanding maps MCQ and written evidence to the four outcomes", () => {
   const sections = [{ id: "s1", title: "Bits", position: 1 }, {
