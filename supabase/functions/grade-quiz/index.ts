@@ -303,6 +303,11 @@ Deno.serve(async (req) => {
         if (error || !attempt) {
           return json({ error: "Quiz attempt not found" }, 404);
         }
+        if (!isCompatibleQuizAttempt(questions, attempt)) {
+          return json({
+            error: "This quiz changed. Start a fresh attempt.",
+          }, 409);
+        }
         if (body.drafts === undefined) return json({ attempt });
         if (
           !canSaveQuizDraft(
