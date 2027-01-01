@@ -46,6 +46,26 @@ type QuizResponse = {
   mcq_total?: number;
 };
 
+export function formatQuizSectionHeading(section: QuizSection, sections: QuizSection[]): string {
+  const index = sections.findIndex((item) => item.id === section.id);
+  return `Section ${index + 1} of ${sections.length} · ${section.title}`;
+}
+
+export function numberQuizQuestions<T extends { section_id: string }>(
+  sections: QuizSection[],
+  questions: T[],
+): Array<{ section: QuizSection; questions: Array<{ question: T; number: number }> }> {
+  let number = 0;
+  return sections.flatMap((section) => {
+    const rows = questions.filter((question) => question.section_id === section.id);
+    if (!rows.length) return [];
+    return [{
+      section,
+      questions: rows.map((question) => ({ question, number: ++number })),
+    }];
+  });
+}
+
 type Props = {
   cardId: string;
   onTeachAgain: (sectionId: string) => void;
@@ -105,6 +125,8 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
   const results = attempt?.results && Array.isArray((attempt.results as QuizResults).sections)
     ? attempt.results as QuizResults
     : null;
+  const mcqBySection = useMemo(() => numberQuizQuestions(sections, mcqQuestions), [sections, mcqQuestions]);
+  const writtenBySection = useMemo(() => numberQuizQuestions(sections, writtenQuestions), [sections, writtenQuestions]);
 
   useEffect(() => {
     let cancelled = false;
@@ -314,15 +336,12 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
               {stage === "mcq" && (
                 <>
                   <p className="text-sm text-muted-foreground">Answer the multiple-choice questions from every section. Once locked, these answers cannot be changed. Correctness is hidden until you submit the written part.</p>
-                  {sections.map((section) => {
-                    const rows = mcqQuestions.filter((question) => question.section_id === section.id);
-                    if (!rows.length) return null;
-                    return (
-                      <section key={section.id} className="flex flex-col gap-3">
-                        <h3 className="font-semibold text-sm text-foreground">{section.title}</h3>
-                        {rows.map((question, index) => (
-                          <article key={question.id} className="rounded-xl border border-border p-3 sm:p-4">
-                            <p className="text-sm font-medium leading-relaxed mb-3">{index + 1}. {question.prompt}</p>
+                  {mcqBySection.map(({ section, questions: rows }) => (
+                    <section key={section.id} className="flex flex-col gap-3 rounded-xl border border-border p-3 sm:p-4">
+                      <h3 className="rounded-lg border-l-4 border-primary bg-primary/5 px-3 py-3 text-base font-bold leading-snug text-foreground">{formatQuizSectionHeading(section, sections)}</h3>
+                      {rows.map(({ question, number }) => (
+                        <article key={question.id} className="rounded-xl border border-border p-3 sm:p-4">
+                          <p className="text-sm font-medium leading-relaxed mb-3">{number}. {question.prompt}</p>
                             <div className="grid grid-cols-1 gap-2">
                               {question.options.map((option, optionIndex) => (
                                 <button
@@ -337,10 +356,9 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
                               ))}
                             </div>
                           </article>
-                        ))}
-                      </section>
-                    );
-                  })}
+                      ))}
+                    </section>
+                  ))}
                   {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
                   <button type="button" onClick={() => void lockAnswers()} disabled={submitting || mcqCount !== mcqQuestions.length} className="w-full min-h-12 rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-40">
                     {submitting ? "Saving…" : `Lock answers · ${mcqCount}/${mcqQuestions.length}`}
@@ -351,15 +369,12 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
               {stage === "written" && (
                 <>
                   <p className="text-sm text-muted-foreground">The multiple-choice answers are locked. Explain your thinking below. You can leave an answer blank, but blank answers will be marked as weak.</p>
-                  {sections.map((section) => {
-                    const rows = writtenQuestions.filter((question) => question.section_id === section.id);
-                    if (!rows.length) return null;
-                    return (
-                      <section key={section.id} className="flex flex-col gap-3">
-                        <h3 className="font-semibold text-sm text-foreground">{section.title}</h3>
-                        {rows.map((question, index) => (
-                          <label key={question.id} className="rounded-xl border border-border p-3 sm:p-4 flex flex-col gap-2">
-                            <span className="text-sm font-medium leading-relaxed">{index + 1}. {question.prompt}</span>
+                  {writtenBySection.map(({ section, questions: rows }) => (
+                    <section key={section.id} className="flex flex-col gap-3 rounded-xl border border-border p-3 sm:p-4">
+                      <h3 className="rounded-lg border-l-4 border-primary bg-primary/5 px-3 py-3 text-base font-bold leading-snug text-foreground">{formatQuizSectionHeading(section, sections)}</h3>
+                      {rows.map(({ question, number }) => (
+                        <label key={question.id} className="rounded-xl border border-border p-3 sm:p-4 flex flex-col gap-2">
+                          <span className="text-sm font-medium leading-relaxed">{number}. {question.prompt}</span>
                             <textarea
                               value={writtenAnswers[question.id] ?? ""}
                               onChange={(event) => setWrittenAnswers((current) => ({ ...current, [question.id]: event.target.value.slice(0, 5000) }))}
@@ -369,10 +384,9 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
                               className="w-full min-h-24 resize-y rounded-lg border border-border bg-background px-3 py-2.5 text-sm leading-relaxed text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
                             />
                           </label>
-                        ))}
-                      </section>
-                    );
-                  })}
+                      ))}
+                    </section>
+                  ))}
                   <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
                     <span>{saving ? "Saving draft…" : "Drafts save automatically."}</span>
                     <span>{writtenQuestions.length} written question{writtenQuestions.length === 1 ? "" : "s"}</span>
@@ -402,17 +416,22 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
                     <p className="text-xs uppercase tracking-wider text-muted-foreground">Multiple-choice score</p>
                     <p className="text-3xl font-bold text-gold mt-1">{results.mcq_score}/{results.mcq_total}</p>
                   </div>
-                  {results.sections.map((section) => (
+                  {(() => {
+                    let resultQuestionNumber = 1;
+                    return results.sections.map((section) => {
+                      const sourceSection = sections.find((item) => item.id === section.section_id);
+                      return (
                     <section key={section.section_id} className="rounded-xl border border-border p-3 sm:p-4 flex flex-col gap-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <h3 className="font-semibold text-sm text-foreground">{section.title}</h3>
+                      <div className="rounded-lg border-l-4 border-primary bg-primary/5 px-3 py-3">
+                        <h3 className="font-bold text-base leading-snug text-foreground">{sourceSection ? formatQuizSectionHeading(sourceSection, sections) : section.title}</h3>
+                      </div>
                         <span className="text-xs text-muted-foreground text-right">{MEANING[section.understanding]}</span>
                       </div>
                       {section.mcq.questions.map((result) => {
                         const question = questions.find((item) => item.id === result.question_id);
                         return (
                           <div key={result.question_id} className="text-sm border-t border-border pt-3">
-                            <p className="font-medium">{question?.prompt}</p>
+                            <p className="font-medium">{resultQuestionNumber++}. {question?.prompt}</p>
                             <p className={result.correct ? "text-emerald-600 mt-1" : "text-destructive mt-1"}>
                               Your answer: {question?.options[result.selected_option] ?? "—"} · {result.correct ? "Correct" : "Incorrect"}
                             </p>
@@ -425,7 +444,7 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
                         const question = questions.find((item) => item.id === result.question_id);
                         return (
                           <div key={result.question_id} className="text-sm border-t border-border pt-3">
-                            <p className="font-medium">{question?.prompt}</p>
+                            <p className="font-medium">{resultQuestionNumber++}. {question?.prompt}</p>
                             <p className={result.review_required ? "text-amber-600 mt-1" : result.verdict === "good" ? "text-emerald-600 mt-1" : "text-amber-600 mt-1"}>{result.review_required ? "Needs human review" : result.verdict === "good" ? "Good understanding" : "Needs improvement"}</p>
                             <p className="text-muted-foreground mt-1">{result.feedback}</p>
                           </div>
@@ -437,7 +456,9 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
                         </button>
                       )}
                     </section>
-                  ))}
+                      );
+                    });
+                  })()}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button type="button" onClick={startRetake} className="min-h-11 rounded-xl border border-border px-4 py-3 text-sm font-semibold text-foreground">Retake</button>
                     <button type="button" onClick={() => { setOpen(false); onContinue(); }} className="min-h-11 rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground">Continue</button>
