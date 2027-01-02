@@ -1,4 +1,10 @@
-import { assert, assertStringIncludes } from 'jsr:@std/assert@1';
+function assert(condition: boolean): void {
+  if (!condition) throw new Error('Assertion failed');
+}
+function assertStringIncludes(actual: string, expected: string): void {
+  if (!actual.includes(expected)) throw new Error(`Expected text to include: ${expected}`);
+}
+
 
 Deno.test('tutor replies migration keeps output private and client cancellation narrow', async () => {
   const sql = await Deno.readTextFile(new URL('../../migrations/20270102000000_tutor_replies.sql', import.meta.url));
