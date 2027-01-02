@@ -24,12 +24,16 @@ Deno.test(
       "service_role",
       "BEFORE INSERT OR UPDATE",
       "NEW.tier := 'verified_student'",
-      "NEW.status := 'pending'",
+      "LECTURER-[0-9A-F]{20}",
       "NEW.tier := OLD.tier",
       "IF NOT public.is_admin(auth.uid()) THEN",
     ];
     for (const item of expected) {
       assertStringIncludes(sql, item);
+    }
+    // handle_new_user sets 'verified'; the tier guard must not override it.
+    if (sql.includes("NEW.status := 'pending'")) {
+      throw new Error("Signup status must not be forced to pending");
     }
   },
 );

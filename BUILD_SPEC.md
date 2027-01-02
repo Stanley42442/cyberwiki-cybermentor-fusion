@@ -1508,3 +1508,10 @@ Replaces `BUILD_SPEC.md` on `feat/lecturer-tier`. Do **not** merge that branch; 
 - CI: [Edge Function security](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53328971168), [client lesson flow](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53328971184), [AI V2 safety](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53328971128).
 - Pushed to `development` only; `main` untouched. No migrations applied, no functions deployed, and no `_shared/groq*` files changed.
 - **Stopped after L1.** No course ownership, outline/material upload, RAG, card generation or approval work was started.
+
+### Claude review of L1 (2027-01-02): two blockers fixed by Claude
+- The tier trigger forced `status = 'pending'` on insert, which hit every new signup (`handle_new_user` runs without a JWT).
+- `validate_mat_number` rejected `LECTURER-…`, `handle_new_user` swallowed the error, so redemption could never finish. Check the live triggers before writing migrations; string-match tests miss this.
+- For L2: `admin-action` `update_user_status` sets `tier='verified_student'` on verify; it must not downgrade a lecturer or admin.
+
+L1 accepted. Proceed to L2.

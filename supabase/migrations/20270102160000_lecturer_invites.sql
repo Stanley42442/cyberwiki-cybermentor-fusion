@@ -102,9 +102,10 @@ BEGIN
      ) = 'service_role' THEN
     RETURN NEW;
   END IF;
+  -- Only the tier is forced on insert. handle_new_user runs without a JWT and
+  -- sets status 'verified'; overriding it would leave every new signup pending.
   IF TG_OP = 'INSERT' THEN
     NEW.tier := 'verified_student';
-    NEW.status := 'pending';
     RETURN NEW;
   END IF;
   -- Admin clients may update status, but tier changes must use service-role
@@ -121,3 +122,18 @@ DROP TRIGGER IF EXISTS ensure_profile_tier_protection ON public.profiles;
 CREATE TRIGGER ensure_profile_tier_protection
   BEFORE INSERT OR UPDATE ON public.profiles
   FOR EACH ROW EXECUTE FUNCTION public.protect_profile_tier();
+
+-- Lecturers have no matric number. Without this the profile insert in
+-- handle_new_user fails silently and redemption can never complete.
+CREATE OR REPLACE FUNCTION public.validate_mat_number()
+RETURNS trigger LANGUAGE plpgsql
+AS $validate_mat_number$
+BEGIN
+  IF NEW.mat_number IS NOT NULL
+     AND NEW.mat_number <> 'deleted'
+     AND NEW.mat_number !~ '^(\d{2}/[A-Z]{2,6}/\d{3,5}|U\d{4}/\d{7}|LECTURER-[0-9A-F]{20})$' THEN
+    RAISE EXCEPTION 'Invalid mat number format. Expected format: YY/DEPT/NUMBER or UYYYY/NUMBER';
+  END IF;
+  RETURN NEW;
+END;
+$validate_mat_number$;
