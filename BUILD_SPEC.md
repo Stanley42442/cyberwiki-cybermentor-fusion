@@ -1442,3 +1442,55 @@ Questions: none. Report back below.
 - Blocker: after a disconnect, `ctrl.close()` threw, so the finished reply was saved as `failed` and refunded. All closes now use `closeReplyStream`.
 - The recovery check changed `loading` while a live request was running (8s after send, or on a retry over an old `failed` row). It now leaves live requests alone.
 - "Still finishing" no longer shows as an error; JSON calls cannot claim a reply.
+
+## CURRENT TASK: Lecturer tier (Claude, 2027-01-02; owner decisions final)
+
+Replaces `BUILD_SPEC.md` on `feat/lecturer-tier`. Do **not** merge that branch; build on `development`. Tests and exams set by lecturers are out of scope.
+
+### Decisions
+1. New `profiles.tier` value `lecturer`. Invite-only: no public link, nothing on the normal signup page.
+2. A lecturer chooses which course he uploads for. The first upload claims the course (`courses.lecturer_id`); a course claimed by someone else is refused; an admin can reassign or release it.
+3. His uploads go live at once for tutor questions (RAG), with no review.
+4. Lesson cards and quizzes built from his material are **drafts** until he (for his own courses) or an admin approves them.
+5. His material outranks student notes and AI notes.
+6. PDF, DOCX, PPTX, MD, or pasted text; 20 MB per file. Scanned PDFs with no text layer are rejected, no OCR.
+7. The release to students happens once, after this task.
+
+### Traps in the current code (read first)
+- `chat_threads.topic_id` cascades from `course_topics`: **never delete a topic**. Replacing an AI outline means archiving (`archived_at`), hiding archived topics everywhere students pick or build, and reusing the row when names match.
+- `embed-and-chunk` deletes **all** chunks of a course before inserting. Lecturer chunks must survive note re-embedding and the reverse.
+- `study_notes` is unique per course and is the card builder's only source. Do not overwrite it with lecturer text.
+- `build-lesson-cards` is admin-only, refuses regeneration, and its cron picks topics from notes. Students see only `approved` cards; keep it that way.
+- `study_notes` and `course_topics` writes are already admin-only for authenticated users; lecturer writes go through edge functions.
+
+### Database (additive migration files; Claude applies)
+- `courses.lecturer_id uuid references profiles(id)`; `course_topics.source text not null default 'ai'`, `archived_at timestamptz`.
+- `lecturer_invites` (token SHA-256 only, optional email, `expires_at`, `used_at`, `used_by`, `created_by`): RLS on, no client policies.
+- `lecturer_materials` (course, optional topic, lecturer, type, title, file path/name, extracted text, optional `must_know`, `status processing|live|failed`, failure reason): lecturer reads own rows; writes only through functions; admin all. No student access.
+- `study_note_chunks`: `source_authority text not null default 'ai'` (`lecturer|student|ai`), `material_id uuid` cascading on material delete.
+- Private bucket `lecturer-materials`, path `{uid}/...`.
+- `profiles.tier` must not be settable by any client. Check triggers, policies and client writes.
+
+### Phases (one push each; tests green; stop for Claude's review after L1)
+**L1: invite and access.** `lecturer-invite` (admin only, token shown once, 7 days) and `lecturer-redeem` (atomic single use, creates the user and profile server-side, rate limited). `/lecturer/join` renders 404 without a token. Invite form in the admin dashboard. `/lecturer` guarded for `lecturer|admin`.
+
+**L2: course, outline and material.** Lecturer picks a course. Outline upload or paste → ordered topics he can edit, then confirm (extend `extract-topics`). Material upload per topic → `process-lecturer-material` extracts, chunks, embeds, marks `live`; idempotent; on failure keep nothing and show the reason. Scanned-file message: "This file looks like a scan with no readable text. Please upload the original Word or PowerPoint file, or a text-based PDF." Remove deletes chunks and file at once. `rag-search` returns `source_authority` and puts relevant lecturer chunks first; tutor prompts state that the lecturer's material wins over notes and general knowledge.
+
+**L3: cards and approval.** "Build lesson cards" per topic, from that topic's lecturer material (plus `must_know`), using the existing cards → sections → check → quiz pipeline and quota limits. New cards are drafts. A topic that already has approved cards keeps serving them until the new set is approved; then the old set goes back to draft (not deleted). Reuse the `LessonCardsAdmin` review and approve screen for lecturers, limited server-side to courses where `courses.lecturer_id = auth.uid()`; admins keep everything. Long builds must survive closing the page or show clearly what is left to run.
+
+**L4: lecturer dashboard polish** (courses, materials, card status per topic) and a short plain-language guide page for the lecturer.
+
+### Acceptance tests
+1. No or bad/expired/used token: no signup. Two simultaneous redeems make one user.
+2. A student, or another lecturer, cannot read or change materials, storage paths, cards or approvals of a course (direct function calls and RLS).
+3. Text PDF, DOCX, PPTX, MD go `live` with `lecturer` chunks; a scanned PDF is rejected and leaves nothing behind.
+4. With lecturer and student notes on one topic, the tutor follows the lecturer.
+5. Re-embedding study notes keeps lecturer chunks; removing material removes only its own.
+6. Confirming an outline keeps every existing chat thread.
+7. A student never sees a draft card or quiz; approval swaps the set.
+8. Existing flows, both builds, Vitest, Deno tests, lint and CI pass.
+
+**Rules:** `development` only; no deploys or migrations; don't edit `_shared/groq*`.
+**Needs deploy (Claude/owner):**
+**Questions:**
+**Report back:**
