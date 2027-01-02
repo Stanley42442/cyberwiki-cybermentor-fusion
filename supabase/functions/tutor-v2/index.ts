@@ -25,7 +25,7 @@ import type { GroqCallLog } from '../_shared/groq.ts';
 import { forModel, TUTOR_MODELS } from '../_shared/gemini-models.ts';
 import { composeGeminiSystem, sanitizeGeminiErrorText, serveWithGemini, serveWithGroq, shouldTryGroqFallback, shouldTryNimFallback, tutorProviderOrder } from './provider-order.ts';
 import { onceAsync, runHedgedStream } from './hedged-stream.ts';
-import { isTutorActionId, tutorReplyDisposition } from '../_shared/tutor-replies.ts';
+import { claimTutorReply, finishTutorReply, heartbeatTutorReply, isTutorActionId } from '../_shared/tutor-replies.ts';
 
 declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
@@ -410,53 +410,18 @@ Deno.serve(async (req) => {
       const cleanupBefore = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
       const { error: cleanupError } = await sb.from('tutor_replies').delete().eq('user_id', user.id).lt('created_at', cleanupBefore);
       if (cleanupError) console.warn('[tutor-v2] old reply cleanup failed:', cleanupError.message);
-      const now = new Date().toISOString();
-      const inserted = await sb.from('tutor_replies').insert({
-        user_id: user.id, action_id: resumeActionId, status: 'generating', body: '', created_at: now, updated_at: now,
-      }).select('status,body,updated_at').maybeSingle();
-      let row = inserted.data;
-      if (inserted.error && inserted.error.code !== '23505') {
-        console.error('[tutor-v2] durable reply claim failed:', inserted.error.message);
-        return errRes('Could not save the tutor reply state. Please retry.', 503);
+      const claim = await claimTutorReply(sb, user.id, resumeActionId);
+      if (claim.kind === 'error') {
+        console.error('[tutor-v2] durable reply claim failed:', claim.message);
+        return errRes('Could not safely claim the saved tutor action. Please retry.', 503);
       }
-      if (!row) {
-        const existing = await sb.from('tutor_replies').select('status,body,updated_at')
-          .eq('user_id', user.id).eq('action_id', resumeActionId).maybeSingle();
-        if (existing.error) return errRes('Could not read the saved tutor reply.', 503);
-        row = existing.data;
-      }
-      if (!inserted.data) {
-      const disposition = tutorReplyDisposition(row);
-      if (disposition === 'done') {
-        return new Response(JSON.stringify({ resume: { status: 'done', body: row.body ?? '' } }),
+      if (claim.kind === 'done') {
+        return new Response(JSON.stringify({ resume: { status: 'done', body: claim.body } }),
           { headers: { ...cors, 'Content-Type': 'application/json' } });
       }
-      if (disposition === 'generating') {
-        return new Response(JSON.stringify({ resume: { status: 'generating', updated_at: row.updated_at } }),
+      if (claim.kind === 'generating') {
+        return new Response(JSON.stringify({ resume: { status: 'generating', updated_at: claim.updatedAt } }),
           { status: 202, headers: { ...cors, 'Content-Type': 'application/json' } });
-      }
-      let claim = sb.from('tutor_replies').update({ status: 'generating', body: '', updated_at: now })
-        .eq('user_id', user.id).eq('action_id', resumeActionId);
-      if (row?.status === 'generating') {
-        claim = claim.eq('status', 'generating').lt('updated_at', new Date(Date.now() - 90_000).toISOString());
-      } else {
-        claim = claim.in('status', ['failed', 'cancelled']);
-      }
-      const { data: claimed, error: claimError } = await claim.select('status,body,updated_at').maybeSingle();
-      if (claimError) return errRes('Could not resume the saved tutor reply.', 503);
-      if (!claimed) {
-        const current = await sb.from('tutor_replies').select('status,body,updated_at')
-          .eq('user_id', user.id).eq('action_id', resumeActionId).maybeSingle();
-        if (current.data?.status === 'done') {
-          return new Response(JSON.stringify({ resume: { status: 'done', body: current.data.body ?? '' } }),
-            { headers: { ...cors, 'Content-Type': 'application/json' } });
-        }
-        if (current.data?.status === 'generating') {
-          return new Response(JSON.stringify({ resume: { status: 'generating', updated_at: current.data.updated_at } }),
-            { status: 202, headers: { ...cors, 'Content-Type': 'application/json' } });
-        }
-        return errRes('The saved tutor action could not be claimed. Use the recovery button to retry.', 409);
-      }
       }
     }
 
@@ -645,11 +610,9 @@ Deno.serve(async (req) => {
           }
         };
         const heartbeat = resumeActionId ? setInterval(() => {
-          void sb.from('tutor_replies').update({ updated_at: new Date().toISOString() })
-            .eq('user_id', user.id).eq('action_id', resumeActionId).eq('status', 'generating')
-            .then(({ error }: { error: { message: string } | null }) => {
-              if (error) console.warn('[tutor-v2] reply heartbeat failed:', error.message);
-            });
+          void heartbeatTutorReply(sb, user.id, resumeActionId).catch(error => {
+            console.warn('[tutor-v2] reply heartbeat failed:', (error as Error).message);
+          });
         }, 20_000) : null;
         let sentAny = false;
         let anyTextEmitted = false;
@@ -1082,12 +1045,11 @@ Deno.serve(async (req) => {
           if (heartbeat) clearInterval(heartbeat);
           if (resumeActionId) {
             const body = durableText + (durableCallouts ? '\\n\\n<!--TUTOR_CALLOUTS_START-->\\n' + durableCallouts : '');
-            const update = durableFailed
-              ? { status: 'failed', updated_at: new Date().toISOString() }
-              : { status: 'done', body, updated_at: new Date().toISOString() };
-            const { error } = await sb.from('tutor_replies').update(update)
-              .eq('user_id', user.id).eq('action_id', resumeActionId).eq('status', 'generating');
-            if (error) console.error('[tutor-v2] durable reply finalization failed:', error.message);
+            void finishTutorReply(sb, user.id, resumeActionId, body, durableFailed).then(applied => {
+              if (!applied) console.info('[tutor-v2] reply finalization skipped because the action was cancelled or already finalized');
+            }).catch(error => {
+              console.error('[tutor-v2] durable reply finalization failed:', (error as Error).message);
+            });
           }
         }
         if (!streamClientClosed) ctrl.close();
