@@ -27,7 +27,7 @@ export async function sha256Hex(value: string): Promise<string> {
   ).join("");
 }
 
-export async function hashLecturerInviteToken(token: string): Promise<string> {
+export function hashLecturerInviteToken(token: string): Promise<string> {
   if (!isLecturerInviteToken(token)) throw new Error("Invalid invite token");
   return sha256Hex(token);
 }
