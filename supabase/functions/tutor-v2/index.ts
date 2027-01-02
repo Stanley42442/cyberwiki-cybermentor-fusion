@@ -1044,12 +1044,13 @@ Deno.serve(async (req) => {
         } finally {
           if (heartbeat) clearInterval(heartbeat);
           if (resumeActionId) {
-            const body = durableText + (durableCallouts ? '\\n\\n<!--TUTOR_CALLOUTS_START-->\\n' + durableCallouts : '');
-            void finishTutorReply(sb, user.id, resumeActionId, body, durableFailed).then(applied => {
+            const body = durableText + (durableCallouts ? '\n\n<!--TUTOR_CALLOUTS_START-->\n' + durableCallouts : '');
+            try {
+              const applied = await finishTutorReply(sb, user.id, resumeActionId, body, durableFailed);
               if (!applied) console.info('[tutor-v2] reply finalization skipped because the action was cancelled or already finalized');
-            }).catch(error => {
+            } catch (error) {
               console.error('[tutor-v2] durable reply finalization failed:', (error as Error).message);
-            });
+            }
           }
         }
         if (!streamClientClosed) ctrl.close();
