@@ -29,7 +29,7 @@ create policy "Users cancel own tutor replies" on public.tutor_replies
   using ((select auth.uid()) = user_id)
   with check ((select auth.uid()) = user_id and status = 'cancelled');
 
-revoke all on table public.tutor_replies from anon, authenticated;
+revoke all on table public.tutor_replies from public, anon, authenticated;
 grant select on table public.tutor_replies to authenticated;
 -- Column-level permission prevents clients from changing body, ownership or timestamps.
 grant update (status) on table public.tutor_replies to authenticated;
