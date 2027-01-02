@@ -250,6 +250,21 @@ export function clearPendingLessonAction(state: LessonFlowState): LessonFlowStat
  * Deterministic UUID-shaped identifier for one logical lesson operation.
  * Identical state + intent on two devices produces the same action/thread id.
  */
+/** Messages the app writes for students. The error card shows these word for word. */
+export const SAVED_ACTION_MESSAGE = 'Finish the saved lesson action first. Its recovery button is still available below.';
+export const SECTION_GONE_MESSAGE = 'That approved quiz section is no longer available. Reload the lesson.';
+export const STUDENT_FACING_MESSAGES: readonly string[] = [SAVED_ACTION_MESSAGE, SECTION_GONE_MESSAGE];
+
+/**
+ * An unfinished action blocks new messages so it cannot be overwritten. Re-teaching a
+ * quiz section is the exception to a stalled move to the next block: it stays in this
+ * block, and the move is still offered again when the re-teach ends.
+ */
+export function isBlockedByPendingAction(pending: PendingLessonAction | null | undefined, text: string): boolean {
+  if (!pending) return false;
+  return !(pending.kind === 'next_block' && text.startsWith('[SECTION_RETEACH:'));
+}
+
 export function stableLessonId(seed: string): string {
   const hash = (value: string, initial: number) => {
     let result = initial >>> 0;

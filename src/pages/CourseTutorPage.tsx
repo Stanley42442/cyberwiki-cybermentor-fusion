@@ -37,11 +37,14 @@ import { buildCheckRegenerationInstruction, buildFinishedBlockInstruction, build
 import { buildStructuredStagePrompt } from '@/lib/ai/prompts/structured';
 import { buildSectionedLessonState, buildSectionReteachState, finishSectionReteach, formatApprovedSectionsMaterial, renderStoredOverview, shouldAppendUnderstandingPrompt, stripClosingQuestion, stripSectionedLogicCheck, stripTrailingButtonPrompt, validateSectionedTeachingReply } from '@/lib/sectionedLesson';
 import { isActualTutorSafetyBlock } from '@/lib/ai/tutorSafety';
-import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, canContinueLesson, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, resolveTopicBlocks, buildAdaptiveLessonPlannerContext, type LessonFlowState } from '@/lib/lessonFlow';
+import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, canContinueLesson, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, resolveTopicBlocks, buildAdaptiveLessonPlannerContext, isBlockedByPendingAction, SAVED_ACTION_MESSAGE, SECTION_GONE_MESSAGE, STUDENT_FACING_MESSAGES, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
 function friendlyError(raw: string): { title: string; message: string; canRetry: boolean } {
   const m = raw.toLowerCase();
+
+  if (STUDENT_FACING_MESSAGES.includes(raw))
+    return { title: 'One thing first', message: raw, canRetry: false };
 
   // ── Network & connectivity ─────────────────────────────────────────────────
   if (m.includes('networkerror') || m.includes('failed to fetch') || m.includes('load failed'))
@@ -1900,8 +1903,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
   const send = async (overrideText?: string, isRetry = false) => {
     const text = (overrideText ?? input).trim();
     if (!text || loading || !activeTopic || !activeCourseId) return;
-    if (AI_V2 && mode === 'learn' && lessonFlow?.pendingAction && !isRetry) {
-      setError('Finish the saved lesson action first. Its recovery button is still available below.');
+    if (AI_V2 && mode === 'learn' && !isRetry && isBlockedByPendingAction(lessonFlow?.pendingAction, text)) {
+      setError(SAVED_ACTION_MESSAGE);
       return;
     }
     lastSentTextRef.current = text;
@@ -2082,7 +2085,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         }
         if (sectionReteachMatch && flowForCall?.sectioned) {
           const reteachState = buildSectionReteachState(flowForCall, sectionReteachMatch[1]);
-          if (!reteachState) throw new Error('That approved quiz section is no longer available. Reload the lesson.');
+          if (!reteachState) throw new Error(SECTION_GONE_MESSAGE);
           flowForCall = reteachState;
           setLessonFlow(flowForCall);
           await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);

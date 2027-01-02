@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   LOGIC_CHECKS_PER_BLOCK,
+  isBlockedByPendingAction,
   buildTeachingContinuityContext,
   hasReusableLessonPlan,
   isLikelyTruncatedResponse,
@@ -452,5 +453,20 @@ describe("adaptive lesson planner context", () => {
     expect(prompt).toContain("Block: Early Mechanical Calculation\n\nTopic: Genesis of Computation");
     expect(prompt).toContain("Lesson card content: The abacus uses beads.\n\nLesson card key points:");
     expect(prompt).not.toContain("\n  \n  ");
+  });
+});
+
+describe('isBlockedByPendingAction', () => {
+  const pending = (kind: 'next_block' | 'retry_response') => ({ id: 'a', kind, text: 'Ready for X', createdAt: '2027-01-01T00:00:00Z' });
+  const reteach = '[SECTION_RETEACH:df11d2c3-0000-4000-8000-000000000000]';
+
+  it('lets a section be re-taught while a move to the next block is stalled', () => {
+    expect(isBlockedByPendingAction(pending('next_block'), reteach)).toBe(false);
+  });
+
+  it('still blocks other messages and other unfinished actions', () => {
+    expect(isBlockedByPendingAction(pending('next_block'), 'what is a kernel?')).toBe(true);
+    expect(isBlockedByPendingAction(pending('retry_response'), reteach)).toBe(true);
+    expect(isBlockedByPendingAction(null, 'hello')).toBe(false);
   });
 });
