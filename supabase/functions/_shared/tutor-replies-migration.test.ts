@@ -12,6 +12,7 @@ Deno.test('tutor replies migration keeps output private and client cancellation 
   assertStringIncludes(sql, 'enable row level security');
   assertStringIncludes(sql, 'using ((select auth.uid()) = user_id)');
   assertStringIncludes(sql, 'with check ((select auth.uid()) = user_id and status = \'cancelled\')');
+  assertStringIncludes(sql, 'revoke all on table public.tutor_replies from public, anon, authenticated');
   assertStringIncludes(sql, 'grant select on table public.tutor_replies to authenticated');
   assertStringIncludes(sql, 'grant update (status) on table public.tutor_replies to authenticated');
   assertStringIncludes(sql, 'grant all on table public.tutor_replies to service_role');
