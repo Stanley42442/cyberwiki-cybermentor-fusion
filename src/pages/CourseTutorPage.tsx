@@ -1924,7 +1924,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
   // setInput(x) then defers to send() via setTimeout would still capture the
   // OLD `input` value from the render where that closure was created, not
   // the value just set. Passing the text explicitly sidesteps the staleness.
-  const send = async (overrideText?: string, isRetry = false) => {
+  const send = async (overrideText?: string, isRetry = false, recoveredBody?: string) => {
     const text = (overrideText ?? input).trim();
     if (!text || (loading && !isRetry) || !activeTopic || !activeCourseId) return;
     if (isRetry && lessonFlow?.pendingAction?.id === cancelledActionRef.current) cancelledActionRef.current = null;
@@ -2430,26 +2430,44 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         structuredPrompt,
         isSectionedFlow ? flowForCall?.sectioned?.sectionIds : null,
       );
-      let reply = await callAIStream(systemPrompt, modelHistory, (partial) => {
-        if (partial === '') {
-          // Reset signal from server — model failed after already streaming content.
-          // Wipe both refs so the drain timer clears the display before the next
-          // model's response starts arriving into a blank slate.
-          streamRecvRef.current = '';
-          streamDispRef.current = '';
-          return;
+      let reply: string;
+      if (recoveredBody !== undefined) {
+        // Recovered output follows this exact post-processing path; only the transport is skipped.
+        const saved = splitTutorReplyBody(recoveredBody);
+        reply = saved.text;
+        callouts = saved.callouts;
+        const marker = reply.indexOf('[RESPONSE_START]');
+        if (lessonIntent !== 'check') {
+          streamRecvRef.current = marker !== -1 ? reply.slice(marker + 17).trimStart() : stripAIThinking(reply);
         }
-        const midx = partial.indexOf('[RESPONSE_START]');
-        if (lessonIntent === 'check') {
-          // The first-check request is not an answer evaluation; keep all model text hidden until sanitized.
-          streamRecvRef.current = '';
-          return;
+        if (callouts) {
+          if (streamTimerRef.current) { clearInterval(streamTimerRef.current); streamTimerRef.current = null; }
+          teachingSoFar = stripAIThinking(parseBlockGate(streamRecvRef.current).reply);
+          setStreamingContent(insertCallouts(teachingSoFar, callouts));
         }
-        if (midx !== -1) {
-          streamRecvRef.current = partial.slice(midx + 17).trimStart();
-        }
-        // No marker yet: keep streamRecvRef empty so drain shows nothing (hides thinking bullets).
-      }, setAiUsage, 'chat', controller.signal, 1, extras);
+        streamDoneRef.current = true;
+      } else {
+        reply = await callAIStream(systemPrompt, modelHistory, (partial) => {
+          if (partial === '') {
+            // Reset signal from server — model failed after already streaming content.
+            // Wipe both refs so the drain timer clears the display before the next
+            // model's response starts arriving into a blank slate.
+            streamRecvRef.current = '';
+            streamDispRef.current = '';
+            return;
+          }
+          const midx = partial.indexOf('[RESPONSE_START]');
+          if (lessonIntent === 'check') {
+            // The first-check request is not an answer evaluation; keep all model text hidden until sanitized.
+            streamRecvRef.current = '';
+            return;
+          }
+          if (midx !== -1) {
+            streamRecvRef.current = partial.slice(midx + 17).trimStart();
+          }
+          // No marker yet: keep streamRecvRef empty so drain shows nothing (hides thinking bullets).
+        }, setAiUsage, 'chat', controller.signal, 1, extras);
+      }
       if (!callouts) {
         // Do not expose an unsolicited verdict while the first Logic Check is being generated.
         streamRecvRef.current = lessonIntent === 'check' ? '' : stripAIThinking(reply);
@@ -2708,7 +2726,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     setLoading(false);
   };
 
-  const sendRef = useRef<(text?: string, isRetry?: boolean) => Promise<void>>(async () => {});
+  const sendRef = useRef<(text?: string, isRetry?: boolean, recoveredBody?: string) => Promise<void>>(async () => {});
   sendRef.current = send;
   const resumeAttemptRef = useRef<string | null>(null);
   const resumePollStartedRef = useRef<{ id: string; startedAt: number } | null>(null);
@@ -2729,7 +2747,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     const poll = async () => {
       if (!live || document.visibilityState !== 'visible') return;
       const { data, error: readError } = await supabase.from('tutor_replies')
-        .select('status,updated_at')
+        .select('status,updated_at,body')
         .eq('user_id', user.id).eq('action_id', pending.id).maybeSingle();
       if (!live) return;
       if (readError) {
@@ -2746,7 +2764,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         if (resumeAttemptRef.current !== pending.id) {
           resumeAttemptRef.current = pending.id;
           setLoading(false);
-          void sendRef.current(pending.text, true);
+          void sendRef.current(pending.text, true, typeof data.body === 'string' ? data.body : '');
         }
         return;
       }
