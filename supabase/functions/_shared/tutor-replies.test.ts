@@ -93,7 +93,7 @@ Deno.test('a disconnected stream can save its full body after the client is gone
   const store = new FakeReplyStore();
   const actionId = '4e2d1a8f-6f6d-4c21-9f2e-88e0c12a1234';
   assertEquals((await claimTutorReply(store, 'student-1', actionId)).kind, 'claimed');
-  const body = '[RESPONSE_START]\\nThe complete tutor reply.\\n\\n<!--TUTOR_CALLOUTS_START-->\\nVocabulary: gear ratio';
+  const body = '[RESPONSE_START]\nThe complete tutor reply.\n\n<!--TUTOR_CALLOUTS_START-->\nVocabulary: gear ratio';
   assertEquals(await finishTutorReply(store, 'student-1', actionId, body), true);
   const row = store.rows.get('student-1:' + actionId);
   assertEquals(row?.status, 'done');
