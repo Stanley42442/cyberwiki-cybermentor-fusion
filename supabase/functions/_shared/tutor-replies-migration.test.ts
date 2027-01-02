@@ -1,4 +1,4 @@
-import { assert, assertStringIncludes } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assert, assertStringIncludes } from 'jsr:@std/assert@1';
 
 Deno.test('tutor replies migration keeps output private and client cancellation narrow', async () => {
   const sql = await Deno.readTextFile(new URL('../../migrations/20270102000000_tutor_replies.sql', import.meta.url));
