@@ -1353,6 +1353,33 @@ export type Database = {
           },
         ]
       }
+      tutor_replies: {
+        Row: {
+          action_id: string
+          body: string
+          created_at: string
+          status: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          action_id: string
+          body?: string
+          created_at?: string
+          status?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          action_id?: string
+          body?: string
+          created_at?: string
+          status?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       student_memory: {
         Row: { data: Json; updated_at: string; user_id: string }
         Insert: { data?: Json; updated_at?: string; user_id: string }
