@@ -1,0 +1,13 @@
+import { assert, assertStringIncludes } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+
+Deno.test('tutor replies migration keeps output private and client cancellation narrow', async () => {
+  const sql = await Deno.readTextFile(new URL('../../migrations/20270102000000_tutor_replies.sql', import.meta.url));
+  assertStringIncludes(sql, 'primary key (user_id, action_id)');
+  assertStringIncludes(sql, 'enable row level security');
+  assertStringIncludes(sql, 'using ((select auth.uid()) = user_id)');
+  assertStringIncludes(sql, 'with check ((select auth.uid()) = user_id and status = \'cancelled\')');
+  assertStringIncludes(sql, 'grant select on table public.tutor_replies to authenticated');
+  assertStringIncludes(sql, 'grant update (status) on table public.tutor_replies to authenticated');
+  assertStringIncludes(sql, 'grant all on table public.tutor_replies to service_role');
+  assert(!/grant\s+(?:insert|all)\s+on\s+table\s+public\.tutor_replies\s+to\s+authenticated/i.test(sql));
+});
