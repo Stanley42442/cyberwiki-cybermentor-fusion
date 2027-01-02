@@ -29,6 +29,18 @@ export type TutorReplyClaim =
   | { kind: 'generating'; updatedAt: string | null }
   | { kind: 'error'; message: string };
 
+/**
+ * Closing a stream the client already left throws. That must never turn a finished
+ * reply into a failed one, so every close goes through here.
+ */
+export function closeReplyStream(ctrl: { close(): void }): void {
+  try {
+    ctrl.close();
+  } catch {
+    // The reader is gone; the saved reply is what matters now.
+  }
+}
+
 export function isTutorReplyStale(updatedAt: string | null | undefined, now = Date.now()): boolean {
   if (!updatedAt) return true;
   const timestamp = Date.parse(updatedAt);

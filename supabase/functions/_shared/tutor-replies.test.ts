@@ -2,7 +2,7 @@ function assertEquals(actual: unknown, expected: unknown): void {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`Expected ${JSON.stringify(expected)}, received ${JSON.stringify(actual)}`);
 }
 
-import { claimTutorReply, finishTutorReply, isTutorActionId, isTutorReplyStale, tutorReplyDisposition, type TutorReplyRow } from './tutor-replies.ts';
+import { claimTutorReply, closeReplyStream, finishTutorReply, isTutorActionId, isTutorReplyStale, tutorReplyDisposition, type TutorReplyRow } from './tutor-replies.ts';
 
 Deno.test('completed replies are reusable and never regenerated', () => {
   assertEquals(tutorReplyDisposition({ status: 'done', body: 'saved' }), 'done');
@@ -114,4 +114,20 @@ Deno.test('Stop wins over a late completion so a cancelled reply is never applie
   row.status = 'cancelled';
   assertEquals(await finishTutorReply(store, 'student-1', actionId, 'must not apply'), false);
   assertEquals(row.status, 'cancelled');
+});
+
+Deno.test("closing a stream the student left does not throw", async () => {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({
+    start(value) {
+      controller = value;
+    },
+  });
+  await stream.cancel();
+  closeReplyStream(controller);
+});
+
+Deno.test("tutor-v2 never closes its stream unguarded", async () => {
+  const source = await Deno.readTextFile(new URL("../tutor-v2/index.ts", import.meta.url));
+  if (source.includes("ctrl.close()")) throw new Error("Use closeReplyStream(ctrl)");
 });

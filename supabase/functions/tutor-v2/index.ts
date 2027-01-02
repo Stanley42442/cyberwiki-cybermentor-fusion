@@ -25,7 +25,7 @@ import type { GroqCallLog } from '../_shared/groq.ts';
 import { forModel, TUTOR_MODELS } from '../_shared/gemini-models.ts';
 import { composeGeminiSystem, sanitizeGeminiErrorText, serveWithGemini, serveWithGroq, shouldTryGroqFallback, shouldTryNimFallback, tutorProviderOrder } from './provider-order.ts';
 import { onceAsync, runHedgedStream } from './hedged-stream.ts';
-import { claimTutorReply, finishTutorReply, heartbeatTutorReply, isTutorActionId, type TutorReplyClient } from '../_shared/tutor-replies.ts';
+import { claimTutorReply, closeReplyStream, finishTutorReply, heartbeatTutorReply, isTutorActionId, type TutorReplyClient } from '../_shared/tutor-replies.ts';
 
 declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
@@ -313,8 +313,9 @@ Deno.serve(async (req) => {
       json?: boolean;                  // quiz / exam / marking
       followup?: { system?: string };  // callouts, streamed after the teaching, same charge
     };
-    const resumeActionId = body.v2?.resume?.actionId;
-    if (body.v2?.resume && !isTutorActionId(resumeActionId)) return errRes('v2.resume.actionId must be a UUID', 400);
+    // JSON calls return in one piece and never finalize a saved reply, so they cannot claim one.
+    const resumeActionId = body.json ? undefined : body.v2?.resume?.actionId;
+    if (body.v2?.resume && !body.json && !isTutorActionId(resumeActionId)) return errRes('v2.resume.actionId must be a UUID', 400);
     if (!body.contents?.length) return errRes('contents array required', 400);
     if (JSON.stringify(body).length > 200_000) return errRes('Payload too large', 413);
     const requestKind = body.v2?.kind ?? (body.json ? 'json' : 'teach');
@@ -657,7 +658,7 @@ Deno.serve(async (req) => {
               send({ finish: result.finishReason });
               send({ usage: { today: rl.today, limit: rl.limit } });
               flushLogs();
-          if (!streamClientClosed) ctrl.close();
+          closeReplyStream(ctrl);
               return;
             } catch (e) {
               errs.push(`groq: ${redactSecrets((e as Error).message).slice(0, 220)}`);
@@ -665,7 +666,7 @@ Deno.serve(async (req) => {
                 await refund();
                 send({ error: `stream interrupted: ${(e as Error).message}` });
                 flushLogs();
-          ctrl.close();
+          closeReplyStream(ctrl);
                 return;
               }
             }
@@ -694,7 +695,7 @@ Deno.serve(async (req) => {
               send({ finish: result.finishReason });
               send({ usage: { today: rl.today, limit: rl.limit } });
               flushLogs();
-          ctrl.close();
+          closeReplyStream(ctrl);
               return;
             } catch (error) {
               errs.push(logNimFailure(requestKind, error));
@@ -702,7 +703,7 @@ Deno.serve(async (req) => {
                 await refund();
                 send({ error: 'NIM stream interrupted after visible output; retry the request.' });
                 flushLogs();
-          ctrl.close();
+          closeReplyStream(ctrl);
                 return;
               }
             }
@@ -901,7 +902,7 @@ Deno.serve(async (req) => {
                 await refund();
                 send({ error: 'Gemini stream interrupted after the winning model started; retry the request.' });
                 flushLogs();
-          ctrl.close();
+          closeReplyStream(ctrl);
                 return 'done';
               }
             }
@@ -942,7 +943,7 @@ Deno.serve(async (req) => {
               send({ usage: { today: rl.today, limit: rl.limit } });
               console.info(`[tutor-v2] done kind=${requestKind} client=${requestClient} request_id=${requestId} model=${result.model} hedge_used=${geminiResult.hedged} total_ms=${Date.now() - t0} chars=${result.chars}`);
               flushLogs();
-          ctrl.close();
+          closeReplyStream(ctrl);
               return 'done';
             }
           }
@@ -973,7 +974,7 @@ Deno.serve(async (req) => {
               send({ finish: result.finishReason });
               send({ usage: { today: rl.today, limit: rl.limit } });
               flushLogs();
-          ctrl.close();
+          closeReplyStream(ctrl);
               return;
             } catch (error) {
               errs.push(logNimFailure(requestKind, error));
@@ -981,7 +982,7 @@ Deno.serve(async (req) => {
                 await refund();
                 send({ error: 'NIM stream interrupted after visible output; retry the request.' });
                 flushLogs();
-          ctrl.close();
+          closeReplyStream(ctrl);
                 return;
               }
             }
@@ -1022,7 +1023,7 @@ Deno.serve(async (req) => {
               send({ finish: result.finishReason });
               send({ usage: { today: rl.today, limit: rl.limit } });
               flushLogs();
-          ctrl.close();
+          closeReplyStream(ctrl);
               return;
             } catch (e) {
               errs.push(`groq fallback: ${redactSecrets((e as Error).message).slice(0, 220)}`);
@@ -1030,7 +1031,7 @@ Deno.serve(async (req) => {
                 await refund();
                 send({ error: `stream interrupted: ${(e as Error).message}` });
                 flushLogs();
-          ctrl.close();
+          closeReplyStream(ctrl);
                 return;
               }
             }
@@ -1056,7 +1057,7 @@ Deno.serve(async (req) => {
             }
           }
         }
-        if (!streamClientClosed) ctrl.close();
+        closeReplyStream(ctrl);
         })();
         if (resumeActionId) EdgeRuntime.waitUntil(work);
         else void work;

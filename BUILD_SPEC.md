@@ -1437,3 +1437,8 @@ Questions: none. Report back below.
 - No migrations were applied and no Edge Functions were deployed.
 - Claude/owner deployment order remains: apply the new migration, then deploy to `tutor-v2-next` (not production `tutor-v2`).
 - No files under `supabase/functions/_shared/groq*` were edited.
+
+### Claude review @ f22298f (2027-01-02): fixed by Claude
+- Blocker: after a disconnect, `ctrl.close()` threw, so the finished reply was saved as `failed` and refunded. All closes now use `closeReplyStream`.
+- The recovery check changed `loading` while a live request was running (8s after send, or on a retry over an old `failed` row). It now leaves live requests alone.
+- "Still finishing" no longer shows as an error; JSON calls cannot claim a reply.

@@ -2724,7 +2724,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       if (streamTimerRef.current) { clearInterval(streamTimerRef.current); streamTimerRef.current = null; }
       setStreamingContent(null);
       setStreamingCallout(false);
-      const aborted = (e as Error).name === 'AbortError';
+      // A reply still being written is not an error: the recovery check above waits for it.
+      const aborted = (e as Error).name === 'AbortError' || (e as Error).name === 'TutorReplyPendingError';
       if (!aborted) {
         console.error('[AI] request failed:', (e as Error).message);
         setError((e as Error).message);
@@ -2755,7 +2756,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     let timer: ReturnType<typeof setTimeout> | null = null;
     if (resumePollStartedRef.current?.id !== pending.id) resumePollStartedRef.current = { id: pending.id, startedAt: Date.now() };
     let startedAt = resumePollStartedRef.current.startedAt;
-    let missingChecks = 0;
+    let doneSeenAt: number | null = null;
 
     const poll = async () => {
       if (!live || document.visibilityState !== 'visible') return;
@@ -2763,6 +2764,19 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         .select('status,updated_at,body')
         .eq('user_id', user.id).eq('action_id', pending.id).maybeSingle();
       if (!live) return;
+      // A live request owns the screen: never change its loading state from here.
+      // Step in only if the reply is saved and that connection still has not delivered it.
+      if (abortControllerRef.current) {
+        if (data?.status === 'done' && cancelledActionRef.current !== pending.id) {
+          doneSeenAt ??= Date.now();
+          if (Date.now() - doneSeenAt >= 30_000) {
+            abortControllerRef.current.abort();
+            return;
+          }
+        }
+        if (Date.now() - startedAt < 180_000) timer = setTimeout(poll, 2_000);
+        return;
+      }
       if (readError) {
         setLoading(false);
         setError('The saved tutor reply could not be checked. Use the recovery button to retry safely.');
@@ -2770,10 +2784,6 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       }
       if (data?.status === 'done') {
         if (cancelledActionRef.current === pending.id) return;
-        if (loading && Date.now() - startedAt < 90_000) {
-          timer = setTimeout(poll, 2_000);
-          return;
-        }
         if (resumeAttemptRef.current !== pending.id) {
           resumeAttemptRef.current = pending.id;
           setLoading(false);
@@ -2783,11 +2793,6 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       }
       if (data?.status === 'generating' && !isTutorReplyStale(data.updated_at) && Date.now() - startedAt < 90_000) {
         setLoading(true);
-        timer = setTimeout(poll, 2_000);
-        return;
-      }
-      if (!data && loading && missingChecks < 4 && Date.now() - startedAt < 10_000) {
-        missingChecks++;
         timer = setTimeout(poll, 2_000);
         return;
       }

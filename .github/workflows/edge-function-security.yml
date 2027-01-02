@@ -46,6 +46,6 @@ jobs:
       - name: Test hedged Gemini race, cancellation and exactly-once refunds
         run: deno test supabase/functions/tutor-v2/hedged-stream.test.ts
       - name: Test durable tutor reply claims, cancellation and migration safeguards
-        run: deno test --allow-read=supabase/migrations supabase/functions/_shared/tutor-replies.test.ts supabase/functions/_shared/tutor-replies-migration.test.ts
+        run: deno test --allow-read=supabase/migrations,supabase/functions/tutor-v2 supabase/functions/_shared/tutor-replies.test.ts supabase/functions/_shared/tutor-replies-migration.test.ts
       - name: Type-check Edge Functions
         run: deno check supabase/functions/build-lesson-cards/index.ts supabase/functions/extract-concepts/index.ts supabase/functions/validate-contribution/index.ts supabase/functions/tutor-v2/index.ts supabase/functions/memory-profile/index.ts supabase/functions/memory-update/index.ts supabase/functions/grade-quiz/index.ts
