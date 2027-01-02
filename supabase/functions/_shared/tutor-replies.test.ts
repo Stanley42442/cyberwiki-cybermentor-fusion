@@ -1,4 +1,4 @@
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from 'jsr:@std/assert@1';
 import { claimTutorReply, finishTutorReply, isTutorActionId, isTutorReplyStale, tutorReplyDisposition, type TutorReplyRow } from './tutor-replies.ts';
 
 Deno.test('completed replies are reusable and never regenerated', () => {
@@ -43,14 +43,14 @@ class FakeReplyQuery {
   eq(key: string, value: unknown) { this.filters.push({ kind: 'eq', key, value }); return this; }
   lt(key: string, value: unknown) { this.filters.push({ kind: 'lt', key, value }); return this; }
   in(key: string, value: unknown[]) { this.filters.push({ kind: 'in', key, value }); return this; }
-  async maybeSingle(): Promise<{ data: StoredReply | null; error: { code?: string; message: string } | null }> {
+  maybeSingle(): Promise<{ data: StoredReply | null; error: { code?: string; message: string } | null }> {
     const key = String(this.values.user_id ?? this.filters.find(f => f.key === 'user_id')?.value ?? '') +
       ':' + String(this.values.action_id ?? this.filters.find(f => f.key === 'action_id')?.value ?? '');
     if (this.operation === 'insert') {
-      if (this.store.rows.has(key)) return { data: null, error: { code: '23505', message: 'duplicate' } };
+      if (this.store.rows.has(key)) return Promise.resolve({ data: null, error: { code: '23505', message: 'duplicate' } });
       const row = this.values as unknown as StoredReply;
       this.store.rows.set(key, { ...row });
-      return { data: { ...row }, error: null };
+      return Promise.resolve({ data: { ...row }, error: null });
     }
     const row = this.store.rows.get(key);
     if (!row || !this.filters.every(filter => {
@@ -58,9 +58,9 @@ class FakeReplyQuery {
       if (filter.kind === 'eq') return actual === filter.value;
       if (filter.kind === 'in') return (filter.value as unknown[]).includes(actual);
       return Date.parse(String(actual)) < Date.parse(String(filter.value));
-    })) return { data: null, error: null };
+    })) return Promise.resolve({ data: null, error: null });
     if (this.operation === 'update') Object.assign(row, this.values);
-    return { data: { ...row }, error: null };
+    return Promise.resolve({ data: { ...row }, error: null });
   }
 }
 
