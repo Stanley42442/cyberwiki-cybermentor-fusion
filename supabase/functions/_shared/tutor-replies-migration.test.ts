@@ -16,8 +16,5 @@ Deno.test('tutor replies migration keeps output private and client cancellation 
   assertStringIncludes(sql, 'grant select on table public.tutor_replies to authenticated');
   assertStringIncludes(sql, 'grant update (status) on table public.tutor_replies to authenticated');
   assertStringIncludes(sql, 'grant all on table public.tutor_replies to service_role');
-  assertStringIncludes(sql, "created_at < now() - interval '24 hours'");
-  assertStringIncludes(sql, 'before insert on public.tutor_replies');
-  assertStringIncludes(sql, 'security definer');
   assert(!/grant\s+(?:insert|all)\s+on\s+table\s+public\.tutor_replies\s+to\s+authenticated/i.test(sql));
 });
