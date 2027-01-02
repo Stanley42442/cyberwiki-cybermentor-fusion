@@ -25,6 +25,7 @@ import type { GroqCallLog } from '../_shared/groq.ts';
 import { forModel, TUTOR_MODELS } from '../_shared/gemini-models.ts';
 import { composeGeminiSystem, sanitizeGeminiErrorText, serveWithGemini, serveWithGroq, shouldTryGroqFallback, shouldTryNimFallback, tutorProviderOrder } from './provider-order.ts';
 import { onceAsync, runHedgedStream } from './hedged-stream.ts';
+import { isTutorActionId, tutorReplyDisposition } from '../_shared/tutor-replies.ts';
 
 declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
@@ -307,10 +308,12 @@ Deno.serve(async (req) => {
       system_instruction?: { parts: { text: string }[] };
       contents: { role: string; parts: { text: string }[] }[];
       generationConfig?: { maxOutputTokens?: number; temperature?: number; topP?: number };
-      v2?: { courseId?: string; mode?: 'teach' | 'ask'; kind?: 'teach' | 'callouts' | 'check' | 'evaluate' | 'ask' | 'json'; client?: 'course' | 'career'; priority?: { kind: 'lesson_state' | 'student_profile' | 'course_material' | 'memory'; text: string }[] };
+      v2?: { courseId?: string; mode?: 'teach' | 'ask'; kind?: 'teach' | 'callouts' | 'check' | 'evaluate' | 'ask' | 'json'; client?: 'course' | 'career'; resume?: { actionId: string }; priority?: { kind: 'lesson_state' | 'student_profile' | 'course_material' | 'memory'; text: string }[] };
       json?: boolean;                  // quiz / exam / marking
       followup?: { system?: string };  // callouts, streamed after the teaching, same charge
     };
+    const resumeActionId = body.v2?.resume?.actionId;
+    if (body.v2?.resume && !isTutorActionId(resumeActionId)) return errRes('v2.resume.actionId must be a UUID', 400);
     if (!body.contents?.length) return errRes('contents array required', 400);
     if (JSON.stringify(body).length > 200_000) return errRes('Payload too large', 413);
     const requestKind = body.v2?.kind ?? (body.json ? 'json' : 'teach');
@@ -403,8 +406,69 @@ Deno.serve(async (req) => {
     if (!keys.length && !groqKey && !nimApiKeys.length) return errRes('No AI provider keys configured', 500);
     const dbMs = Date.now() - t0;
 
-    const rl = await reserveCall(user.id, resolveLimit(profile?.tier ?? null, profile?.subscription_expires_at ?? null), sb);
+    if (resumeActionId) {
+      const cleanupBefore = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
+      const { error: cleanupError } = await sb.from('tutor_replies').delete().eq('user_id', user.id).lt('created_at', cleanupBefore);
+      if (cleanupError) console.warn('[tutor-v2] old reply cleanup failed:', cleanupError.message);
+      const now = new Date().toISOString();
+      const inserted = await sb.from('tutor_replies').insert({
+        user_id: user.id, action_id: resumeActionId, status: 'generating', body: '', created_at: now, updated_at: now,
+      }).select('status,body,updated_at').maybeSingle();
+      let row = inserted.data;
+      if (inserted.error && inserted.error.code !== '23505') {
+        console.error('[tutor-v2] durable reply claim failed:', inserted.error.message);
+        return errRes('Could not save the tutor reply state. Please retry.', 503);
+      }
+      if (!row) {
+        const existing = await sb.from('tutor_replies').select('status,body,updated_at')
+          .eq('user_id', user.id).eq('action_id', resumeActionId).maybeSingle();
+        if (existing.error) return errRes('Could not read the saved tutor reply.', 503);
+        row = existing.data;
+      }
+      const disposition = tutorReplyDisposition(row);
+      if (disposition === 'done') {
+        return new Response(JSON.stringify({ resume: { status: 'done', body: row.body ?? '' } }),
+          { headers: { ...cors, 'Content-Type': 'application/json' } });
+      }
+      if (disposition === 'generating') {
+        return new Response(JSON.stringify({ resume: { status: 'generating', updated_at: row.updated_at } }),
+          { status: 202, headers: { ...cors, 'Content-Type': 'application/json' } });
+      }
+      let claim = sb.from('tutor_replies').update({ status: 'generating', body: '', updated_at: now })
+        .eq('user_id', user.id).eq('action_id', resumeActionId);
+      if (row?.status === 'generating') {
+        claim = claim.eq('status', 'generating').lt('updated_at', new Date(Date.now() - 90_000).toISOString());
+      } else {
+        claim = claim.in('status', ['failed', 'cancelled']);
+      }
+      const { data: claimed, error: claimError } = await claim.select('status,body,updated_at').maybeSingle();
+      if (claimError) return errRes('Could not resume the saved tutor reply.', 503);
+      if (!claimed) {
+        const current = await sb.from('tutor_replies').select('status,body,updated_at')
+          .eq('user_id', user.id).eq('action_id', resumeActionId).maybeSingle();
+        if (current.data?.status === 'done') {
+          return new Response(JSON.stringify({ resume: { status: 'done', body: current.data.body ?? '' } }),
+            { headers: { ...cors, 'Content-Type': 'application/json' } });
+        }
+        if (current.data?.status === 'generating') {
+          return new Response(JSON.stringify({ resume: { status: 'generating', updated_at: current.data.updated_at } }),
+            { status: 202, headers: { ...cors, 'Content-Type': 'application/json' } });
+        }
+        return errRes('The saved tutor action could not be claimed. Use the recovery button to retry.', 409);
+      }
+    }
+
+    let rl;
+    try {
+      rl = await reserveCall(user.id, resolveLimit(profile?.tier ?? null, profile?.subscription_expires_at ?? null), sb);
+    } catch (error) {
+      if (resumeActionId) await sb.from('tutor_replies').update({ status: 'failed', updated_at: new Date().toISOString() })
+        .eq('user_id', user.id).eq('action_id', resumeActionId).eq('status', 'generating');
+      throw error;
+    }
     if (!rl.ok) {
+      if (resumeActionId) await sb.from('tutor_replies').update({ status: 'failed', updated_at: new Date().toISOString() })
+        .eq('user_id', user.id).eq('action_id', resumeActionId).eq('status', 'generating');
       console.warn(`[tutor-v2] quota denied request_id=${requestId} kind=${requestKind} client=${requestClient} reason=${rl.reason}`);
       return errRes(rl.reason, 429);
     }
@@ -555,9 +619,30 @@ Deno.serve(async (req) => {
     }
 
     const enc = new TextEncoder();
+    let streamClientClosed = false;
     const stream = new ReadableStream<Uint8Array>({
-      async start(ctrl) {
-        const send = (o: unknown) => ctrl.enqueue(enc.encode(`data: ${JSON.stringify(o)}\n\n`));
+      start(ctrl) {
+        const work = (async () => {
+        let durableText = '';
+        let durableCallouts = '';
+        let durableFailed = false;
+        const send = (o: unknown) => {
+          const event = o && typeof o === 'object' ? o as Record<string, unknown> : {};
+          if (typeof event.text === 'string') durableText += event.text;
+          if (typeof event.callout === 'string') durableCallouts += event.callout;
+          if (event.reset) { durableText = ''; durableCallouts = ''; }
+          if (event.error) durableFailed = true;
+          if (streamClientClosed) return;
+          try { ctrl.enqueue(enc.encode(`data: ${JSON.stringify(o)}\\n\\n`)); }
+          catch { streamClientClosed = true; }
+        };
+        const heartbeat = resumeActionId ? setInterval(() => {
+          void sb.from('tutor_replies').update({ updated_at: new Date().toISOString() })
+            .eq('user_id', user.id).eq('action_id', resumeActionId).eq('status', 'generating')
+            .then(({ error }: { error: { message: string } | null }) => {
+              if (error) console.warn('[tutor-v2] reply heartbeat failed:', error.message);
+            });
+        }, 20_000) : null;
         let sentAny = false;
         let anyTextEmitted = false;
         const errs: string[] = [];
@@ -598,7 +683,7 @@ Deno.serve(async (req) => {
               send({ finish: result.finishReason });
               send({ usage: { today: rl.today, limit: rl.limit } });
               flushLogs();
-          ctrl.close();
+          if (!streamClientClosed) ctrl.close();
               return;
             } catch (e) {
               errs.push(`groq: ${redactSecrets((e as Error).message).slice(0, 220)}`);
@@ -981,12 +1066,28 @@ Deno.serve(async (req) => {
           send({ error: `tutor-v2 unavailable: ${errs.slice(-2).join(' | ')}` });
           flushLogs();
         } catch (unexpected) {
+          durableFailed = true;
           await refund();
           send({ error: `tutor-v2 unexpected error: ${(unexpected as Error).message}` });
           flushLogs();
+        } finally {
+          if (heartbeat) clearInterval(heartbeat);
+          if (resumeActionId) {
+            const body = durableText + (durableCallouts ? '\\n\\n<!--TUTOR_CALLOUTS_START-->\\n' + durableCallouts : '');
+            const update = durableFailed
+              ? { status: 'failed', updated_at: new Date().toISOString() }
+              : { status: 'done', body, updated_at: new Date().toISOString() };
+            const { error } = await sb.from('tutor_replies').update(update)
+              .eq('user_id', user.id).eq('action_id', resumeActionId).eq('status', 'generating');
+            if (error) console.error('[tutor-v2] durable reply finalization failed:', error.message);
+          }
         }
-        ctrl.close();
+        if (!streamClientClosed) ctrl.close();
+        })();
+        if (resumeActionId) EdgeRuntime.waitUntil(work);
+        return work;
       },
+      cancel() { streamClientClosed = true; },
     });
 
     return new Response(stream, { headers: { ...cors, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } });
