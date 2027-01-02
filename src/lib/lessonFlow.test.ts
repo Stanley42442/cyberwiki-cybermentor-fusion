@@ -470,3 +470,18 @@ describe('isBlockedByPendingAction', () => {
     expect(isBlockedByPendingAction(null, 'hello')).toBe(false);
   });
 });
+
+
+describe('durable tutor action message deduplication', () => {
+  it('keeps only one assistant response for an action when two devices save it', () => {
+    const messages = [
+      { role: 'user', content: 'Continue' },
+      { role: 'assistant', content: 'The saved tutor reply.', actionId: 'action-1' },
+      { role: 'assistant', content: 'The saved tutor reply from another tab.', actionId: 'action-1' },
+      { role: 'assistant', content: 'A later unrelated reply.', actionId: 'action-2' },
+    ];
+    expect(dedupeActionMessages(messages)).toEqual([
+      messages[0], messages[1], messages[3],
+    ]);
+  });
+});
