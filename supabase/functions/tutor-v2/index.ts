@@ -25,7 +25,7 @@ import type { GroqCallLog } from '../_shared/groq.ts';
 import { forModel, TUTOR_MODELS } from '../_shared/gemini-models.ts';
 import { composeGeminiSystem, sanitizeGeminiErrorText, serveWithGemini, serveWithGroq, shouldTryGroqFallback, shouldTryNimFallback, tutorProviderOrder } from './provider-order.ts';
 import { onceAsync, runHedgedStream } from './hedged-stream.ts';
-import { claimTutorReply, finishTutorReply, heartbeatTutorReply, isTutorActionId } from '../_shared/tutor-replies.ts';
+import { claimTutorReply, finishTutorReply, heartbeatTutorReply, isTutorActionId, type TutorReplyClient } from '../_shared/tutor-replies.ts';
 
 declare const EdgeRuntime: {
   waitUntil(promise: Promise<unknown>): void;
@@ -300,6 +300,7 @@ Deno.serve(async (req) => {
     const auth = req.headers.get('Authorization');
     if (!auth?.startsWith('Bearer ')) return errRes('Unauthorised', 401);
     const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+    const replyStore = sb as unknown as TutorReplyClient;
     const { data: { user }, error: authErr } = await sb.auth.getUser(auth.replace('Bearer ', ''));
     if (authErr || !user) return errRes('Unauthorised — invalid session', 401);
 
@@ -410,7 +411,7 @@ Deno.serve(async (req) => {
       const cleanupBefore = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
       const { error: cleanupError } = await sb.from('tutor_replies').delete().eq('user_id', user.id).lt('created_at', cleanupBefore);
       if (cleanupError) console.warn('[tutor-v2] old reply cleanup failed:', cleanupError.message);
-      const claim = await claimTutorReply(sb, user.id, resumeActionId);
+      const claim = await claimTutorReply(replyStore, user.id, resumeActionId);
       if (claim.kind === 'error') {
         console.error('[tutor-v2] durable reply claim failed:', claim.message);
         return errRes('Could not safely claim the saved tutor action. Please retry.', 503);
@@ -610,7 +611,7 @@ Deno.serve(async (req) => {
           }
         };
         const heartbeat = resumeActionId ? setInterval(() => {
-          void heartbeatTutorReply(sb, user.id, resumeActionId).catch(error => {
+          void heartbeatTutorReply(replyStore, user.id, resumeActionId).catch(error => {
             console.warn('[tutor-v2] reply heartbeat failed:', (error as Error).message);
           });
         }, 20_000) : null;
@@ -1046,7 +1047,7 @@ Deno.serve(async (req) => {
           if (resumeActionId) {
             const body = durableText + (durableCallouts ? '\n\n<!--TUTOR_CALLOUTS_START-->\n' + durableCallouts : '');
             try {
-              const applied = await finishTutorReply(sb, user.id, resumeActionId, body, durableFailed);
+              const applied = await finishTutorReply(replyStore, user.id, resumeActionId, body, durableFailed);
               if (!applied) console.info('[tutor-v2] reply finalization skipped because the action was cancelled or already finalized');
             } catch (error) {
               console.error('[tutor-v2] durable reply finalization failed:', (error as Error).message);
