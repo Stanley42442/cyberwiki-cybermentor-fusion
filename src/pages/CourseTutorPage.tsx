@@ -1299,6 +1299,7 @@ export default function CourseTutorPage() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastSentTextRef    = useRef<string>('');
   const reteachFocusRef = useRef<string[]>([]);
+  const drainResolveRef = useRef<(() => void) | null>(null);
   const streamingBubbleRef = useRef<HTMLDivElement>(null);
   const wasStreamingRef    = useRef<boolean>(false);
 
@@ -1756,6 +1757,8 @@ export default function CourseTutorPage() {
   // ── Smooth character-drain ───────────────────────────────────────────────────
   const startDrain = (): Promise<void> => new Promise(resolve => {
     if (streamTimerRef.current) clearInterval(streamTimerRef.current);
+    drainResolveRef.current?.();
+    drainResolveRef.current = resolve;
     streamTimerRef.current = setInterval(() => {
       const recv = streamRecvRef.current;
       const disp = streamDispRef.current;
@@ -2429,7 +2432,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         // Do not expose an unsolicited verdict while the first Logic Check is being generated.
         streamRecvRef.current = lessonIntent === 'check' ? '' : stripAIThinking(reply);
         streamDoneRef.current = true;
-        await drainDone;
+        // Not awaited here: the reply is saved first, so leaving the app mid-animation loses nothing.
       }
 
       // Validate newly generated questions against the material actually taught.
@@ -2594,9 +2597,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         { role: 'assistant', content: teachingReply, ...(completedActionId ? { actionId: completedActionId } : {}), ...(lessonIntent === 'check' ? { isLogicCheck: true } : {}), ...(lessonIntent === 'evaluate' ? { verdict: lessonVerdictKind(reply) } : {}) },
         ...(evaluationQuestion ? [{ role: 'assistant' as const, content: evaluationQuestion, isLogicCheck: true }] : []),
       ];
-      setStreamingContent(null);
-      setStreamingCallout(false);
-      setMessages(final);
+      const persistedFinal = await saveConv(activeCourseId, activeTopic, mode, final);
       if (AI_V2 && mode === 'learn' && flowForCall?.phase === 'done') {
         const nextName = flowForCall.nextBlockName ?? null;
         setAwaitingConfirmation(!!nextName);
@@ -2609,8 +2610,6 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         setNextBlockName(gate.nextBlock);
         if (!AI_V2) saveBlockGate(activeCourseId, activeTopic.id, gate.awaitingConfirmation, gate.nextBlock);
       }
-      const persistedFinal = await saveConv(activeCourseId, activeTopic, mode, final);
-      setMessages(persistedFinal);
       const completedPendingAction = flowForCall?.pendingAction;
       // Retire the source gate only after the destination thread, initial state,
       // and first assistant response have all been saved successfully. Keep the
@@ -2642,6 +2641,12 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         setLessonFlow(clearedFlow);
       }
       pendingTransitionRef.current = null;
+
+      // Everything is durable now; let the typing animation finish before swapping in the saved reply.
+      if (!callouts) await drainDone;
+      setStreamingContent(null);
+      setStreamingCallout(false);
+      setMessages(persistedFinal);
 
       // Each evaluation now carries its next check in the same model call.
       // The client only persists the split feedback/question and never starts the next block itself.
