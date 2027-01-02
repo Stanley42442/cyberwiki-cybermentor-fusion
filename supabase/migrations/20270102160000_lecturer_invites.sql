@@ -99,7 +99,7 @@ BEGIN
   IF COALESCE(
        NULLIF(current_setting('request.jwt.claim.role', true), ''),
        NULLIF(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role'
-     ) = 'service_role' OR public.is_admin() THEN
+     ) = 'service_role' THEN
     RETURN NEW;
   END IF;
   IF TG_OP = 'INSERT' THEN
@@ -107,8 +107,12 @@ BEGIN
     NEW.status := 'pending';
     RETURN NEW;
   END IF;
+  -- Admin clients may update status, but tier changes must use service-role
+  -- server functions (admin-action or the invite finalizer).
   NEW.tier := OLD.tier;
-  NEW.status := OLD.status;
+  IF NOT public.is_admin() THEN
+    NEW.status := OLD.status;
+  END IF;
   RETURN NEW;
 END;
 $;
