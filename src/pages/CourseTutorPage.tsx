@@ -2031,6 +2031,16 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // Record a block transition on the source thread BEFORE creating or switching
       // to the destination thread. The destination UUID is stable across retries.
       let flowForCall: LessonFlowState | null = AI_V2 && mode === 'learn' ? lessonFlow : null;
+      let actionIdForCall = flowForCall?.pendingAction?.id ?? null;
+      const wasStopped = () => controller.signal.aborted || (!!actionIdForCall && cancelledActionRef.current === actionIdForCall);
+      const exitStopped = () => {
+        if (streamTimerRef.current) { clearInterval(streamTimerRef.current); streamTimerRef.current = null; }
+        streamDoneRef.current = true;
+        setStreamingContent(null);
+        setStreamingCallout(false);
+        abortControllerRef.current = null;
+        setLoading(false);
+      };
       let lessonIntent: 'teach' | 'question' | 'check' | 'evaluate' | null = null;
       if (AI_V2 && mode === 'learn' && readyMatch && user) {
         const prior = flowForCall?.pendingAction;
@@ -2063,6 +2073,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         await saveLessonProgress(activeCourseId, activeTopic, 'learn', pendingFlow);
         setLessonFlow(pendingFlow);
         flowForCall = pendingFlow;
+        actionIdForCall = pendingFlow.pendingAction?.id ?? actionIdForCall;
       }
       // Reuse the action's preallocated thread id. A retry after refresh finds the
       // same row instead of creating another subtopic thread.
@@ -2468,6 +2479,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           // No marker yet: keep streamRecvRef empty so drain shows nothing (hides thinking bullets).
         }, setAiUsage, 'chat', controller.signal, 1, extras);
       }
+      if (wasStopped()) { exitStopped(); return; }
       if (!callouts) {
         // Do not expose an unsolicited verdict while the first Logic Check is being generated.
         streamRecvRef.current = lessonIntent === 'check' ? '' : stripAIThinking(reply);
@@ -2531,6 +2543,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           }
         }
       }
+      if (wasStopped()) { exitStopped(); return; }
       // The streaming bubble stays on screen until the final message replaces it.
       const gate = mode === 'learn' && !AI_V2 ? parseBlockGate(reply) : { reply: reply.replace(/<!--VERDICT:(?:correct|incorrect|partial)-->\s*/gi, '').replace(/<!--BLOCK_COMPLETE:[^>]*-->/g, '').replace(/<!--ALL_BLOCKS_COMPLETE-->/g, ''), awaitingConfirmation: false, nextBlock: null, allDone: false };
 
@@ -2590,16 +2603,12 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           evaluationQuestion = split.question;
         }
         teachingReply = stripNextBlockLeak(split.feedback, flowForCall.phase === 'done');
-        setLessonFlow(flowForCall);
-        await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
       } else if (lessonIntent === 'check' && flowForCall) {
         const question = lessonQuestionFromReply(reply);
         const recorded = setCheckQuestion(flowForCall, question);
         if (recorded === flowForCall) throw new Error('The tutor repeated an earlier Logic Check. The repeated question was blocked; try again for a fresh check.');
         flowForCall = recorded;
         teachingReply = 'Logic Check:\n' + question;
-        setLessonFlow(flowForCall);
-        await saveLessonProgress(activeCourseId, activeTopic, 'learn', flowForCall);
       }
       if (callouts) {
         teachingReply = insertCallouts(teachingReply, callouts);
@@ -2637,6 +2646,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         { role: 'assistant', content: teachingReply, ...(completedActionId ? { actionId: completedActionId } : {}), ...(lessonIntent === 'check' ? { isLogicCheck: true } : {}), ...(lessonIntent === 'evaluate' ? { verdict: lessonVerdictKind(reply) } : {}) },
         ...(evaluationQuestion ? [{ role: 'assistant' as const, content: evaluationQuestion, isLogicCheck: true }] : []),
       ];
+      if (wasStopped()) { exitStopped(); return; }
       const persistedFinal = await saveConv(activeCourseId, activeTopic, mode, final);
       if (AI_V2 && mode === 'learn' && flowForCall?.phase === 'done') {
         const nextName = flowForCall.nextBlockName ?? null;
