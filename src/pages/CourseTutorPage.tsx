@@ -408,7 +408,7 @@ async function callAIStream(
     try {
       return await callAIStreamCore(sys, history, onChunk, onUsage, task, signal, 1, 'v2', extras);
     } catch (e) {
-      if ((e as Error).name === 'AbortError' || (e as Error).name === 'TutorReplyPendingError' || signal?.aborted) throw e;
+      if ((e as Error).name === 'AbortError' || (e as Error).name === 'TutorReplyPendingError' || signal?.aborted || extras?.v2?.resume?.actionId) throw e;
       console.warn('[v2] tutor-v2 failed, falling back to legacy proxy:', (e as Error).message);
       onChunk(''); // wipe any partial text before the legacy stream starts
       extras?.onReset?.();
