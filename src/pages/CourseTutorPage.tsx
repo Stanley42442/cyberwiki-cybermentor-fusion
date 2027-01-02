@@ -2647,7 +2647,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       const final: Msg[] = [
         ...condensed,
         { role: 'assistant', content: teachingReply, ...(completedActionId ? { actionId: completedActionId } : {}), ...(lessonIntent === 'check' ? { isLogicCheck: true } : {}), ...(lessonIntent === 'evaluate' ? { verdict: lessonVerdictKind(reply) } : {}) },
-        ...(evaluationQuestion ? [{ role: 'assistant' as const, content: evaluationQuestion, isLogicCheck: true }] : []),
+        ...(evaluationQuestion ? [{ role: 'assistant' as const, content: evaluationQuestion, isLogicCheck: true, ...(completedActionId ? { actionId: `${completedActionId}:evaluation-question` } : {}) }] : []),
       ];
       if (wasStopped()) { exitStopped(); return; }
       const persistedFinal = await saveConv(activeCourseId, activeTopic, mode, final);
