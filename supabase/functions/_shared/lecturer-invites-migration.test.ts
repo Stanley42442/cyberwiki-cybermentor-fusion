@@ -25,8 +25,8 @@ Deno.test(
       "BEFORE INSERT OR UPDATE",
       "NEW.tier := 'verified_student'",
       "NEW.status := 'pending'",
-    "NEW.tier := OLD.tier",
-    "IF NOT public.is_admin() THEN",
+      "NEW.tier := OLD.tier",
+      "IF NOT public.is_admin() THEN",
     ];
     for (const item of expected) {
       assertStringIncludes(sql, item);
