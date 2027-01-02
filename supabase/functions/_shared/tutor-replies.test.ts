@@ -1,5 +1,5 @@
 function assertEquals(actual: unknown, expected: unknown): void {
-  if (!Object.is(actual, expected)) throw new Error(`Expected ${String(expected)}, received ${String(actual)}`);
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`Expected ${JSON.stringify(expected)}, received ${JSON.stringify(actual)}`);
 }
 
 import { claimTutorReply, finishTutorReply, isTutorActionId, isTutorReplyStale, tutorReplyDisposition, type TutorReplyRow } from './tutor-replies.ts';
