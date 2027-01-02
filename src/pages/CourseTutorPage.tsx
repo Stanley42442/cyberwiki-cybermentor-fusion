@@ -1927,6 +1927,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
   const send = async (overrideText?: string, isRetry = false) => {
     const text = (overrideText ?? input).trim();
     if (!text || (loading && !isRetry) || !activeTopic || !activeCourseId) return;
+    if (isRetry && lessonFlow?.pendingAction?.id === cancelledActionRef.current) cancelledActionRef.current = null;
     if (AI_V2 && mode === 'learn' && !isRetry && isBlockedByPendingAction(lessonFlow?.pendingAction, text)) {
       setError(SAVED_ACTION_MESSAGE);
       return;
@@ -2711,6 +2712,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
   sendRef.current = send;
   const resumeAttemptRef = useRef<string | null>(null);
   const resumePollStartedRef = useRef<{ id: string; startedAt: number } | null>(null);
+  const cancelledActionRef = useRef<string | null>(null);
 
   // Recover a durable reply after reload or when the app returns to the foreground.
   // The same send() post-processing path handles both live and recovered output.
@@ -2736,6 +2738,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         return;
       }
       if (data?.status === 'done') {
+        if (cancelledActionRef.current === pending.id) return;
         if (loading && Date.now() - startedAt < 90_000) {
           timer = setTimeout(poll, 2_000);
           return;
@@ -2780,6 +2783,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
   const stopGenerating = () => {
     const actionId = AI_V2 && mode === 'learn' ? lessonFlow?.pendingAction?.id : null;
     if (actionId && user) {
+      cancelledActionRef.current = actionId;
       // Retry briefly because Stop can race the initial server-side row insert.
       void (async () => {
         for (let attempt = 0; attempt < 4; attempt++) {
