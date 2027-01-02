@@ -634,9 +634,15 @@ Deno.serve(async (req) => {
           if (typeof event.callout === 'string') durableCallouts += event.callout;
           if (event.reset) { durableText = ''; durableCallouts = ''; }
           if (event.error) durableFailed = true;
-          if (streamClientClosed) return;
-          try { ctrl.enqueue(enc.encode(`data: ${JSON.stringify(o)}\\n\\n`)); }
-          catch { streamClientClosed = true; }
+          if (streamClientClosed) {
+            if (!resumeActionId) throw new Error('Client disconnected');
+            return;
+          }
+          try { ctrl.enqueue(enc.encode(`data: ${JSON.stringify(o)}\n\n`)); }
+          catch {
+            streamClientClosed = true;
+            if (!resumeActionId) throw new Error('Client disconnected');
+          }
         };
         const heartbeat = resumeActionId ? setInterval(() => {
           void sb.from('tutor_replies').update({ updated_at: new Date().toISOString() })
