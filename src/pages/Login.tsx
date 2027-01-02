@@ -31,7 +31,7 @@ const Login = () => {
 
   // Already logged in — redirect immediately
   useEffect(() => {
-    if (!authLoading && user) navigate('/');
+    if (!authLoading && user) navigate(user.tier === 'lecturer' ? '/lecturer' : '/');
   }, [authLoading, user, navigate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
