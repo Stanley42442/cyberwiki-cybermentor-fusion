@@ -37,6 +37,7 @@ import { buildCheckRegenerationInstruction, buildFinishedBlockInstruction, build
 import { buildStructuredStagePrompt } from '@/lib/ai/prompts/structured';
 import { buildSectionedLessonState, buildSectionReteachState, finishSectionReteach, formatApprovedSectionsMaterial, renderStoredOverview, shouldAppendUnderstandingPrompt, stripClosingQuestion, stripSectionedLogicCheck, stripTrailingButtonPrompt, validateSectionedTeachingReply } from '@/lib/sectionedLesson';
 import { isActualTutorSafetyBlock } from '@/lib/ai/tutorSafety';
+import { isTutorReplyStale, splitTutorReplyBody } from '@/lib/tutorReply';
 import { LOGIC_CHECKS_PER_BLOCK, continueLesson, createLessonFlow, canContinueLesson, hasReusableLessonPlan, isTruncatedByFinishReason, normalizeLessonPlan, resolveCheck, restoreLessonFlow, setCheckQuestion, splitCheckReply, stripNextBlockLeak, stripLeadingVerdictBlock, stripUnderstandingPrompt, taughtMaterialForBlock, untaughtTerms, finalizeModelHistory, setPendingLessonAction, clearPendingLessonAction, dedupeActionMessages, stableLessonId, resolveTopicBlocks, buildAdaptiveLessonPlannerContext, isBlockedByPendingAction, SAVED_ACTION_MESSAGE, SECTION_GONE_MESSAGE, STUDENT_FACING_MESSAGES, type LessonFlowState } from '@/lib/lessonFlow';
 
 // ── Friendly error mapping ────────────────────────────────────────────────────
@@ -298,7 +299,25 @@ async function callAIStreamCore(
     const { data: refreshed } = await supabase.auth.refreshSession();
     if (refreshed.session?.access_token) res = await doFetch(refreshed.session.access_token);
   }
-  if (!res.ok) throw new Error(`Proxy ${res.status}`);
+  const contentType = res.headers.get('content-type') ?? '';
+  if (engine === 'v2' && contentType.includes('application/json')) {
+    const data = await res.json().catch(() => null);
+    if (data?.resume?.status === 'done') {
+      const saved = splitTutorReplyBody(typeof data.resume.body === 'string' ? data.resume.body : '');
+      if (saved.callouts) extras?.onCallout?.(saved.callouts);
+      onChunk(saved.text);
+      return saved.text;
+    }
+    if (data?.resume?.status === 'generating') {
+      const pending = new Error('The tutor is still finishing this saved reply. Keep this lesson open while it completes.');
+      pending.name = 'TutorReplyPendingError';
+      throw pending;
+    }
+    if (data?.error?.message) throw new Error(data.error.message);
+    if (!res.ok) throw new Error(`Proxy ${res.status}`);
+  } else if (!res.ok) {
+    throw new Error(`Proxy ${res.status}`);
+  }
   const reader = res.body!.getReader();
   const dec = new TextDecoder();
   let fullText = '', buf = '';
@@ -357,6 +376,7 @@ interface V2Extras {
     kind: 'teach' | 'callouts' | 'check' | 'evaluate' | 'ask';
     client?: 'course' | 'career';
     priority?: { kind: 'lesson_state' | 'student_profile' | 'course_material' | 'memory'; text: string }[];
+    resume?: { actionId: string };
   };
   followup?: string;                 // callout prompt; '{{TEACHING}}' is filled in server-side
   onCallout?: (chunk: string) => void;
@@ -388,7 +408,7 @@ async function callAIStream(
     try {
       return await callAIStreamCore(sys, history, onChunk, onUsage, task, signal, 1, 'v2', extras);
     } catch (e) {
-      if ((e as Error).name === 'AbortError' || signal?.aborted) throw e;
+      if ((e as Error).name === 'AbortError' || (e as Error).name === 'TutorReplyPendingError' || signal?.aborted) throw e;
       console.warn('[v2] tutor-v2 failed, falling back to legacy proxy:', (e as Error).message);
       onChunk(''); // wipe any partial text before the legacy stream starts
       extras?.onReset?.();
@@ -1906,7 +1926,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
   // the value just set. Passing the text explicitly sidesteps the staleness.
   const send = async (overrideText?: string, isRetry = false) => {
     const text = (overrideText ?? input).trim();
-    if (!text || loading || !activeTopic || !activeCourseId) return;
+    if (!text || (loading && !isRetry) || !activeTopic || !activeCourseId) return;
     if (AI_V2 && mode === 'learn' && !isRetry && isBlockedByPendingAction(lessonFlow?.pendingAction, text)) {
       setError(SAVED_ACTION_MESSAGE);
       return;
@@ -2377,6 +2397,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           mode: requestKind === 'ask' ? 'ask' : 'teach',
           kind: requestKind,
           client: 'course',
+          ...(flowForCall?.pendingAction?.id ? { resume: { actionId: flowForCall.pendingAction.id } } : {}),
           priority: buildCourseTutorPriority(
             sectionedState,
             requestStudentProfileBlock,
@@ -2686,8 +2707,85 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     setLoading(false);
   };
 
+  const sendRef = useRef<(text?: string, isRetry?: boolean) => Promise<void>>(async () => {});
+  sendRef.current = send;
+  const resumeAttemptRef = useRef<string | null>(null);
+
+  // Recover a durable reply after reload or when the app returns to the foreground.
+  // The same send() post-processing path handles both live and recovered output.
+  useEffect(() => {
+    const pending = AI_V2 && mode === 'learn' ? lessonFlow?.pendingAction : null;
+    if (!pending || !user || !activeCourseId) return;
+    if (resumeAttemptRef.current !== pending.id) resumeAttemptRef.current = null;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let startedAt = Date.now();
+    let missingChecks = 0;
+
+    const poll = async () => {
+      if (!live || document.visibilityState !== 'visible') return;
+      const { data, error: readError } = await supabase.from('tutor_replies')
+        .select('status,updated_at')
+        .eq('user_id', user.id).eq('action_id', pending.id).maybeSingle();
+      if (!live) return;
+      if (readError) {
+        setLoading(false);
+        setError('The saved tutor reply could not be checked. Use the recovery button to retry safely.');
+        return;
+      }
+      if (data?.status === 'done') {
+        if (resumeAttemptRef.current !== pending.id) {
+          resumeAttemptRef.current = pending.id;
+          setLoading(false);
+          void sendRef.current(pending.text, true);
+        }
+        return;
+      }
+      if (data?.status === 'generating' && !isTutorReplyStale(data.updated_at) && Date.now() - startedAt < 90_000) {
+        setLoading(true);
+        timer = setTimeout(poll, 2_000);
+        return;
+      }
+      if (!data && loading && missingChecks < 4 && Date.now() - startedAt < 10_000) {
+        missingChecks++;
+        timer = setTimeout(poll, 2_000);
+        return;
+      }
+      setLoading(false);
+    };
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        startedAt = Date.now();
+        void poll();
+      }
+    };
+    void poll();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      live = false;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [AI_V2, mode, lessonFlow?.pendingAction?.id, user?.id, activeCourseId]);
+
   // ── Stop an in-flight response ────────────────────────────────────────────
-  const stopGenerating = () => { abortControllerRef.current?.abort(); };
+  const stopGenerating = () => {
+    const actionId = AI_V2 && mode === 'learn' ? lessonFlow?.pendingAction?.id : null;
+    if (actionId && user) {
+      // Retry briefly because Stop can race the initial server-side row insert.
+      void (async () => {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const { data, error: cancelError } = await supabase.from('tutor_replies')
+            .update({ status: 'cancelled' }).eq('user_id', user.id).eq('action_id', actionId)
+            .select('action_id').maybeSingle();
+          if (cancelError || data) break;
+          await new Promise(resolve => setTimeout(resolve, 250));
+        }
+      })();
+    }
+    abortControllerRef.current?.abort();
+  };
 
   // ── Generate quiz ────────────────────────────────────────────────────────────
   const generateQuiz = async () => {
