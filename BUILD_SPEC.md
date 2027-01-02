@@ -1380,3 +1380,40 @@ Acceptance: tests for section numbering and continuous question numbering; promp
 Rules: development only; no deploys or migrations; don't edit `supabase/functions/tutor-v2/` or `_shared/groq*`.
 Needs deploy (Claude/owner): `build-lesson-cards`, `grade-quiz`.
 Questions: none. Report back below.
+
+## CURRENT TASK: tutor replies survive leaving the app (Claude, 2027-01-02; owner approved)
+
+**Problem.** If the student locks the phone, switches apps or reloads while the tutor is writing, the reply is lost, quota is spent and the lesson step stays pending. (Commit 5d5a6d8 only covers leaving *after* the reply has arrived.)
+
+**Goal.** The backend finishes the reply without the client. On return the app picks it up, with no second model call and no second quota charge.
+
+**Server (`supabase/functions/tutor-v2`)**
+- New optional request field: `v2.resume = { actionId }` (UUID). Without it, behaviour is unchanged (old clients).
+- With it, keep a row in a new table `tutor_replies`: `user_id`, `action_id`, `status` (`generating` | `done` | `failed` | `cancelled`), `body` (raw streamed text, same bytes the client would get, including callouts), `created_at`, `updated_at`. Primary key `(user_id, action_id)`.
+- A client disconnect must not stop generation: stop writing to the closed stream, keep consuming the model, and finish under `EdgeRuntime.waitUntil`. Every provider path (Gemini with hedge and continuation, NIM, Groq) must behave the same.
+- Write `body` once at the end, plus a heartbeat on `updated_at` while generating. On failure set `failed` and refund quota as today.
+- A request whose `actionId` is already `done` or actively `generating` returns that state and does not call a model or reserve quota. `failed`, `cancelled` or stale (`generating`, no heartbeat for 90s) may run again.
+- Stop button: a disconnect cannot be told apart from Stop, so Stop sends an explicit cancel (set `cancelled`); a cancelled reply is never applied.
+
+**Client**
+- Send `actionId` = the pending lesson action id for teach, ask, check and evaluate.
+- On load (and on `visibilitychange` to visible) with a pending action: read the row. `done`: run the same post-processing, save and lesson-state step as a live reply (one shared function, not a copy), then clear the pending action. `generating`: show the typing indicator and poll every 2s, up to 90s. `failed`, missing or stale: show the existing recovery button.
+- A block move (`next_block`) must resume into the destination thread.
+- Applying the same reply twice (two tabs or devices) must not duplicate a message or advance the lesson twice.
+
+**Database (additive migration; Claude applies it)**
+- RLS on: a user can select their own rows and update only `status` to `cancelled`. Inserts and other writes are service role only.
+- Delete rows older than 24 hours when that user writes a new one.
+
+**Acceptance tests**
+1. Client disconnects mid-stream: row ends `done` with the full text.
+2. Same `actionId` twice: one model call, one quota unit.
+3. Reload during generation: one reply appears, lesson advances once.
+4. Stop: nothing is applied.
+5. No `resume` field: old behaviour.
+6. Vitest, both builds, Deno tests, lint and CI pass.
+
+**Rules:** `development` only; no deploys or migrations; don't edit `_shared/groq*`. Editing `supabase/functions/tutor-v2/` is allowed for this task.
+**Needs deploy (Claude/owner):** migration, then `tutor-v2-next` (not `tutor-v2`).
+**Questions:** 
+**Report back:**
