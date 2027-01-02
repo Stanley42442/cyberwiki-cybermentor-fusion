@@ -1350,6 +1350,7 @@ None. Existing schema and logging constraints support this implementation. The e
 - AI V2 safety workflow [run 53038845280](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53038845280): passed formatting, lint, regeneration/rate-limit safeguards and AI V2 Edge Function type-check.
 
 **Handoff / safety**
+- Implementation verified at commit `b953ddd8678e8b691d9a87de8feb2c30d6659ff0`; this report-only update is a separate documentation commit.
 - Pushed to `development`; `main` was not changed.
 - No migration was created or applied, and no Edge Function was deployed. `grade-quiz` is ready for Claude/owner deployment after review.
 - Did not edit `supabase/functions/tutor-v2/` or `supabase/functions/_shared/groq*`.
@@ -1427,9 +1428,9 @@ Questions: none. Report back below.
 - Requests clean up that student's reply rows older than 24 hours before creating a new action. Requests without `v2.resume` retain the legacy response path.
 
 **Verification**
-- Edge Function security workflow [run 53263388537](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53263388537): passed formatting, lint, full Edge Function type-check and 135 Deno tests, including durable claim/idempotency, completion after disconnect, cancellation and migration/RLS safeguards.
-- Client lesson-flow workflow [run 53263388614](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53263388614): passed — 145 Vitest tests across 17 files, type-regression guard, and both builds with `VITE_AI_V2` enabled and disabled.
-- AI V2 safety workflow [run 53263388529](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53263388529): passed formatting, lint, regeneration/rate-limit safeguards and Edge Function type-check.
+- Edge Function security workflow [run 53263441262](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53263441262): passed formatting, lint, full Edge Function type-check and 135 Deno tests, including durable claim/idempotency, completion after disconnect, cancellation and migration/RLS safeguards.
+- Client lesson-flow workflow [run 53263441320](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53263441320): passed — 145 Vitest tests across 17 files, type-regression guard, and both builds with `VITE_AI_V2` enabled and disabled.
+- AI V2 safety workflow [run 53263441266](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53263441266): passed formatting, lint, regeneration/rate-limit safeguards and Edge Function type-check.
 
 **Handoff / safety**
 - Pushed to `development` only; `main` was not changed.
