@@ -10,15 +10,18 @@ export interface TutorReplyRow {
 interface ReplyError { code?: string; message: string }
 interface ReplyResult { data: TutorReplyRow | null; error: ReplyError | null }
 interface ReplyQuery {
-  insert(values: Record<string, unknown>): ReplyQuery;
-  update(values: Record<string, unknown>): ReplyQuery;
   select(columns: string): ReplyQuery;
   eq(column: string, value: unknown): ReplyQuery;
   lt(column: string, value: unknown): ReplyQuery;
   in(column: string, values: unknown[]): ReplyQuery;
   maybeSingle(): Promise<ReplyResult>;
 }
-export interface TutorReplyClient { from(table: string): ReplyQuery }
+interface ReplyTable {
+  insert(values: Record<string, unknown>): ReplyQuery;
+  update(values: Record<string, unknown>): ReplyQuery;
+  select(columns: string): ReplyQuery;
+}
+export interface TutorReplyClient { from(table: string): ReplyTable }
 
 export type TutorReplyClaim =
   | { kind: 'claimed' }
