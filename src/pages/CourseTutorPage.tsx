@@ -2734,6 +2734,10 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
         return;
       }
       if (data?.status === 'done') {
+        if (loading && Date.now() - startedAt < 90_000) {
+          timer = setTimeout(poll, 2_000);
+          return;
+        }
         if (resumeAttemptRef.current !== pending.id) {
           resumeAttemptRef.current = pending.id;
           setLoading(false);
@@ -2767,7 +2771,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       if (timer) clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [AI_V2, mode, lessonFlow?.pendingAction?.id, user?.id, activeCourseId]);
+  }, [AI_V2, mode, lessonFlow?.pendingAction?.id, user?.id, activeCourseId, loading]);
 
   // ── Stop an in-flight response ────────────────────────────────────────────
   const stopGenerating = () => {
