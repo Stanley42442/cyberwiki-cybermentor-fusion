@@ -87,6 +87,11 @@ Deno.test('same action id claims once and does not reserve a second model call',
   assertEquals(second.kind, 'generating');
   assertEquals(modelCalls, 1);
   assertEquals(quotaUnits, 1);
+  await finishTutorReply(store, 'student-1', '4e2d1a8f-6f6d-4c21-9f2e-88e0c12a1234', 'saved reply');
+  const completedRetry = await claimTutorReply(store, 'student-1', '4e2d1a8f-6f6d-4c21-9f2e-88e0c12a1234');
+  assertEquals(completedRetry, { kind: 'done', body: 'saved reply' });
+  assertEquals(modelCalls, 1);
+  assertEquals(quotaUnits, 1);
 });
 
 Deno.test('a disconnected stream can save its full body after the client is gone', async () => {
