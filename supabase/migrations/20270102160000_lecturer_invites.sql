@@ -94,16 +94,26 @@ GRANT EXECUTE ON FUNCTION public.finalize_lecturer_invite(text, uuid, text)
 -- service-role Edge Function can assign the lecturer tier during redemption.
 CREATE OR REPLACE FUNCTION public.protect_profile_tier()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
-AS $$
+AS $
 BEGIN
   IF COALESCE(
-       current_setting('request.jwt.claim.role', true),
-       current_setting('request.jwt.claims', true)::jsonb ->> 'role'
+       NULLIF(current_setting('request.jwt.claim.role', true), ''),
+       NULLIF(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role'
      ) = 'service_role' OR public.is_admin() THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    NEW.tier := 'verified_student';
+    NEW.status := 'pending';
     RETURN NEW;
   END IF;
   NEW.tier := OLD.tier;
   NEW.status := OLD.status;
   RETURN NEW;
 END;
-$$;
+$;
+
+DROP TRIGGER IF EXISTS ensure_profile_tier_protection ON public.profiles;
+CREATE TRIGGER ensure_profile_tier_protection
+  BEFORE INSERT OR UPDATE ON public.profiles
+  FOR EACH ROW EXECUTE FUNCTION public.protect_profile_tier();
