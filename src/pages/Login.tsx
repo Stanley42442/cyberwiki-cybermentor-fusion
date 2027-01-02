@@ -25,7 +25,7 @@ const Login = () => {
   useEffect(() => {
     if (awaitingUser && user) {
       setAwaitingUser(false);
-      navigate('/');
+      navigate(user?.tier === 'lecturer' ? '/lecturer' : '/');
     }
   }, [awaitingUser, user, navigate]);
 
@@ -42,8 +42,6 @@ const Login = () => {
       await login(matric, password);
       toast.success('Welcome back!');
       setAwaitingUser(true);
-      // Safety net: if profile takes > 5s, navigate anyway
-      setTimeout(() => { setAwaitingUser(false); navigate('/'); }, 5000);
     } catch (err) {
       toast.error((err as Error).message || 'Login failed');
       if ((err as Error).message?.includes('verify your email')) setNeedsVerify(true);
