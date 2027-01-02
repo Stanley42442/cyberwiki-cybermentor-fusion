@@ -15,6 +15,8 @@ export interface SectionedLessonState {
   currentSection: number;
   overview: unknown;
   previousReplyExcerpt?: string;
+  /** Quiz misses that the current re-teach is limited to. */
+  reteachFocus?: string[];
   stage: 'teaching' | 'overview';
 }
 
@@ -450,6 +452,9 @@ export function restoreLessonFlow(value: unknown): LessonFlowState | null {
           currentSection: rawSectioned.currentSection as number,
           overview: rawSectioned.overview,
           previousReplyExcerpt: typeof rawSectioned.previousReplyExcerpt === 'string' ? rawSectioned.previousReplyExcerpt.slice(-400) : undefined,
+          reteachFocus: Array.isArray(rawSectioned.reteachFocus)
+            ? rawSectioned.reteachFocus.filter((line): line is string => typeof line === 'string').slice(0, 6)
+            : undefined,
           stage: rawSectioned.stage === 'overview' ? 'overview' : 'teaching',
         }
       : undefined;
@@ -524,8 +529,11 @@ export interface HistoryTurn { role: string; content: string }
  */
 export function finalizeModelHistory<T extends HistoryTurn>(
   history: T[],
-  opts: { laterTeachingPart: boolean; teachingBlockName?: string; blockName?: string; part?: number },
+  opts: { laterTeachingPart: boolean; reteach?: boolean; teachingBlockName?: string; blockName?: string; part?: number },
 ): T[] {
+  if (opts.reteach) {
+    return [...history, { role: 'user', content: 'Re-teach only what I missed in the quiz.' } as T];
+  }
   if (opts.laterTeachingPart) {
     const where = opts.blockName ? ' of "' + opts.blockName + '"' : '';
     return [...history, { role: 'user', content: 'Continue the lesson with part ' + (opts.part ?? 'next') + where + '.' } as T];

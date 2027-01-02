@@ -1298,6 +1298,7 @@ export default function CourseTutorPage() {
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastSentTextRef    = useRef<string>('');
+  const reteachFocusRef = useRef<string[]>([]);
   const streamingBubbleRef = useRef<HTMLDivElement>(null);
   const wasStreamingRef    = useRef<boolean>(false);
 
@@ -2084,7 +2085,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
           };
         }
         if (sectionReteachMatch && flowForCall?.sectioned) {
-          const reteachState = buildSectionReteachState(flowForCall, sectionReteachMatch[1]);
+          const reteachState = buildSectionReteachState(flowForCall, sectionReteachMatch[1], isRetry ? undefined : reteachFocusRef.current);
           if (!reteachState) throw new Error(SECTION_GONE_MESSAGE);
           flowForCall = reteachState;
           setLessonFlow(flowForCall);
@@ -2304,7 +2305,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       // authoritative transcript separately in buildTeachingContinuityContext.
       const isLaterTeachingPart = AI_V2 && lessonIntent === 'teach' && !!flowForCall && flowForCall.part > 1;
       const historyForCall = condensed.filter(message =>
-        !message.isInternal && !(isLaterTeachingPart && message.role === 'assistant')
+        !message.isInternal && !((isLaterTeachingPart || isSectionReteach) && message.role === 'assistant')
       );
       // The tutor API rejects an empty `contents` array. Hidden controls never reach the model and later
       // teaching parts drop earlier assistant turns, so the history can be empty (HTTP 400) or end on an old
@@ -2313,6 +2314,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
       const modelHistory = AI_V2
         ? finalizeModelHistory(windowed, {
             laterTeachingPart: isLaterTeachingPart,
+            reteach: isSectionReteach,
             teachingBlockName: isTeachingBlock ? teachingBlockName : undefined,
             blockName: flowForCall?.blockName,
             part: flowForCall?.part,
@@ -3415,7 +3417,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
                       ) : null}
                       <SectionQuiz
                         cardId={lessonFlow.sectioned.cardId}
-                        onTeachAgain={(sectionId) => { void send(`[SECTION_RETEACH:${sectionId}]`); }}
+                        onTeachAgain={(sectionId, focus) => { reteachFocusRef.current = focus; void send(`[SECTION_RETEACH:${sectionId}]`); }}
                         onContinue={() => {
                           if (nextBlockName) {
                             if (lessonFlow) pendingTransitionRef.current = { threadId: threadRef.current, flow: lessonFlow };

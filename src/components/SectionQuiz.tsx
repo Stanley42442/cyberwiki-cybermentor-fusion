@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { buildReteachFocus } from '@/lib/sectionedLesson';
 import { supabase } from "@/integrations/supabase/client";
 
 type QuizQuestion = {
@@ -68,7 +69,7 @@ export function numberQuizQuestions<T extends { section_id: string }>(
 
 type Props = {
   cardId: string;
-  onTeachAgain: (sectionId: string) => void;
+  onTeachAgain: (sectionId: string, focus: string[]) => void;
   onContinue: () => void;
 };
 
@@ -450,7 +451,7 @@ export default function SectionQuiz({ cardId, onTeachAgain, onContinue }: Props)
                         );
                       })}
                       {(section.understanding === "probably_guessed" || section.understanding === "reread") && (
-                        <button type="button" onClick={() => { setOpen(false); onTeachAgain(section.section_id); }} className="w-full min-h-11 rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-sm font-semibold text-primary">
+                        <button type="button" onClick={() => { setOpen(false); onTeachAgain(section.section_id, buildReteachFocus(section, questions)); }} className="w-full min-h-11 rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-sm font-semibold text-primary">
                           Teach me this section again
                         </button>
                       )}

@@ -1,7 +1,14 @@
 import { buildTopicIntro } from './lessonCardContext';
 import { canContinueLesson, createLessonFlow } from './lessonFlow';
 import { describe, expect, it } from "vitest";
-import { renderStoredOverview, stripSectionedLogicCheck, stripTrailingButtonPrompt, stripClosingQuestion, validateSectionedTeachingReply } from "./sectionedLesson";
+import {
+  renderStoredOverview,
+  stripSectionedLogicCheck,
+  stripTrailingButtonPrompt,
+  stripClosingQuestion,
+  validateSectionedTeachingReply,
+  buildReteachFocus,
+} from "./sectionedLesson";
 describe("sectioned lesson helpers", () => {
   it("renders the stored overview without a model call", () => {
     expect(renderStoredOverview({
@@ -151,5 +158,29 @@ describe('topic intro from stored cards', () => {
     expect(intro).toContain('- **OS Fundamentals** — OS provides hardware abstraction. OS performs resource management.');
     expect(intro).not.toContain('lesson sequence');
     expect(intro).not.toContain('— **');
+  });
+});
+
+describe("focused re-teach", () => {
+  const questions = [{ id: "m", prompt: "What gives a turn?", options: ["Scheduler", "Disk"] }, { id: "w", prompt: "How is memory shared?" }];
+  const result = {
+    mcq: { questions: [{ question_id: "m", selected_option: 1, correct_option: 0, correct: false, explanation: "The scheduler does." }] },
+    written: [{ question_id: "w", verdict: "weak", feedback: "Good start. You left out: each program gets its own region." }],
+  };
+  const flow = { phase: "done" as "teach" | "check" | "done", part: 1, parts: 1, retryCount: 0 as const, currentQuestion: null as string | null, blockName: "OS",
+    sectioned: { cardId: "c", sectionIds: ["s"], sectionTitles: ["Sharing"], currentSection: 0, overview: null, stage: "overview" as "teaching" | "overview", reteachFocus: undefined as string[] | undefined } };
+
+  it("sends only what was missed, and clears it afterwards", () => {
+    const focus = buildReteachFocus(result, questions);
+    expect(focus).toHaveLength(2);
+    expect(focus[0]).toContain("Student chose: Disk");
+    expect(focus[1]).toContain("each program gets its own region");
+    expect(focus[1]).not.toContain("Good start");
+    const reteach = buildSectionReteachState(flow, "s", focus)!;
+    const state = buildSectionedLessonState({ ...reteach, blockName: "OS" });
+    expect(state).toContain("RE-TEACH, NOT A REPEAT");
+    expect(state).not.toContain("teach the whole section");
+    expect(buildSectionReteachState(reteach, "s")!.sectioned!.reteachFocus).toEqual(focus);
+    expect(finishSectionReteach(reteach).sectioned!.reteachFocus).toBeUndefined();
   });
 });
