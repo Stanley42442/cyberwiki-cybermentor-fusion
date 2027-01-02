@@ -26,6 +26,7 @@ export interface TutorV2RequestMeta {
   kind: TutorV2RequestKind;
   client?: "course" | "career";
   priority?: TutorV2PriorityBlock[];
+  resume?: { actionId: string };
 }
 
 export interface TutorV2HistoryMessage {
