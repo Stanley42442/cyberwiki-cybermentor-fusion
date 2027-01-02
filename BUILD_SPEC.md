@@ -1416,4 +1416,23 @@ Questions: none. Report back below.
 **Rules:** `development` only; no deploys or migrations; don't edit `_shared/groq*`. Editing `supabase/functions/tutor-v2/` is allowed for this task.
 **Needs deploy (Claude/owner):** migration, then `tutor-v2-next` (not `tutor-v2`).
 **Questions:** 
-**Report back:**
+**Report back — tutor replies survive leaving the app (ChatGPT, 2027-01-02)**
+
+**Implemented on `development`**
+- Added the additive `tutor_replies` table migration with primary key `(user_id, action_id)`, RLS for own-row reads and cancellation-only status updates, and service-role-only inserts/other writes. Updated generated Supabase table types. The migration is committed but **not applied**.
+- Added server-side idempotent action claiming. A duplicate request for a completed or actively generating action returns the saved state without reserving quota or starting another model call. Failed, cancelled and stale (90-second heartbeat timeout) actions can be retried.
+- Tutor generation now continues under `EdgeRuntime.waitUntil` after the client disconnects. The stream stops writing to a closed connection but continues consuming the provider stream; text and callouts are stored together at completion. A 20-second heartbeat keeps active work fresh. Completion is conditional on the row still being `generating`, so Stop/cancellation wins over a late completion.
+- The client sends the pending lesson action UUID for teach, ask, check, evaluate and block transitions. On load/foreground it checks the durable row, polls active work every two seconds for up to 90 seconds, and routes recovered output through the same post-processing and lesson-save path as live output. It uses the stored body directly, avoiding a second model request.
+- Block transitions reuse the preallocated destination thread. Assistant messages and companion Logic Check messages carry deterministic action IDs; transcript persistence deduplicates them across tabs/devices, and lesson-state clearing remains the final acknowledgement.
+- Requests clean up that student's reply rows older than 24 hours before creating a new action. Requests without `v2.resume` retain the legacy response path.
+
+**Verification**
+- Edge Function security workflow [run 53263388537](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53263388537): passed formatting, lint, full Edge Function type-check and 135 Deno tests, including durable claim/idempotency, completion after disconnect, cancellation and migration/RLS safeguards.
+- Client lesson-flow workflow [run 53263388614](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53263388614): passed — 145 Vitest tests across 17 files, type-regression guard, and both builds with `VITE_AI_V2` enabled and disabled.
+- AI V2 safety workflow [run 53263388529](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53263388529): passed formatting, lint, regeneration/rate-limit safeguards and Edge Function type-check.
+
+**Handoff / safety**
+- Pushed to `development` only; `main` was not changed.
+- No migrations were applied and no Edge Functions were deployed.
+- Claude/owner deployment order remains: apply the new migration, then deploy to `tutor-v2-next` (not production `tutor-v2`).
+- No files under `supabase/functions/_shared/groq*` were edited.
