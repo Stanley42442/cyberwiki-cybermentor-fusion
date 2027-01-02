@@ -15,10 +15,10 @@ interface AuthContextType {
   logout: () => Promise<void>;
   verifyUser: (userId: string) => void;
   rejectUser: (userId: string, note: string) => void;
-  promoteToAdmin: (userId: string) => void;
-  demoteFromAdmin: (userId: string) => void;
-  promoteToTrusted: (userId: string) => void;
-  demoteFromTrusted: (userId: string) => void;
+  promoteToAdmin: (userId: string) => Promise<void>;
+  demoteFromAdmin: (userId: string) => Promise<void>;
+  promoteToTrusted: (userId: string) => Promise<void>;
+  demoteFromTrusted: (userId: string) => Promise<void>;
   updateUserStats: (matNumber: string, stats: Partial<UserProfile>) => void;
   allUsers: UserProfile[];
   fetchAllUsers: () => Promise<void>;
@@ -213,7 +213,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           display_name: meta?.display_name ?? mat,
           email: email ?? null,
           year_level: meta?.year_level ? Number(meta.year_level) : 1,
-          tier: 'verified_student',
           status: 'verified',
           accuracy_score: 0,
           reviewed_contributions: 0,
@@ -416,19 +415,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const updateProfileInDB = useCallback(async (userId: string, updates: Record<string, unknown>) => {
     try {
+      const safeUpdates = { ...updates };
+      delete safeUpdates.tier;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await supabase.from('profiles').update(updates as any).eq('id', userId);
+      await supabase.from('profiles').update(safeUpdates as any).eq('id', userId);
       await fetchAllUsers(true); // force refresh since we just mutated
       if (user?.id === userId) await loadProfile(userId);
     } catch (e) { log.error('auth', 'updateProfileInDB failed', { error: String(e) }); }
   }, [user, fetchAllUsers, loadProfile]);
 
-  const verifyUser        = (id: string)            => { updateProfileInDB(id, { status: 'verified' }); toast.success('User verified'); };
-  const rejectUser        = (id: string, n: string)  => { updateProfileInDB(id, { status: 'rejected', rejection_note: n }); toast.success('Rejected'); };
-  const promoteToAdmin    = (id: string)             => { updateProfileInDB(id, { tier: 'admin' }); toast.success('Promoted to admin'); };
-  const demoteFromAdmin   = (id: string)             => { updateProfileInDB(id, { tier: 'verified_student' }); toast.success('Demoted'); };
-  const promoteToTrusted  = (id: string)             => { updateProfileInDB(id, { tier: 'trusted_contributor' }); toast.success('Promoted to trusted'); };
-  const demoteFromTrusted = (id: string)             => { updateProfileInDB(id, { tier: 'verified_student' }); toast.success('Demoted'); };
+  const updateUserTierInDB = useCallback(async (userId: string, tier: 'admin' | 'verified_student' | 'trusted_contributor') => {
+    try {
+      const { data, error } = await supabase.functions.invoke('admin-action', {
+        body: { action: 'update_user_tier', payload: { userId, tier } },
+      });
+      if (error) throw error;
+      if (!data?.ok) throw new Error(data?.error ?? 'Tier update failed');
+      await fetchAllUsers(true);
+      if (user?.id === userId) await loadProfile(userId);
+      return true;
+    } catch (e) {
+      log.error('auth', 'updateUserTierInDB failed', { error: String(e) });
+      toast.error('Could not update user tier');
+      return false;
+    }
+  }, [user, fetchAllUsers, loadProfile]);
+
+  const verifyUser = (id: string) => { updateProfileInDB(id, { status: 'verified' }); toast.success('User verified'); };
+  const rejectUser = (id: string, n: string) => { updateProfileInDB(id, { status: 'rejected', rejection_note: n }); toast.success('Rejected'); };
+  const promoteToAdmin = async (id: string) => { if (await updateUserTierInDB(id, 'admin')) toast.success('Promoted to admin'); };
+  const demoteFromAdmin = async (id: string) => { if (await updateUserTierInDB(id, 'verified_student')) toast.success('Demoted'); };
+  const promoteToTrusted = async (id: string) => { if (await updateUserTierInDB(id, 'trusted_contributor')) toast.success('Promoted to trusted'); };
+  const demoteFromTrusted = async (id: string) => { if (await updateUserTierInDB(id, 'verified_student')) toast.success('Demoted'); };
   const updateUserStats   = (mat: string, stats: Partial<UserProfile>) => {
     const t = allUsers.find(u => u.mat_number === mat);
     if (t) updateProfileInDB(t.id, stats as Record<string, unknown>);
