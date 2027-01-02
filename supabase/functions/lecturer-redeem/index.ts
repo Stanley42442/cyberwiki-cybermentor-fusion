@@ -114,7 +114,8 @@ Deno.serve(async (req) => {
       });
     if (createError || !created.user) {
       return json({
-        error: "Could not create the account. The email may already be registered.",
+        error:
+          "Could not create the account. The email may already be registered.",
       }, 409);
     }
     createdUserId = created.user.id;
@@ -167,7 +168,8 @@ Deno.serve(async (req) => {
     }
     console.error("[lecturer-redeem] request failed:", error);
     return json({
-      error: "Could not redeem this invite. Please try again or contact an administrator.",
+      error:
+        "Could not redeem this invite. Please try again or contact an administrator.",
     }, 500);
   }
 });
