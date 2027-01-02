@@ -110,7 +110,7 @@ BEGIN
   -- Admin clients may update status, but tier changes must use service-role
   -- server functions (admin-action or the invite finalizer).
   NEW.tier := OLD.tier;
-  IF NOT public.is_admin() THEN
+  IF NOT public.is_admin(auth.uid()) THEN
     NEW.status := OLD.status;
   END IF;
   RETURN NEW;
