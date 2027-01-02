@@ -51,13 +51,14 @@ const Login = () => {
 
   const handlePasswordReset = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!resetMatric.trim()) { toast.error('Enter your matriculation number'); return; }
+    if (!resetMatric.trim()) { toast.error('Enter your matriculation number or lecturer email'); return; }
     setResetLoading(true);
     try {
-      // Look up the real email stored in profiles for this mat number
-      const { data: profile } = await supabase
-        .from('profiles').select('email').eq('mat_number', resetMatric.trim()).maybeSingle();
-      const email = profile?.email;
+      // Lecturer accounts can reset directly by email; students still resolve via matric number.
+      const resetInput = resetMatric.trim();
+      const { data: profile } = resetInput.includes('@') ? { data: null } : await supabase
+        .from('profiles').select('email').eq('mat_number', resetInput).maybeSingle();
+      const email = resetInput.includes('@') ? resetInput.toLowerCase() : profile?.email;
       if (!email || email.endsWith('@student.uniport.edu.ng')) {
         toast.error('No email on file. Log in and visit your Profile page to add one first.');
         setResetLoading(false);
@@ -154,7 +155,7 @@ const Login = () => {
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. U2021/1234567"
+                    placeholder="Matriculation number or lecturer email"
                     value={matric}
                     onChange={e => setMatric(e.target.value)}
                     className="w-full px-4 py-3 rounded-xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors font-mono text-sm"
