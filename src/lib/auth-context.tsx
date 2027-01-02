@@ -395,7 +395,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           display_name: displayName,
           email: realEmail,
           year_level: yearLevel,
-          tier: 'verified_student',
           status: 'verified',
           accuracy_score: 0,
           reviewed_contributions: 0,
