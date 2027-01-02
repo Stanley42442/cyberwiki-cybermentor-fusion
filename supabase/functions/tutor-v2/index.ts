@@ -596,9 +596,11 @@ Deno.serve(async (req) => {
         let durableFailed = false;
         const send = (o: unknown) => {
           const event = o && typeof o === 'object' ? o as Record<string, unknown> : {};
-          if (typeof event.text === 'string') durableText += event.text;
-          if (typeof event.callout === 'string') durableCallouts += event.callout;
-          if (event.reset) { durableText = ''; durableCallouts = ''; }
+          if (resumeActionId) {
+            if (typeof event.text === 'string') durableText += event.text;
+            if (typeof event.callout === 'string') durableCallouts += event.callout;
+            if (event.reset) { durableText = ''; durableCallouts = ''; }
+          }
           if (event.error) durableFailed = true;
           if (streamClientClosed) {
             if (!resumeActionId && !durableFailed) throw new Error('Client disconnected');
