@@ -2710,6 +2710,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
   const sendRef = useRef<(text?: string, isRetry?: boolean) => Promise<void>>(async () => {});
   sendRef.current = send;
   const resumeAttemptRef = useRef<string | null>(null);
+  const resumePollStartedRef = useRef<{ id: string; startedAt: number } | null>(null);
 
   // Recover a durable reply after reload or when the app returns to the foreground.
   // The same send() post-processing path handles both live and recovered output.
@@ -2719,7 +2720,8 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     if (resumeAttemptRef.current !== pending.id) resumeAttemptRef.current = null;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    let startedAt = Date.now();
+    if (resumePollStartedRef.current?.id !== pending.id) resumePollStartedRef.current = { id: pending.id, startedAt: Date.now() };
+    let startedAt = resumePollStartedRef.current.startedAt;
     let missingChecks = 0;
 
     const poll = async () => {
@@ -2761,6 +2763,7 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         startedAt = Date.now();
+        resumePollStartedRef.current = { id: pending.id, startedAt };
         void poll();
       }
     };
