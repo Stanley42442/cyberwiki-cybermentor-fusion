@@ -1927,7 +1927,10 @@ Do NOT begin teaching the first block yet. The student confirms readiness before
   const send = async (overrideText?: string, isRetry = false, recoveredBody?: string) => {
     const text = (overrideText ?? input).trim();
     if (!text || (loading && !isRetry) || !activeTopic || !activeCourseId) return;
-    if (isRetry && lessonFlow?.pendingAction?.id === cancelledActionRef.current) cancelledActionRef.current = null;
+    if (isRetry && lessonFlow?.pendingAction?.id === cancelledActionRef.current) {
+      cancelledActionRef.current = null;
+      resumeAttemptRef.current = null;
+    }
     if (AI_V2 && mode === 'learn' && !isRetry && isBlockedByPendingAction(lessonFlow?.pendingAction, text)) {
       setError(SAVED_ACTION_MESSAGE);
       return;
