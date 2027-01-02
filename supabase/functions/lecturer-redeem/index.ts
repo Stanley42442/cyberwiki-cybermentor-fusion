@@ -168,6 +168,10 @@ Deno.serve(async (req) => {
       }
     }
     console.error("[lecturer-redeem] request failed:", error);
+    const message = error instanceof Error ? error.message : "";
+    if (message === "Enter a valid email address") {
+      return json({ error: message }, 400);
+    }
     return json({
       error:
         "Could not redeem this invite. Please try again or contact an administrator.",
