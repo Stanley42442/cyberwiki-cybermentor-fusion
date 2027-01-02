@@ -425,6 +425,7 @@ Deno.serve(async (req) => {
         if (existing.error) return errRes('Could not read the saved tutor reply.', 503);
         row = existing.data;
       }
+      if (!inserted.data) {
       const disposition = tutorReplyDisposition(row);
       if (disposition === 'done') {
         return new Response(JSON.stringify({ resume: { status: 'done', body: row.body ?? '' } }),
@@ -456,9 +457,10 @@ Deno.serve(async (req) => {
         }
         return errRes('The saved tutor action could not be claimed. Use the recovery button to retry.', 409);
       }
+      }
     }
 
-    let rl;
+    let rl: Awaited<ReturnType<typeof reserveCall>>;
     try {
       rl = await reserveCall(user.id, resolveLimit(profile?.tier ?? null, profile?.subscription_expires_at ?? null), sb);
     } catch (error) {
@@ -1085,7 +1087,7 @@ Deno.serve(async (req) => {
         if (!streamClientClosed) ctrl.close();
         })();
         if (resumeActionId) EdgeRuntime.waitUntil(work);
-        return work;
+        else void work;
       },
       cancel() { streamClientClosed = true; },
     });
