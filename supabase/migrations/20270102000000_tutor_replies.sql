@@ -34,3 +34,25 @@ grant select on table public.tutor_replies to authenticated;
 -- Column-level permission prevents clients from changing body, ownership or timestamps.
 grant update (status) on table public.tutor_replies to authenticated;
 grant all on table public.tutor_replies to service_role;
+
+-- Keep the durable reply table bounded without relying on a scheduled cleanup job.
+create or replace function public.prune_old_tutor_replies()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  delete from public.tutor_replies
+  where user_id = new.user_id
+    and created_at < now() - interval '24 hours';
+  return new;
+end;
+$$;
+
+revoke all on function public.prune_old_tutor_replies() from public, anon, authenticated;
+
+drop trigger if exists prune_old_tutor_replies_before_insert on public.tutor_replies;
+create trigger prune_old_tutor_replies_before_insert
+  before insert on public.tutor_replies
+  for each row execute function public.prune_old_tutor_replies();
