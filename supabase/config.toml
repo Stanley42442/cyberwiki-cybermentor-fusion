@@ -19,3 +19,9 @@ entrypoint = "./functions/ingest-logs/index.ts"
 
 [functions.grade-quiz]
 verify_jwt = true
+
+[functions.lecturer-invite]
+verify_jwt = true
+
+[functions.lecturer-redeem]
+verify_jwt = false

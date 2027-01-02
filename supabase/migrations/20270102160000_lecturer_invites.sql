@@ -1,0 +1,109 @@
+-- L1: invite-only lecturer access. No client can read or mutate invite tokens.
+CREATE TABLE public.lecturer_invites (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  token_hash text NOT NULL UNIQUE CHECK (token_hash ~ '^[a-f0-9]{64}$'),
+  email text CHECK (email IS NULL OR (email = lower(email) AND position('@' in email) > 1)),
+  expires_at timestamptz NOT NULL,
+  used_at timestamptz,
+  used_by uuid,
+  created_by uuid NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT lecturer_invites_usage_pair CHECK ((used_at IS NULL) = (used_by IS NULL))
+);
+CREATE INDEX lecturer_invites_expiry_idx ON public.lecturer_invites (expires_at) WHERE used_at IS NULL;
+ALTER TABLE public.lecturer_invites ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.lecturer_invites FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.lecturer_invites TO service_role;
+
+CREATE TABLE public.lecturer_redeem_rate_limits (
+  attempt_key text PRIMARY KEY CHECK (attempt_key ~ '^[a-f0-9]{64}$'),
+  window_started_at timestamptz NOT NULL,
+  attempt_count integer NOT NULL CHECK (attempt_count > 0)
+);
+ALTER TABLE public.lecturer_redeem_rate_limits ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.lecturer_redeem_rate_limits FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.lecturer_redeem_rate_limits TO service_role;
+
+CREATE OR REPLACE FUNCTION public.consume_lecturer_redeem_attempt(
+  p_attempt_key text, p_now timestamptz, p_limit integer, p_window_seconds integer
+)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE v_count integer;
+BEGIN
+  IF p_attempt_key IS NULL OR p_attempt_key !~ '^[a-f0-9]{64}$'
+     OR p_now IS NULL OR p_limit < 1 OR p_limit > 20
+     OR p_window_seconds < 60 OR p_window_seconds > 3600 THEN
+    RAISE EXCEPTION 'Invalid rate-limit arguments' USING ERRCODE = '22023';
+  END IF;
+  INSERT INTO public.lecturer_redeem_rate_limits AS current_limit
+    (attempt_key, window_started_at, attempt_count)
+  VALUES (p_attempt_key, p_now, 1)
+  ON CONFLICT (attempt_key) DO UPDATE SET
+    window_started_at = CASE
+      WHEN current_limit.window_started_at <= p_now - make_interval(secs => p_window_seconds)
+      THEN p_now ELSE current_limit.window_started_at END,
+    attempt_count = CASE
+      WHEN current_limit.window_started_at <= p_now - make_interval(secs => p_window_seconds)
+      THEN 1 ELSE current_limit.attempt_count + 1 END
+  RETURNING attempt_count INTO v_count;
+  DELETE FROM public.lecturer_redeem_rate_limits WHERE window_started_at < p_now - interval '1 day';
+  RETURN v_count <= p_limit;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.consume_lecturer_redeem_attempt(text, timestamptz, integer, integer)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.consume_lecturer_redeem_attempt(text, timestamptz, integer, integer)
+  TO service_role;
+
+-- One transaction consumes the invite and promotes exactly one trigger-created profile.
+CREATE OR REPLACE FUNCTION public.finalize_lecturer_invite(p_token_hash text, p_user_id uuid, p_email text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE
+  v_invite_id uuid;
+  v_email text := lower(trim(coalesce(p_email, '')));
+BEGIN
+  IF p_token_hash IS NULL OR p_token_hash !~ '^[a-f0-9]{64}$'
+     OR p_user_id IS NULL OR v_email = '' THEN
+    RAISE EXCEPTION 'Invalid lecturer invite redemption' USING ERRCODE = '22023';
+  END IF;
+  UPDATE public.lecturer_invites
+    SET used_at = now(), used_by = p_user_id
+    WHERE token_hash = p_token_hash AND used_at IS NULL
+      AND expires_at > now() AND (email IS NULL OR email = v_email)
+    RETURNING id INTO v_invite_id;
+  IF v_invite_id IS NULL THEN RETURN false; END IF;
+  UPDATE public.profiles
+    SET tier = 'lecturer', status = 'verified', updated_at = now()
+    WHERE id = p_user_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Lecturer profile was not created' USING ERRCODE = '23503';
+  END IF;
+  RETURN true;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.finalize_lecturer_invite(text, uuid, text)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.finalize_lecturer_invite(text, uuid, text)
+  TO service_role;
+
+-- Auth creates the profile first with its ordinary student tier. Only the
+-- service-role Edge Function can assign the lecturer tier during redemption.
+CREATE OR REPLACE FUNCTION public.protect_profile_tier()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
+AS $$
+BEGIN
+  IF COALESCE(
+       current_setting('request.jwt.claim.role', true),
+       current_setting('request.jwt.claims', true)::jsonb ->> 'role'
+     ) = 'service_role' OR public.is_admin() THEN
+    RETURN NEW;
+  END IF;
+  NEW.tier := OLD.tier;
+  NEW.status := OLD.status;
+  RETURN NEW;
+END;
+$$;

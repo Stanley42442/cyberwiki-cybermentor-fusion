@@ -111,11 +111,11 @@ const Login = () => {
               <form onSubmit={handlePasswordReset} className="space-y-4">
                 <div>
                   <label className="text-sm font-medium text-foreground block mb-1.5">
-                    Matriculation Number
+                    Matriculation Number or Lecturer Email
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. U2021/1234567"
+                    placeholder="Matriculation number or lecturer email"
                     value={resetMatric}
                     onChange={e => setResetMatric(e.target.value)}
                     className="w-full px-4 py-3 rounded-xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary transition-colors font-mono text-sm"
@@ -145,7 +145,7 @@ const Login = () => {
                 </div>
                 <h2 className="text-xl font-bold text-foreground">Welcome Back</h2>
                 <p className="text-sm text-muted-foreground mt-1">
-                  Sign in with your matriculation number
+                  Sign in with your matriculation number or lecturer email
                 </p>
               </div>
 

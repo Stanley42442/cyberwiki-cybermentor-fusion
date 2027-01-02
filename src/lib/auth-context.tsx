@@ -340,9 +340,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (matNumber: string, password: string) => {
     // Look up the real email stored at signup. Fall back to the generated email
     // for legacy accounts created before the real-email requirement.
-    const { data: profileRow } = await supabase
+    const isEmailLogin = matNumber.includes('@');
+    const { data: profileRow } = isEmailLogin ? { data: null } : await supabase
       .from('profiles').select('email').eq('mat_number', matNumber).maybeSingle();
-    const email = (profileRow?.email && !profileRow.email.endsWith('@student.uniport.edu.ng'))
+    const email = isEmailLogin ? matNumber.trim().toLowerCase() : (profileRow?.email && !profileRow.email.endsWith('@student.uniport.edu.ng'))
       ? profileRow.email
       : matToEmail(matNumber);
     const { error } = await supabase.auth.signInWithPassword({ email, password });

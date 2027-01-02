@@ -45,6 +45,9 @@ import PrivacyPolicy from "./pages/PrivacyPolicy";
 import AboutUs from "./pages/AboutUs";
 import NotificationsPage from "./pages/NotificationsPage";
 import MySubmissionsPage from "./pages/MySubmissionsPage";
+import LecturerJoinPage from "./pages/LecturerJoinPage";
+import LecturerDashboard from "./pages/LecturerDashboard";
+import LecturerAccessRoute from "./components/LecturerAccessRoute";
 
 function PostHogPageTracker() {
   const location = useLocation();
@@ -92,6 +95,8 @@ function AnimatedRoutes() {
           <Route path="/signup"                    element={<Signup />} />
           <Route path="/reset-password"            element={<ResetPassword />} />
           <Route path="/admin"                     element={<AdminDashboard />} />
+          <Route path="/lecturer/join"             element={<LecturerJoinPage />} />
+          <Route path="/lecturer"                  element={<LecturerAccessRoute><LecturerDashboard /></LecturerAccessRoute>} />
           <Route path="/admin/lesson-cards"        element={<LessonCardsAdmin />} />
           <Route path="/issues"                    element={<IssuesPage />} />
           <Route path="/tutor"                     element={<TutorSelectPage />} />
