@@ -14,7 +14,7 @@ interface ReplyQuery {
   eq(column: string, value: unknown): ReplyQuery;
   lt(column: string, value: unknown): ReplyQuery;
   in(column: string, values: unknown[]): ReplyQuery;
-  maybeSingle(): Promise<ReplyResult>;
+  maybeSingle(): PromiseLike<ReplyResult>;
 }
 interface ReplyTable {
   insert(values: Record<string, unknown>): ReplyQuery;
