@@ -1,3 +1,4 @@
+// deno-lint-ignore-file no-import-prefix
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   hashLecturerInviteToken,
