@@ -304,8 +304,8 @@ async function callAIStreamCore(
     const data = await res.json().catch(() => null);
     if (data?.resume?.status === 'done') {
       const saved = splitTutorReplyBody(typeof data.resume.body === 'string' ? data.resume.body : '');
-      if (saved.callouts) extras?.onCallout?.(saved.callouts);
       onChunk(saved.text);
+      if (saved.callouts) extras?.onCallout?.(saved.callouts);
       return saved.text;
     }
     if (data?.resume?.status === 'generating') {
