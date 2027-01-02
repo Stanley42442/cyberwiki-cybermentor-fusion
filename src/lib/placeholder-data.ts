@@ -59,7 +59,7 @@ export interface UserProfile {
   display_name: string;
   email?: string;
   year_level: number;
-  tier: 'guest' | 'verified_student' | 'trusted_contributor' | 'lecturer' | 'admin';
+  tier: 'guest' | 'verified_student' | 'trusted_contributor' | 'lecturer' | 'subscriber' | 'admin';
   status: 'pending' | 'verified' | 'rejected';
   accuracy_score: number;
   reviewed_contributions: number;
