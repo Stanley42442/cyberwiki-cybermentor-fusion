@@ -1492,5 +1492,19 @@ Replaces `BUILD_SPEC.md` on `feat/lecturer-tier`. Do **not** merge that branch; 
 
 **Rules:** `development` only; no deploys or migrations; don't edit `_shared/groq*`.
 **Needs deploy (Claude/owner):**
-**Questions:**
+- Apply additive migration `supabase/migrations/20270102160000_lecturer_invites.sql`.
+- Deploy `lecturer-invite` and `lecturer-redeem` after the migration is applied.
+- No migration was applied and no Edge Function was deployed during L1.
+
+**Questions:** None.
+
 **Report back:**
+- Added `profiles.tier = 'lecturer'` support and an additive invite schema. `lecturer_invites` stores only SHA-256 token hashes, optional email restrictions, 7-day expiry, single-use state and creator identity. RLS is enabled with no client policies. Added a server-only atomic rate-limit table/RPC (8 attempts per IP and 6 per invite token per 15 minutes).
+- Added admin-only `lecturer-invite`: it creates an invite and returns the raw token only once. Added public `lecturer-redeem`: it validates the token/email, rate-limits attempts, creates the auth user/profile through the service role, then atomically consumes the invite and promotes the profile. A concurrent losing redemption is cleaned up before returning.
+- Hardened profile tier protection with a `BEFORE INSERT OR UPDATE` trigger. Client inserts are forced to `verified_student/pending`; client updates cannot change `tier`, including admin-client updates. Existing admin tier changes now go through the server-side `admin-action` function. Signup and generic profile-update code no longer send client tier changes.
+- Added the admin dashboard invite panel with optional email restriction and one-time link display/copy. `/lecturer/join` returns 404 without a token. `/lecturer` is guarded for `lecturer|admin`. Lecturer email login and password recovery are supported.
+- Added 6 Deno tests for token validation, email restriction and migration/RLS/rate-limit safeguards; added 2 client access-guard tests.
+- Verification on `088cd2308b8eaeb9f930e829ba492ae88ec28bbf`: **147 Vitest tests passed** across 18 files; **143 Deno tests passed**; Deno format/lint and Edge Function type-check passed; client type-check regression guard passed; both AI V2-enabled and AI V2-disabled builds passed.
+- CI: [Edge Function security](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53328971168), [client lesson flow](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53328971184), [AI V2 safety](https://github.com/Stanley42442/cyberwiki-cybermentor-fusion/actions/runs/53328971128).
+- Pushed to `development` only; `main` untouched. No migrations applied, no functions deployed, and no `_shared/groq*` files changed.
+- **Stopped after L1.** No course ownership, outline/material upload, RAG, card generation or approval work was started.
