@@ -24,7 +24,7 @@ Deno.serve(async (req) => {
 
   try {
     const token =
-      req.headers.get("Authorization")?.replace(/^Bearer\\s+/i, "") ?? "";
+      req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
     if (!token) return json({ error: "Unauthorised" }, 401);
 
     const sb = createClient(
